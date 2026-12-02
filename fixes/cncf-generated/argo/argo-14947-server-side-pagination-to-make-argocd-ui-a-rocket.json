@@ -1,0 +1,76 @@
+{
+  "version": "kc-mission-v1",
+  "name": "argo-14947-server-side-pagination-to-make-argocd-ui-a-rocket",
+  "missionClass": "fixer",
+  "author": "KubeStellar Bot",
+  "authorGithub": "kubestellar",
+  "mission": {
+    "title": "argo: Server-side pagination to make ArgoCD UI a rocket",
+    "description": "Server-side pagination to make ArgoCD UI a rocket. Requested by 165+ users.",
+    "type": "feature",
+    "status": "completed",
+    "steps": [
+      {
+        "title": "Check current argo deployment",
+        "description": "Verify your argo version and configuration:\n```bash\nkubectl get pods -n argo -l app.kubernetes.io/name=argo\nhelm list -n argo 2>/dev/null || echo \"Not installed via Helm\"\n```\nThis feature requires a working argo installation."
+      },
+      {
+        "title": "Review argo configuration",
+        "description": "Inspect the relevant argo configuration:\n```bash\nkubectl get all -n argo -l app.kubernetes.io/name=argo\nkubectl get configmap -n argo -l app.kubernetes.io/part-of=argo\n```\nWe're on ArgoCD `2.4.2+c6d0c8b` with more than 2000 Applications and suffering from an annoying issue with slow UI loading default `/applications` endpoint.  JFY: G"
+      },
+      {
+        "title": "Apply the fix for Server-side pagination to make ArgoCD UI a rocket",
+        "description": "to prioritize that change, I think we'd need reason to believe that payload is a significant performance bottleneck. For now, it seems like CPU is the more significant bottleneck.\n```yaml\nfunc pruneApplication(a *appv1.Application) appv1.Application {\n\ta = a.DeepCopy()\n\tdefer func() {\n\t\tif e := recover(); e != nil {\n\t\t\tlog.Errorf(\"[edenz] error: %v\\n%s\", e, debug.Stack())\n\t\t}\n\t}()\n\tif a.Status.OperationState != nil && a.Status.OperationState.Operation.Sync != nil && len(a.Status.OperationState.Operation.Sync.Resources) > 0 {\n\t\ta.Status.OperationState.Operation.Sync.Resources = nil\n\t\tfmt.Println(\"[edenz] Pruning OperationState\", a.Status.OperationState.Operation.Sync.Resources)\n\t}\n\tif a.Status.OperationState != nil && a.Status.OperationState.SyncResult != nil && len(a.Status.Ope\n```"
+      },
+      {
+        "title": "Verify the feature works",
+        "description": "Test that the new capability is working as expected:\n```bash\nkubectl get pods -n argo -l app.kubernetes.io/name=argo\nkubectl get events -n argo --sort-by='.lastTimestamp' | tail -10\n```\nConfirm the feature described in \"Server-side pagination to make ArgoCD UI a rocket\" is functioning correctly."
+      }
+    ],
+    "resolution": {
+      "summary": "to prioritize that change, I think we'd need reason to believe that payload is a significant performance bottleneck. For now, it seems like CPU is the more significant bottleneck.",
+      "codeSnippets": [
+        "func pruneApplication(a *appv1.Application) appv1.Application {\n\ta = a.DeepCopy()\n\tdefer func() {\n\t\tif e := recover(); e != nil {\n\t\t\tlog.Errorf(\"[edenz] error: %v\\n%s\", e, debug.Stack())\n\t\t}\n\t}()\n\tif a.Status.OperationState != nil && a.Status.OperationState.Operation.Sync != nil && len(a.Status.OperationState.Operation.Sync.Resources) > 0 {\n\t\ta.Status.OperationState.Operation.Sync.Resources = nil\n\t\tfmt.Println(\"[edenz] Pruning OperationState\", a.Status.OperationState.Operation.Sync.Resources)\n\t}\n\tif a.Status.OperationState != nil && a.Status.OperationState.SyncResult != nil && len(a.Status.OperationState.SyncResult.Resources) > 0 {\n\t\ta.Status.OperationState.SyncResult.Resources = nil\n\t\tfmt.Println(\"[edenz] Pruning SyncResult\", a.Status.OperationState.SyncResult.Resources)\n\t}\n\tif len(a.Stat"
+      ]
+    }
+  },
+  "metadata": {
+    "tags": [
+      "argo",
+      "graduated",
+      "app-definition",
+      "feature"
+    ],
+    "cncfProjects": [
+      "argo"
+    ],
+    "targetResourceKinds": [
+      "Ingress"
+    ],
+    "difficulty": "advanced",
+    "issueTypes": [
+      "feature"
+    ],
+    "maturity": "graduated",
+    "sourceUrls": {
+      "issue": "https://github.com/argoproj/argo-cd/issues/14947",
+      "repo": "https://github.com/argoproj/argo-cd"
+    },
+    "reactions": 165,
+    "comments": 72,
+    "synthesizedBy": "copilot"
+  },
+  "prerequisites": {
+    "kubernetes": ">=1.24",
+    "tools": [
+      "kubectl"
+    ],
+    "description": "A running Kubernetes cluster with argo installed or the issue environment reproducible."
+  },
+  "security": {
+    "scannedAt": "2026-12-02T06:02:22.433Z",
+    "scannerVersion": "cncf-gen-3.0.0",
+    "sanitized": true,
+    "findings": []
+  }
+}
