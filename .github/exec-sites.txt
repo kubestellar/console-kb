@@ -1,0 +1,33 @@
+# Exec-site ledger for scripts/ (ruling option A on
+# kubestellar/kubestellar-mcp#1399, this repo's instance #4008).
+#
+# Repo-wide written policy: any handler that places a user-controlled
+# string into a subprocess argv element must pass it through a named
+# validator before it reaches the subprocess call, and every such exec
+# site is ledgered here.
+#
+# Format: <file>:<line> <call-name> <validator-refs>
+#   file           - repository-relative path of the exec site
+#   line           - the line carrying the spawnSync/execFileSync/execSync/spawn call
+#   call-name      - the subprocess being run (npx / node / gh / curl / crane)
+#   validator-refs - the named validators guarding every user-controlled argv
+#                    element at that site (what the reviewer signed off on)
+#
+# Lines beginning with # and blank lines are ignored.
+#
+# Enforced by scripts/check-exec-sites-ledger.mjs --strict. A NEW exec
+# site under scripts/ that is not listed here fails CI until a maintainer
+# reviews it and its validators land in this file. A MOVED site (line
+# change) also fails, so entries stay pinned to real code.
+#
+# Mirrors .github/gosec-g204-sites.txt in kubestellar-mcp
+# (kubestellar/kubestellar-mcp#1416): unreviewed sites cannot merge
+# silently.
+
+scripts/lib/command-sandbox.mjs:302 spawnSync validateCommand+sanitizeArg+ALLOWED_BASE_COMMANDS+buildSandboxEnv
+scripts/mission-content-validation.mjs:162 execFileSync url-regex-anchored-extractHelmRepos+extractUrls
+scripts/mission-content-validation.mjs:180 execFileSync validateContainerImageRef
+scripts/jscpd-ratchet.mjs:16 spawnSync const-argv
+scripts/score-and-merge-mission-prs.mjs:47 execFileSync gh-helpers-numeric-pr-and-encoded-path
+scripts/ci-test-summary.mjs:72 spawnSync const-argv-buildVitestArgs
+scripts/workflow-failure-notify.mjs:97 execFileSync env-bounded-runId-repository
