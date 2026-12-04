@@ -6,81 +6,60 @@
   "authorGithub": "kubestellar",
   "mission": {
     "title": "Install and Configure Easegress on Kubernetes",
-    "description": "Easegress is a Cloud Native traffic orchestration system that provides high availability, traffic management, and observability features. Installing Easegress allows you to efficiently manage and route traffic in your Kubernetes environment.",
+    "description": "Easegress is a Cloud Native traffic orchestration system that provides high availability, traffic management, and observability features. This mission runs Easegress with Docker, the install route the upstream project documents today; the community Helm chart (charts.kubesphere.io/stable) is frozen at 2022-era versions and is no longer the documented route.",
     "type": "deploy",
     "status": "completed",
     "steps": [
       {
-        "title": "Add the Easegress Helm repository",
-        "description": "Add the official Easegress Helm chart repository to your local Helm configuration with the following command:\n```bash\nhelm repo add megaease https://charts.kubesphere.io/stable\n```"
+        "title": "Pull the Easegress image",
+        "description": "Pull the Easegress image from Docker Hub, as the upstream Install guide documents:\n```bash\ndocker pull megaease/easegress:v2.11.0\n```\nThe image is published at https://hub.docker.com/r/megaease/easegress; `v2.11.0` is the newest versioned tag. `latest` tracks the same line if you prefer it."
       },
       {
-        "title": "Install Easegress using Helm",
-        "description": "Install Easegress in a new namespace called 'easegress' with the following command:\n```bash\nhelm install easegress megaease/easegress --namespace easegress --create-namespace --version v2.10.1\n```"
+        "title": "Run Easegress",
+        "description": "Run the pulled image, publishing the ports your cluster needs. Easegress opens ports 2379, 2380 and 2381 by default (these can be changed with command-line arguments; see `easegress-server --help` for the full flag list):\n```bash\ndocker run -d --name easegress -p 2379:2379 -p 2380:2380 -p 2381:2381 megaease/easegress:v2.11.0\n```\nRun the server command directly if you need to pass arguments:\n```bash\ndocker run -d --name easegress megaease/easegress:v2.11.0 server --help\n```"
       },
       {
-        "title": "Verify the installation",
-        "description": "Check that the Easegress pods are running successfully by executing:\n```bash\nkubectl get pods --namespace easegress\n```"
+        "title": "Check the one-node cluster status",
+        "description": "Use egctl (bundled in the same image) to check the status of the one-node cluster, the verification the upstream Quick Start shows after launching:\n```bash\ndocker exec easegress egctl get member\ndocker exec easegress egctl describe member\n```\nThe member output shows the node role, raft leader status and health."
       },
       {
-        "title": "Expose the Easegress service",
-        "description": "To access the Easegress service, you can port-forward it to your local machine:\n```bash\nkubectl port-forward svc/easegress --namespace easegress 8080:80\n```"
+        "title": "Create an HTTP proxy",
+        "description": "Create a reverse proxy from a port to backend servers with egctl, the Quick Start's primary flow. Substitute your backend URLs:\n```bash\ndocker exec easegress egctl create httpproxy demo --port 10080 \\\n  --rule=\"/pipeline=http://127.0.0.1:9095,http://127.0.0.1:9096\"\n```\nThen try it:\n```bash\ncurl -v 127.0.0.1:10080/pipeline\n```\nThe request is forwarded to one of the backend servers, utilizing a round-robin load-balancing policy. (Publish port 10080 with `-p 10080:10080` on the docker run if you curl from outside the container network.)"
       }
     ],
     "resolution": {
-      "summary": "A successful installation of Easegress will show the pods running in the 'easegress' namespace when you execute 'kubectl get pods'. You should also be able to access the service via port-forwarding on localhost:8080.",
+      "summary": "The Easegress container is running (`docker ps` shows it Up), `egctl get member` reports the one-node cluster healthy, and a request to the HTTP proxy port is forwarded to a backend server.",
       "codeSnippets": [
-        "helm repo add megaease https://charts.kubesphere.io/stable",
-        "helm install easegress megaease/easegress --namespace easegress --create-namespace --version v2.10.1",
-        "kubectl get pods --namespace easegress",
-        "kubectl port-forward svc/easegress --namespace easegress 8080:80",
-        "kubectl edit deployment easegress --namespace easegress"
+        "docker pull megaease/easegress:v2.11.0",
+        "docker run -d --name easegress -p 2379:2379 -p 2380:2380 -p 2381:2381 megaease/easegress:v2.11.0",
+        "docker exec easegress egctl get member",
+        "docker exec easegress egctl create httpproxy demo --port 10080 --rule=\"/pipeline=http://127.0.0.1:9095\""
       ]
     },
     "uninstall": [
       {
-        "title": "Remove the Helm release",
-        "description": "To cleanly remove the Easegress deployment, execute the following command to uninstall the Helm release:\n```bash\nhelm uninstall easegress --namespace easegress\n```"
-      },
-      {
-        "title": "Clean up CRDs and persistent resources",
-        "description": "Remove any Custom Resource Definitions (CRDs) and persistent volume claims (PVCs) associated with Easegress:\n```bash\nkubectl delete crd easegresses.megaease.com\nkubectl delete pvc --all --namespace easegress\n```"
-      },
-      {
-        "title": "Remove namespace and verify",
-        "description": "Delete the Easegress namespace and verify that it has been removed:\n```bash\nkubectl delete namespace easegress\nkubectl get namespaces\n```"
+        "title": "Stop and remove the container",
+        "description": "Remove the Easegress Docker container and its image:\n```bash\ndocker rm -f easegress\ndocker rmi megaease/easegress:v2.11.0\n```"
       }
     ],
     "upgrade": [
       {
-        "title": "Backup current state",
-        "description": "Before upgrading, back up the current configuration and state of the Easegress deployment:\n```bash\nkubectl get all --namespace easegress -o yaml > easegress-backup.yaml\n```"
-      },
-      {
-        "title": "Update repo and run upgrade command",
-        "description": "Update the Helm repository and upgrade the Easegress release to the latest version:\n```bash\nhelm repo update\nhelm upgrade easegress megaease/easegress --namespace easegress --version v2.11.0\n```"
-      },
-      {
-        "title": "Verify the upgrade",
-        "description": "Check that the Easegress pods are running the new version successfully:\n```bash\nkubectl get pods --namespace easegress\n```"
+        "title": "Upgrade to a newer image",
+        "description": "Easegress ships as a versioned Docker image. Check https://hub.docker.com/r/megaease/easegress/tags for the newest tag, pull it, and recreate the container with the same arguments, substituting the new tag for `<NEW_TAG>`:\n```bash\ndocker pull megaease/easegress:<NEW_TAG>\ndocker rm -f easegress\ndocker run -d --name easegress megaease/easegress:<NEW_TAG>\n```"
       }
     ],
     "troubleshooting": [
       {
-        "title": "Pods stuck in CrashLoopBackOff",
-        "description": "If the Easegress pods are in a CrashLoopBackOff state, check the logs for errors:\n```bash\nkubectl logs <pod-name> --namespace easegress\n```\nLook for any configuration issues or missing dependencies."
+        "title": "Container exits immediately",
+        "description": "Check the container logs for a startup error (a common cause is a port already in use on the host, since Easegress opens 2379, 2380 and 2381 by default):\n```bash\ndocker logs easegress\n```"
       },
       {
-        "title": "Service not reachable",
-        "description": "If you cannot access the Easegress service, ensure that the service is running and check the port-forwarding command:\n```bash\nkubectl get svc --namespace easegress\nkubectl port-forward svc/easegress --namespace easegress 8080:80\n```"
+        "title": "egctl command not found",
+        "description": "egctl ships inside the same image; run it through docker exec:\n```bash\ndocker exec easegress egctl --help\n```"
       },
       {
-        "title": "Insufficient resources",
-        "description": "If the pods are failing due to insufficient resources, check the resource requests and limits:\n```bash\nkubectl describe deployment easegress --namespace easegress\n```\nAdjust the resource limits in the deployment if necessary."
-      },
-      {
-        "title": "Helm upgrade fails",
-        "description": "If the Helm upgrade command fails, check for any existing Helm release issues:\n```bash\nhelm list --namespace easegress\n```\nIf necessary, rollback to the previous version:\n```bash\nhelm rollback easegress <revision-number> --namespace easegress\n```"
+        "title": "HTTP proxy not forwarding",
+        "description": "Confirm the httpproxy exists and that your backend servers answer directly. The proxy port must also be published to the host if you curl from outside the container network:\n```bash\ndocker exec easegress egctl get httpproxies\ncurl -v 127.0.0.1:10080/pipeline\n```"
       }
     ]
   },
@@ -95,38 +74,32 @@
     "cncfProjects": [
       "easegress"
     ],
-    "targetResourceKinds": [
-      "Deployment",
-      "Service",
-      "Namespace"
-    ],
+    "targetResourceKinds": [],
     "difficulty": "beginner",
     "issueTypes": [
       "installation",
       "configuration"
     ],
     "installMethods": [
-      "helm"
+      "docker"
     ],
     "maturity": "sandbox",
-    "projectVersion": "v2.10.1",
+    "projectVersion": "v2.11.0",
     "containerImages": [
-      "megaease/easegress:v2.10.1"
+      "megaease/easegress:v2.11.0"
     ],
     "sourceUrls": {
-      "docs": "https://megaease.com/easegress/",
+      "docs": "https://github.com/megaease/easegress",
       "repo": "https://github.com/easegress-io/easegress",
-      "helm": "https://charts.kubesphere.io/stable"
+      "installation": "https://github.com/easegress-io/easegress/blob/main/docs/01.Getting-Started/1.2.Install.md"
     },
     "qualityScore": 100
   },
   "prerequisites": {
-    "kubernetes": ">=1.24",
     "tools": [
-      "helm",
-      "kubectl"
+      "docker"
     ],
-    "description": "You need a Kubernetes cluster and Helm installed to deploy Easegress."
+    "description": "Docker must be installed and running. No Kubernetes cluster is required; Easegress runs as a standalone Docker container."
   },
   "security": {
     "scannedAt": "2026-03-01T13:12:03.189Z",

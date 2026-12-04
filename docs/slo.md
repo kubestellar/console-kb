@@ -42,7 +42,7 @@ its PR. Two caveats keep them out of the SLI tables below:
 The console-side field definitions (which event answers which adoption-metrics row, plus
 the community-vs-generated author split this repo can compute locally from
 `fixes/index.json`'s `author` fields: 34 community-authored missions from 8 authors
-against 1,703 generated ones, ~2% community content) are mapped in
+against 1,702 generated ones, ~2% community content) are mapped in
 [kubestellar/console#25218](https://github.com/kubestellar/console/pull/25218)'s
 `docs/ADOPTION-METRICS.md` update. A doc-drift test pins this section's claims to the
 files that carry them (`scripts/__tests__/slo-ga4-adoption-signals-drift.test.mjs`).
