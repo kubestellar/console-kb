@@ -240,12 +240,15 @@ as [#3774](https://github.com/kubestellar/console-kb/issues/3774), with
 the exact two-line diff included, instead of included in this docs-only
 change.
 
-`stale.yml` (daily, `0 0 * * *`) is now covered by the same alert and is
+`stale.yml` (daily, `0 0 * * *`) is covered by the same alert for
+job-level `failure` and is
 worth calling out separately because it has a real-world precedent: it
 previously failed silently with `startup_failure` due to an invalid
 `secrets:` token passed to `reusable-stale.yml` (#3057/#3071), visible only
 via the Actions tab at the time. A repeat of that failure mode today would
-now generate a tracked `kind/bug` issue instead.
+still generate no issue: a `startup_failure` produces no `workflow_run`
+event for the alert to evaluate (see the 2026-12-04 verification below),
+so the #3057 failure mode remains outside the alert's reach.
 
 A second alert blind spot was confirmed on 2026-12-04 (first seen
 2026-11-09): correlated `startup_failure` bursts in which **every**
@@ -268,12 +271,22 @@ only PR-hygiene and cosmetic checks are lost) and mitigation guidance are
 in
 [`runbooks/incident-response-scheduled-workflow-failure.md`](../runbooks/incident-response-scheduled-workflow-failure.md)'s
 "Incident class: correlated `startup_failure` bursts across all four
-`pull_request_target` workflows" section. **Now covered**: issue
-[#3967](https://github.com/kubestellar/console-kb/issues/3967)'s
-workflows-lane change added a `startup_failure`-gated arm to
-`scheduled-workflow-failure-issue.yml` and put the four
-`pull_request_target` workflow names on its watch list, so a burst now
-files tracked issues automatically.
+`pull_request_target` workflows" section. **Attempted coverage does not
+work**: issue [#3967](https://github.com/kubestellar/console-kb/issues/3967)'s
+workflows-lane change (PR
+[#3972](https://github.com/kubestellar/console-kb/pull/3972)) added a
+`startup_failure`-gated arm to `scheduled-workflow-failure-issue.yml`
+and put the four `pull_request_target` workflow names on its watch
+list, but verification on 2026-12-04 showed the arm is unreachable:
+GitHub does not start a `workflow_run`-triggered run for a source run
+that failed at startup, so the arm's condition is never evaluated. In
+the ~3.5 hours after #3972 merged, 22 `startup_failure` completions of
+the four watched workflows produced zero alert issues (all 81 alert
+runs in the window skipped, each traceable to a non-`startup_failure`
+completion). The gap this paragraph tracks remains open; a scheduled
+Actions-API patrol that can actually see the `startup_failure`
+conclusion is specified in issue
+[#3981](https://github.com/kubestellar/console-kb/issues/3981).
 
 This silent-failure gap is not limited to cron-triggered workflows: `PR
 Verifier` (`.github/workflows/pr-verifier.yml`, triggered on
@@ -298,10 +311,14 @@ fifth recorded `startup_failure` incident for this workflow since
 for the retrospective on why none of the first four incidents produced a
 safeguard against this recurring failure class before #3441 finally broke
 the cycle. The underlying silent-failure gap (no alert distinguishing a
-`startup_failure` from a healthy run) is now closed for the workflows on
-`scheduled-workflow-failure-issue.yml`'s watch list, which includes the
-scheduled/publish workflows and the four `pull_request_target`
-workflows — see above.
+`startup_failure` from a healthy run) remains open for every workflow:
+the `startup_failure` arm added to
+`scheduled-workflow-failure-issue.yml` by #3972 cannot fire, because a
+`workflow_run`-triggered workflow is never started for a source run
+that failed at startup (see above and the runbook's Prevention
+section); issue
+[#3981](https://github.com/kubestellar/console-kb/issues/3981) carries
+the working alternative.
 
 Separately, the section 2 "known exception" above (`cncf-mission-gen.yml`'s
 `--admin` auto-merge bypassing `Mission Safety Scan` and `Validate Mission Schema`)
