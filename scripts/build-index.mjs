@@ -116,11 +116,10 @@ function extractIssueTypes(data) {
   return types;
 }
 
-export async function buildIndex(targetDir = SOLUTIONS_DIR) {
-  const startedAt = Date.now();
+export async function collectMissions(targetDir = SOLUTIONS_DIR) {
   // Walk both the fixes/ and runbooks/ directories
   let allFiles = await walkDir(targetDir);
-  
+
   if (targetDir === SOLUTIONS_DIR) {
     const runbookFiles = await walkDir(RUNBOOKS_DIR).catch(() => {
       log.warn('No runbooks/ directory found — skipping');
@@ -138,11 +137,39 @@ export async function buildIndex(targetDir = SOLUTIONS_DIR) {
     else skipped += 1;
   }
 
+  return {
+    missions: missions.sort((a, b) => a.title.localeCompare(b.title)),
+    skipped,
+    totalFiles: allFiles.length,
+  };
+}
+
+// Pure in-memory index projection of collectMissions(): same shape buildIndex
+// writes (minus generatedAt, which is a build timestamp, not a content
+// property). Read-only - writes nothing, emits no step summary. Consumers
+// that need to compare "what would a fresh build index" against the
+// checked-in artifact (runbook-catalog-invariants.test.mjs's race
+// discriminator) use this so the comparison cannot mutate the tree.
+export async function computeIndex(targetDir = SOLUTIONS_DIR) {
+  const { missions, skipped, totalFiles } = await collectMissions(targetDir);
+  return {
+    version: 1,
+    count: missions.length,
+    missions,
+    skipped,
+    totalFiles,
+  };
+}
+
+export async function buildIndex(targetDir = SOLUTIONS_DIR) {
+  const startedAt = Date.now();
+  const { missions, skipped, totalFiles } = await collectMissions(targetDir);
+
   const index = {
     version: 1,
     generatedAt: new Date().toISOString(),
     count: missions.length,
-    missions: missions.sort((a, b) => a.title.localeCompare(b.title)),
+    missions,
   };
   const targetIndexPath = targetDir === SOLUTIONS_DIR ? INDEX_PATH : join(targetDir, 'index.json');
   await writeFile(targetIndexPath, JSON.stringify(index, null, 2) + '\n');
@@ -158,7 +185,7 @@ export async function buildIndex(targetDir = SOLUTIONS_DIR) {
   appendStepSummaryTable(
     '📇 Mission Index Build Summary',
     [
-      ['Files scanned', allFiles.length],
+      ['Files scanned', totalFiles],
       ['Missions indexed', missions.length],
       ['Skipped (no metadata / parse error)', skipped],
       ['Duration (ms)', durationMs],
@@ -167,7 +194,7 @@ export async function buildIndex(targetDir = SOLUTIONS_DIR) {
   );
 
   log.summary('build-index-summary', {
-    totalFiles: allFiles.length,
+    totalFiles,
     missions: missions.length,
     skipped,
     durationMs,
