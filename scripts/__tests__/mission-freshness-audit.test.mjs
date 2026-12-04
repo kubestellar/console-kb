@@ -129,6 +129,52 @@ describe('chartVersionsFromIndexBody', () => {
     expect(chartVersionsFromIndexBody(indexBody, 'other-chart')).toEqual(['1.0.0'])
     expect(chartVersionsFromIndexBody(indexBody, 'absent')).toEqual([])
   })
+  it('ignores dependency and annotation sub-block versions (kaito/argo-cd class)', () => {
+    // Shape of https://kaito-project.github.io/kaito/index.yaml: the
+    // workspace entry opens with `annotations:`/`dependencies:` items whose
+    // nested `version:` lines are foreign chart versions (flux2 2.16.3), not
+    // workspace chart versions. The regression this guards: the fallback
+    // parsed 2.16.3 as the workspace chart's latest.
+    const kaitoIndexBody = [
+      'apiVersion: v1',
+      'entries:',
+      '  workspace:',
+      '  - annotations:',
+      '      artifacthub.io/license: Apache-2.0',
+      '    apiVersion: v2',
+      '    appVersion: 0.8.0-rc.0',
+      '    dependencies:',
+      '    - condition: featureGates.gatewayAPIInferenceExtension',
+      '      name: flux2',
+      '      repository: https://fluxcd-community.github.io/helm-charts',
+      '      version: 2.16.3',
+      '    - condition: featureGates.disableNodeAutoProvisioning',
+      '      name: gpu-feature-discovery',
+      '      version: 0.17.4',
+      '    description: A Helm chart to install AI Toolchain Operator Workspace',
+      '    name: workspace',
+      '    urls:',
+      '    - https://kaito-project.github.io/kaito/charts/kaito/workspace-0.8.0-rc.0.tgz',
+      '    version: 0.8.0-rc.0',
+      '  - apiVersion: v2',
+      '    dependencies:',
+      '    - name: flux2',
+      '      version: 2.16.3',
+      '    name: workspace',
+      '    version: 0.7.2',
+      '  gpu-provisioner:',
+      '  - apiVersion: v2',
+      '    appVersion: 0.2.0',
+      '    version: 0.2.0',
+      '',
+    ].join('\n')
+    const workspace = chartVersionsFromIndexBody(kaitoIndexBody, 'workspace')
+    expect(workspace).toEqual(['0.8.0-rc.0', '0.7.2'])
+    expect(latestStable(workspace)).toBe('0.7.2')
+    // appVersion (0.2.0 here) must never be collected as a chart version
+    expect(chartVersionsFromIndexBody(kaitoIndexBody, 'gpu-provisioner')).toEqual(['0.2.0'])
+    expect(chartVersionsFromIndexBody(kaitoIndexBody, 'absent')).toEqual([])
+  })
 })
 
 describe('auditCatalog', () => {
