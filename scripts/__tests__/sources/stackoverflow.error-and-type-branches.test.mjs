@@ -19,6 +19,23 @@ import { StackOverflowSource } from '../../sources/stackoverflow.mjs'
 
 const ORIGINAL_FETCH = globalThis.fetch
 
+// extractMission() -> buildMission() -> synthesizeMission() selects a real
+// LLM backend whenever one of these is set in the ambient environment, and
+// then makes live network calls (api.anthropic.com / the proxy) with retry
+// backoff — long enough to blow the 5s test timeout when a developer runs
+// `npm test` with a key in their shell. CI is green only because its runner
+// sets none of them. Same guard as stackoverflow.branches.test.mjs /
+// reddit.branches.test.mjs: clear before each test, restore after.
+const ENV_KEYS = ['USE_COPILOT', 'COPILOT_TOKEN', 'GITHUB_TOKEN', 'ANTHROPIC_API_KEY', 'LLM_BASE_URL', 'LLM_API_KEY']
+const ORIGINAL_ENV = Object.fromEntries(ENV_KEYS.map(key => [key, process.env[key]]))
+
+function restoreEnv() {
+  for (const key of ENV_KEYS) {
+    if (ORIGINAL_ENV[key] === undefined) delete process.env[key]
+    else process.env[key] = ORIGINAL_ENV[key]
+  }
+}
+
 const TEST_PROJECT = {
   name: 'KubeVirt',
   repo: 'kubevirt/kubevirt',
@@ -163,6 +180,8 @@ describe('StackOverflowSource — error and quota branches', () => {
 
 describe('StackOverflowSource — extractMission null-answer and type detection', () => {
   beforeEach(() => {
+    restoreEnv()
+    for (const key of ENV_KEYS) delete process.env[key]
     vi.spyOn(console, 'log').mockImplementation(() => {})
     // stackoverflow.mjs logs warnings via the shared structured logger
     // (scripts/lib/logger.mjs), which writes JSON lines directly to
@@ -172,6 +191,7 @@ describe('StackOverflowSource — extractMission null-answer and type detection'
 
   afterEach(() => {
     vi.restoreAllMocks()
+    restoreEnv()
   })
 
   it('returns null when fetchAcceptedAnswer yields no answer', async () => {
@@ -327,6 +347,8 @@ describe('StackOverflowSource — fetchAcceptedAnswer real fetch paths', () => {
 
 describe('StackOverflowSource — extractHtmlCodeBlocks length + keyword filters (issue #3130)', () => {
   beforeEach(() => {
+    restoreEnv()
+    for (const key of ENV_KEYS) delete process.env[key]
     vi.spyOn(console, 'log').mockImplementation(() => {})
     // stackoverflow.mjs logs warnings via the shared structured logger
     // (scripts/lib/logger.mjs), which writes JSON lines directly to
@@ -336,6 +358,7 @@ describe('StackOverflowSource — extractHtmlCodeBlocks length + keyword filters
 
   afterEach(() => {
     vi.restoreAllMocks()
+    restoreEnv()
   })
 
   it('drops a <pre><code> block shorter than 21 chars even when it contains apiVersion:', async () => {
@@ -424,6 +447,8 @@ describe('StackOverflowSource — extractHtmlCodeBlocks length + keyword filters
 
 describe('StackOverflowSource — extractStepsFromHtml 10-item cap (issue #3130)', () => {
   beforeEach(() => {
+    restoreEnv()
+    for (const key of ENV_KEYS) delete process.env[key]
     vi.spyOn(console, 'log').mockImplementation(() => {})
     // stackoverflow.mjs logs warnings via the shared structured logger
     // (scripts/lib/logger.mjs), which writes JSON lines directly to
@@ -433,6 +458,7 @@ describe('StackOverflowSource — extractStepsFromHtml 10-item cap (issue #3130)
 
   afterEach(() => {
     vi.restoreAllMocks()
+    restoreEnv()
   })
 
   it('caps step extraction at 10 <li> items even when the answer supplies more', async () => {

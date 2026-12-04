@@ -245,12 +245,19 @@ describe('RedditSource.fetchTopComments — extra shape and empty-result arms', 
 
 describe('RedditSource.extractMission — detectType default and no-steps arms', () => {
   beforeEach(() => {
+    // extractMission() -> buildMission() -> synthesizeMission() would make
+    // real LLM calls (and blow the 5s timeout) if an ambient key survived
+    // into this describe; the file's other describes already clear ENV_KEYS,
+    // this one did not — the same guard completes it here.
+    restoreEnv()
+    for (const k of ENV_KEYS) delete process.env[k]
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     vi.spyOn(console, 'log').mockImplementation(() => {})
   })
   afterEach(() => {
     vi.restoreAllMocks()
     globalThis.fetch = ORIGINAL_FETCH
+    restoreEnv()
   })
 
   it('falls through to detectType default "troubleshooting" (line 194/195)', async () => {
