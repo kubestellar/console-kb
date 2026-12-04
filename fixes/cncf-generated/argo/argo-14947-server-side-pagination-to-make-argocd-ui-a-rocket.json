@@ -6,32 +6,30 @@
   "authorGithub": "kubestellar",
   "mission": {
     "title": "argo: Server-side pagination to make ArgoCD UI a rocket",
-    "description": "Server-side pagination to make ArgoCD UI a rocket. Requested by 165+ users.",
+    "description": "Upstream feature request: server-side pagination for the ArgoCD UI's /applications endpoint, popular with large fleets (165+ reactions, 72 comments on the source issue). The ArgoCD maintainers have not implemented it; a community workaround exists with known limits. This mission frames the current state honestly rather than claiming a fix.",
     "type": "feature",
-    "status": "completed",
+    "status": "open",
     "steps": [
       {
-        "title": "Check current argo deployment",
-        "description": "Verify your argo version and configuration:\n```bash\nkubectl get pods -n argo -l app.kubernetes.io/name=argo\nhelm list -n argo 2>/dev/null || echo \"Not installed via Helm\"\n```\nThis feature requires a working argo installation."
+        "title": "Understand the feature request",
+        "description": "The source issue (https://github.com/argoproj/argo-cd/issues/14947) asks for server-side pagination on the default /applications endpoint: with 2000+ Applications, the UI loads the full list and is slow. Read the issue thread for the maintainer discussion on payload vs CPU bottlenecks before deciding whether the workaround suits your fleet."
       },
       {
-        "title": "Review argo configuration",
-        "description": "Inspect the relevant argo configuration:\n```bash\nkubectl get all -n argo -l app.kubernetes.io/name=argo\nkubectl get configmap -n argo -l app.kubernetes.io/part-of=argo\n```\nWe're on ArgoCD `2.4.2+c6d0c8b` with more than 2000 Applications and suffering from an annoying issue with slow UI loading default `/applications` endpoint.  JFY: G"
+        "title": "Check your ArgoCD version and scale",
+        "description": "```bash\nkubectl get pods -n argocd -l app.kubernetes.io/name=argocd\nhelm list -n argocd 2>/dev/null || echo \"Not installed via Helm\"\n```\nThe issue reports ArgoCD 2.4.2 with more than 2000 Applications. Newer ArgoCD releases have shipped performance and pagination improvements; check the release notes for your version before applying any workaround."
       },
       {
-        "title": "Apply the fix for Server-side pagination to make ArgoCD UI a rocket",
-        "description": "to prioritize that change, I think we'd need reason to believe that payload is a significant performance bottleneck. For now, it seems like CPU is the more significant bottleneck.\n```yaml\nfunc pruneApplication(a *appv1.Application) appv1.Application {\n\ta = a.DeepCopy()\n\tdefer func() {\n\t\tif e := recover(); e != nil {\n\t\t\tlog.Errorf(\"[edenz] error: %v\\n%s\", e, debug.Stack())\n\t\t}\n\t}()\n\tif a.Status.OperationState != nil && a.Status.OperationState.Operation.Sync != nil && len(a.Status.OperationState.Operation.Sync.Resources) > 0 {\n\t\ta.Status.OperationState.Operation.Sync.Resources = nil\n\t\tfmt.Println(\"[edenz] Pruning OperationState\", a.Status.OperationState.Operation.Sync.Resources)\n\t}\n\tif a.Status.OperationState != nil && a.Status.OperationState.SyncResult != nil && len(a.Status.Ope\n```"
+        "title": "Review the community workaround and its limits (optional)",
+        "description": "A community member demonstrated pruning Application status payloads (nil-ing OperationState.Sync.Resources and SyncResult.Resources) to shrink the /applications response. It was a debugging demonstration, not a merged fix: it drops data the UI and controller may rely on, prints debug output, and is not maintained upstream. Treat it as evidence of where the payload weight sits, not as production guidance. See the snippet and discussion on the source issue."
       },
       {
-        "title": "Verify the feature works",
-        "description": "Test that the new capability is working as expected:\n```bash\nkubectl get pods -n argo -l app.kubernetes.io/name=argo\nkubectl get events -n argo --sort-by='.lastTimestamp' | tail -10\n```\nConfirm the feature described in \"Server-side pagination to make ArgoCD UI a rocket\" is functioning correctly."
+        "title": "Track the upstream feature",
+        "description": "Server-side pagination remains an open upstream feature request. If the payload is a significant bottleneck for your fleet, add your scale data and reactions to https://github.com/argoproj/argo-cd/issues/14947; the maintainers have said prioritization needs evidence that payload, not CPU, is the dominant bottleneck."
       }
     ],
     "resolution": {
-      "summary": "to prioritize that change, I think we'd need reason to believe that payload is a significant performance bottleneck. For now, it seems like CPU is the more significant bottleneck.",
-      "codeSnippets": [
-        "func pruneApplication(a *appv1.Application) appv1.Application {\n\ta = a.DeepCopy()\n\tdefer func() {\n\t\tif e := recover(); e != nil {\n\t\t\tlog.Errorf(\"[edenz] error: %v\\n%s\", e, debug.Stack())\n\t\t}\n\t}()\n\tif a.Status.OperationState != nil && a.Status.OperationState.Operation.Sync != nil && len(a.Status.OperationState.Operation.Sync.Resources) > 0 {\n\t\ta.Status.OperationState.Operation.Sync.Resources = nil\n\t\tfmt.Println(\"[edenz] Pruning OperationState\", a.Status.OperationState.Operation.Sync.Resources)\n\t}\n\tif a.Status.OperationState != nil && a.Status.OperationState.SyncResult != nil && len(a.Status.OperationState.SyncResult.Resources) > 0 {\n\t\ta.Status.OperationState.SyncResult.Resources = nil\n\t\tfmt.Println(\"[edenz] Pruning SyncResult\", a.Status.OperationState.SyncResult.Resources)\n\t}\n\tif len(a.Stat"
-      ]
+      "summary": "Open upstream feature request. The ArgoCD maintainers have not implemented server-side pagination for the /applications endpoint; they asked for evidence that payload size (not CPU) is the dominant bottleneck before prioritizing it. The community payload-pruning snippet in the issue thread is an unmaintained debugging demonstration, not a fix. Watch the source issue for a shipped implementation.",
+      "codeSnippets": []
     }
   },
   "metadata": {
@@ -39,14 +37,13 @@
       "argo",
       "graduated",
       "app-definition",
-      "feature"
+      "feature",
+      "open-feature-request"
     ],
     "cncfProjects": [
       "argo"
     ],
-    "targetResourceKinds": [
-      "Ingress"
-    ],
+    "targetResourceKinds": [],
     "difficulty": "advanced",
     "issueTypes": [
       "feature"
