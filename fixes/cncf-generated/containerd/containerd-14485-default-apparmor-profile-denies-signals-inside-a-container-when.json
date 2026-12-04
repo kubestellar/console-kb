@@ -1,0 +1,89 @@
+{
+  "version": "kc-mission-v1",
+  "name": "containerd-14485-default-apparmor-profile-denies-signals-inside-a-container-when",
+  "missionClass": "fixer",
+  "author": "KubeStellar Bot",
+  "authorGithub": "kubestellar",
+  "mission": {
+    "title": "containerd: Default AppArmor profile denies signals inside a container when the label is stacked (`//&unconfined`, Ubuntu apparmor_restrict_unprivileged_unconfined=1)",
+    "description": "On Ubuntu nodes with kernel.apparmor_restrict_unprivileged_unconfined=1 (the Ubuntu default from /usr/lib/sysctl.d/10-apparmor.conf), an unprivileged runc change_onexec is converted to a stack, labeling every container process cri-containerd.apparmor.d//&unconfined. containerd's default AppArmor profile only allows signal/ptrace for the literal peer name, so processes in the same container can no longer signal each other (PostgreSQL: \"could not signal for checkpoint: Permission denied\"; Go runtimes lose SIGURG async preemption; MySQL and rsync stall). This is host-level AppArmor behavior on the node, not a namespaced workload failure. Requested by 16+ users.",
+    "type": "security",
+    "status": "completed",
+    "steps": [
+      {
+        "title": "Confirm the node sysctl that triggers label stacking",
+        "description": "SSH to an affected node (or use a node debug pod: kubectl debug node/<node-name> -it --image=busybox). This issue is host-level AppArmor behavior, so the check runs on the node, not against a namespace:\n```bash\nsysctl kernel.apparmor_restrict_unprivileged_unconfined\n```\n`= 1` means the kernel stacks `//&unconfined` onto unprivileged profile changes (Ubuntu default, set by `/usr/lib/sysctl.d/10-apparmor.conf` in the `apparmor` package). `= 0` means this specific issue does not apply.\n\nIdentify which nodes carry a container process label that is stacked:\n```bash\n# on the node: find a container process PID (example: postgres;\n# use any process running inside a container)\npidof postgres\ncat /proc/<pid>/attr/current\n```\nThe affected form is `cri-containerd.apparmor.d//&unconfined (enforce)` — a stacked label. The plain `cri-containerd.apparmor.d (enforce)` form does not hit this bug."
+      },
+      {
+        "title": "Find AppArmor signal DENIED entries in the node kernel log",
+        "description": "The kernel audit log, not kubectl, is the evidence for this issue. On the node:\n```bash\ndmesg -T | grep -i 'apparmor=\"DENIED\"' | grep -E 'operation=\"(signal|ptrace)\"' | tail -20\n```\nor, when dmesg is rate-limited:\n```bash\njournalctl -k --since \"-1h\" | grep -i 'apparmor=\"DENIED\"' | grep 'operation=\"signal\"' | tail -20\n```\nThe matching denial looks like:\n```yaml\napparmor=\"DENIED\" operation=\"signal\" class=\"signal\" profile=\"cri-containerd.apparmor.d\" comm=\"postgres\" requested_mask=\"send\" denied_mask=\"send\" signal=urg peer=\"cri-containerd.apparmor.d//&unconfined\"\n```\nThe `profile=` is the containerd default profile and the `peer=` is the same profile name with `//&unconfined` appended — that stacked peer is what the stock profile does not allow. Typical first symptom per workload:\n- PostgreSQL: `could not signal for checkpoint: Permission denied`, standbys that never start a walreceiver\n- Go services silently losing SIGURG (async preemption)\n- MySQL entrypoint stuck after `[Entrypoint]: Switching to dedicated user 'mysql'`\n- rsync transfers that report 100% progress but never finish"
+      },
+      {
+        "title": "Reproduce the denied signal on the node without Kubernetes",
+        "description": "Before changing anything, confirm the profile (not the workload) is at fault. On the node, with the default profile loaded:\n```bash\nsetpriv --reuid 65534 --regid 65534 --clear-groups \\\n  aa-exec -p cri-containerd.apparmor.d -- sh -c 'sleep 30 & kill -URG $!'\n```\n`kill: Permission denied` (EACCES) reproduces the bug. `kill` succeeding, or a plain `Unconfined` label, means this issue is not present and the stall has another cause."
+      },
+      {
+        "title": "Apply the fix: upgrade containerd to v2.3.8+ / v2.4.3+ or patch the profile",
+        "description": "Fixed upstream in containerd PR #14590/#14591 (backport of #14487, \"apparmor: allow signals and ptrace for stacked profile peers\"), shipped in containerd v2.3.8 and v2.4.3. Preferred: upgrade the container runtime package on the affected nodes to one of those releases or later, then restart containerd:\n```bash\n# on the node, after installing a fixed containerd\nsystemctl restart containerd   # or restart the k3s/rke2 agent embedding containerd\n```\n\nIf the runtime cannot be upgraded yet, load a corrected host copy of the profile before containerd starts — `LoadDefaultProfile` skips loading when a profile of that name is already loaded, so the host copy wins. Create `/etc/apparmor.d/cri-containerd.apparmor.d` containing containerd's default profile plus the two stacked-peer rules:\n```yaml\n  # Container processes may send signals amongst themselves.\n  signal (send,receive) peer=cri-containerd.apparmor.d,\n  # With kernel.apparmor_restrict_unprivileged_unconfined=1, an unprivileged\n  # profile change is converted to stacking, producing the label below.\n  # Allow signals to peers with this stacked label as well.\n  signal (send,receive) peer=cri-containerd.apparmor.d//&unconfined,\n  # allow processes within the container to trace each other,\n  # provided all other LSM and yama settings allow it.\n  ptrace (trace,tracedby,read,readby) peer=cri-containerd.apparmor.d,\n  ptrace (trace,tracedby,read,readby) peer=cri-containerd.apparmor.d//&unconfined,\n```\nThen load it and restart the runtime so new containers pick it up:\n```bash\napparmor_parser -r /etc/apparmor.d/cri-containerd.apparmor.d\nsystemctl restart containerd   # or restart the k3s/rke2 agent\n```\nThe exact stacked peer is allowed — no wildcard `//&*` and no new permissions beyond what the unstacked name already had, so AppArmor stays enforcing and the Ubuntu restriction stays enabled. Recreate the affected pods afterwards (`kubectl rollout restart deployment/<name>` for each affected workload, or delete the stuck pods) so their processes are re-labeled under the corrected profile.\n\nAvoid the blunter workarounds unless you accept weaker isolation: setting `kernel.apparmor_restrict_unprivileged_unconfined=0` weakens host hardening, and `securityContext.appArmorProfile.type: Unconfined` per pod requires PodSecurity `privileged` on the namespace and removes the confinement entirely."
+      },
+      {
+        "title": "Verify no new AppArmor signal denials and workloads recover",
+        "description": "On the node, re-run the reproduction from the earlier step — `kill` must now succeed:\n```bash\nsetpriv --reuid 65534 --regid 65534 --clear-groups \\\n  aa-exec -p cri-containerd.apparmor.d -- sh -c 'sleep 30 & kill -URG $!'\n```\nThen watch the kernel log over a post-apply window for zero new CRI-profile signal denials:\n```bash\njournalctl -k --since \"-10m\" | grep 'apparmor=\"DENIED\"' | grep -E 'profile=\"cri-containerd.apparmor.d\"' | grep 'operation=\"signal\"'\n# expected: no output\n```\nConfirm the profile in force now carries the stacked-peer rules:\n```bash\naa-status | grep -A2 cri-containerd\n```\nFinally confirm the workload symptoms from the cluster side, where they were first observed — e.g. a PostgreSQL standby that was stuck at \"the database system is starting up\" with no walreceiver comes up and streams:\n```bash\nkubectl get pods -o wide | grep <affected-workload>\nkubectl logs <pod-name> --since=5m | tail -10\n```\nA pod that was Ready-but-stalled (rsync, MySQL entrypoint) completes its startup sequence. The same pod on an unpatched node still shows the denials, which distinguishes this fix from workload-side regressions."
+      }
+    ],
+    "resolution": {
+      "summary": "On Ubuntu nodes with kernel.apparmor_restrict_unprivileged_unconfined=1, the kernel converts runc's unprivileged change_onexec into a stack, labeling container processes cri-containerd.apparmor.d//&unconfined. The default containerd profile only allowed signal and ptrace for the literal profile name, so same-container signals were denied (PostgreSQL \"could not signal for checkpoint: Permission denied\", stalled Go/MySQL/rsync processes). The root cause is fixed in containerd v2.3.8 and v2.4.3 (backports of #14487): the default profile now also allows the exact stacked peer {{.Name}}//&unconfined for the same signal and ptrace permissions the unstacked name already had, keeping AppArmor enforcing. Where the runtime cannot be upgraded immediately, loading a host copy of the profile with those two rules before containerd starts is the interim fix — LoadDefaultProfile skips loading when a profile of that name is already loaded, so the host copy is used.",
+      "codeSnippets": [
+        "apparmor=\"DENIED\" operation=\"signal\" class=\"signal\" profile=\"cri-containerd.apparmor.d\" comm=\"postgres\" requested_mask=\"send\" denied_mask=\"send\" signal=urg peer=\"cri-containerd.apparmor.d//&unconfined\"",
+        "  signal (send,receive) peer={{.Name}},\n  signal (send,receive) peer={{.Name}}//&unconfined,\n  ptrace (trace,tracedby,read,readby) peer={{.Name}},\n  ptrace (trace,tracedby,read,readby) peer={{.Name}}//&unconfined,",
+        "setpriv --reuid 65534 --regid 65534 --clear-groups \\\n  aa-exec -p cri-containerd.apparmor.d -- sh -c 'sleep 30 & kill -URG $!'"
+      ]
+    }
+  },
+  "metadata": {
+    "tags": [
+      "containerd",
+      "graduated",
+      "runtime",
+      "security",
+      "apparmor"
+    ],
+    "cncfProjects": [
+      "containerd"
+    ],
+    "targetResourceKinds": [
+      "Pod",
+      "Namespace",
+      "Node"
+    ],
+    "difficulty": "intermediate",
+    "issueTypes": [
+      "security"
+    ],
+    "maturity": "graduated",
+    "sourceUrls": {
+      "issue": "https://github.com/containerd/containerd/issues/14485",
+      "repo": "https://github.com/containerd/containerd"
+    },
+    "reactions": 16,
+    "comments": 7,
+    "synthesizedBy": "copilot"
+  },
+  "prerequisites": {
+    "kubernetes": ">=1.24",
+    "tools": [
+      "kubectl",
+      "ssh",
+      "sysctl",
+      "journalctl",
+      "apparmor_parser"
+    ],
+    "description": "Root or sudo access on an affected Ubuntu node running containerd (standalone, or embedded in k3s/rke2) with kernel.apparmor_restrict_unprivileged_unconfined=1 and AppArmor enforcing. Verification and the apply step run on the node: sysctl, dmesg/journalctl, aa-exec, setpriv, and apparmor_parser must be available there (apparmor package). kubectl is only used from the cluster side to confirm workload recovery."
+  },
+  "security": {
+    "scannedAt": "2026-11-17T06:04:40.296Z",
+    "scannerVersion": "cncf-gen-3.0.0",
+    "sanitized": true,
+    "findings": []
+  }
+}
