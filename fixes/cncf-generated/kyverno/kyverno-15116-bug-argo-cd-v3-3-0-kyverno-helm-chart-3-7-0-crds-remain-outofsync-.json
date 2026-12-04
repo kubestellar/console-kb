@@ -1,0 +1,77 @@
+{
+  "version": "kc-mission-v1",
+  "name": "kyverno-15116-bug-argo-cd-v3-3-0-kyverno-helm-chart-3-7-0-crds-remain-outofsync-",
+  "missionClass": "fixer",
+  "author": "KubeStellar Bot",
+  "authorGithub": "kubestellar",
+  "mission": {
+    "title": "kyverno: [Bug] Argo CD v3.3.0 + Kyverno Helm chart 3.7.0: CRDs remain OutOfSync after upgrade due to empty metadata maps",
+    "description": "[Bug] Argo CD v3.3.0 + Kyverno Helm chart 3.7.0: CRDs remain OutOfSync after upgrade due to empty metadata maps. This issue affects 28+ users.",
+    "type": "troubleshoot",
+    "status": "completed",
+    "steps": [
+      {
+        "title": "Identify kyverno troubleshoot symptoms",
+        "description": "Check for the issue in your kyverno deployment:\n```bash\nkubectl get pods -n kyverno -l app.kubernetes.io/name=kyverno\nkubectl logs -l app.kubernetes.io/name=kyverno -n kyverno --tail=100 | grep -i error\n```\nLook for errors or warnings in the logs that may indicate the issue."
+      },
+      {
+        "title": "Review kyverno configuration",
+        "description": "Inspect the relevant kyverno configuration:\n```bash\nkubectl get all -n kyverno -l app.kubernetes.io/name=kyverno\nkubectl get configmap -n kyverno -l app.kubernetes.io/part-of=kyverno\n```\nWhen deploying Kyverno via Argo CD + Helm, upgrading the Kyverno Helm chart from 3.6.2 to 3.7.0 consistently leaves the application OutOfSync.\n\nThe diff reported by Argo CD is always on Kyverno CRDs and does not converge."
+      },
+      {
+        "title": "Pin non-empty metadata on the Kyverno CRDs",
+        "description": "Chart 3.7.0 renders the Kyverno CRDs with empty `metadata.annotations`/`metadata.labels` maps, which Argo CD treats as drift against the live objects (where the fields are absent) on every reconciliation. Work around it by pinning non-empty metadata values in your Helm values so the rendered CRDs match the live objects and the diff converges:\n```yaml\nkyverno-api:\n  labels:\n    app.kubernetes.io/managed-by: Helm\n  annotations:\n    meta.helm.sh/release-name: kyverno\n```\nSome CRDs are not managed by the `kyverno-api` subchart; for those, either add equivalent labels via a Kustomize patch or ignore the CRD metadata in the Argo CD Application:\n```yaml\nspec:\n  ignoreDifferences:\n  - group: apiextensions.k8s.io\n    kind: CustomResourceDefinition\n    jsonPointers:\n      - /metadata/annotations\n      - /metadata/labels\n```\nThen sync the Argo CD Application and confirm the CRDs converge to Synced/Healthy."
+      },
+      {
+        "title": "Confirm [Bug] Argo CD v3.3.0 + Kyverno Helm chart 3.7.0:… is resolved",
+        "description": "Verify the fix by checking that the original error no longer occurs:\n```bash\nkubectl logs -l app.kubernetes.io/name=kyverno -n kyverno --tail=50 --since=5m\nkubectl get events -n kyverno --sort-by='.lastTimestamp' | tail -10\n```\nConfirm that the issue symptoms are gone."
+      }
+    ],
+    "resolution": {
+      "summary": "Root cause: Kyverno Helm chart 3.7.0 renders its CRDs with empty `metadata.annotations` and `metadata.labels` maps, while the live CRD objects omit these fields entirely. Argo CD treats the empty-map-vs-missing-field difference as drift, so the application stays permanently OutOfSync after the 3.6.x → 3.7.0 upgrade. Workaround: pin non-empty annotations/labels on the CRDs (for example via the `kyverno-api.labels`/`kyverno-api.annotations` Helm values or a Kustomize patch), or ignore the CRD metadata fields in the Argo CD Application with `ignoreDifferences` on `/metadata/annotations` and `/metadata/labels`. Once the rendered metadata matches the live objects, the diff stabilizes and the Kyverno CRDs report Synced/Healthy.",
+      "codeSnippets": [
+        "kyverno-api:\n  labels:\n    app.kubernetes.io/managed-by: Helm\n  annotations:\n    meta.helm.sh/release-name: kyverno",
+        "spec:\n  ignoreDifferences:\n  - group: apiextensions.k8s.io\n    kind: CustomResourceDefinition\n    jsonPointers:\n      - /metadata/annotations\n      - /metadata/labels"
+      ]
+    }
+  },
+  "metadata": {
+    "tags": [
+      "kyverno",
+      "incubating",
+      "security",
+      "troubleshoot"
+    ],
+    "cncfProjects": [
+      "kyverno"
+    ],
+    "targetResourceKinds": [
+      "Deployment"
+    ],
+    "difficulty": "advanced",
+    "issueTypes": [
+      "troubleshoot"
+    ],
+    "maturity": "incubating",
+    "sourceUrls": {
+      "issue": "https://github.com/kyverno/kyverno/issues/15116",
+      "repo": "https://github.com/kyverno/kyverno"
+    },
+    "reactions": 28,
+    "comments": 16,
+    "synthesizedBy": "copilot"
+  },
+  "prerequisites": {
+    "kubernetes": ">=1.24",
+    "tools": [
+      "kubectl"
+    ],
+    "description": "A running Kubernetes cluster with kyverno installed or the issue environment reproducible."
+  },
+  "security": {
+    "scannedAt": "2026-11-14T06:09:12.060Z",
+    "scannerVersion": "cncf-gen-3.0.0",
+    "sanitized": true,
+    "findings": []
+  }
+}
