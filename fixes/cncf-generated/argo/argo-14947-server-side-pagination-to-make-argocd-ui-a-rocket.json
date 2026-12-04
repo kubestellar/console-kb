@@ -1,0 +1,73 @@
+{
+  "version": "kc-mission-v1",
+  "name": "argo-14947-server-side-pagination-to-make-argocd-ui-a-rocket",
+  "missionClass": "fixer",
+  "author": "KubeStellar Bot",
+  "authorGithub": "kubestellar",
+  "mission": {
+    "title": "argo: Server-side pagination to make ArgoCD UI a rocket",
+    "description": "Upstream feature request: server-side pagination for the ArgoCD UI's /applications endpoint, popular with large fleets (165+ reactions, 72 comments on the source issue). The ArgoCD maintainers have not implemented it; a community workaround exists with known limits. This mission frames the current state honestly rather than claiming a fix.",
+    "type": "feature",
+    "status": "open",
+    "steps": [
+      {
+        "title": "Understand the feature request",
+        "description": "The source issue (https://github.com/argoproj/argo-cd/issues/14947) asks for server-side pagination on the default /applications endpoint: with 2000+ Applications, the UI loads the full list and is slow. Read the issue thread for the maintainer discussion on payload vs CPU bottlenecks before deciding whether the workaround suits your fleet."
+      },
+      {
+        "title": "Check your ArgoCD version and scale",
+        "description": "```bash\nkubectl get pods -n argocd -l app.kubernetes.io/name=argocd\nhelm list -n argocd 2>/dev/null || echo \"Not installed via Helm\"\n```\nThe issue reports ArgoCD 2.4.2 with more than 2000 Applications. Newer ArgoCD releases have shipped performance and pagination improvements; check the release notes for your version before applying any workaround."
+      },
+      {
+        "title": "Review the community workaround and its limits (optional)",
+        "description": "A community member demonstrated pruning Application status payloads (nil-ing OperationState.Sync.Resources and SyncResult.Resources) to shrink the /applications response. It was a debugging demonstration, not a merged fix: it drops data the UI and controller may rely on, prints debug output, and is not maintained upstream. Treat it as evidence of where the payload weight sits, not as production guidance. See the snippet and discussion on the source issue."
+      },
+      {
+        "title": "Track the upstream feature",
+        "description": "Server-side pagination remains an open upstream feature request. If the payload is a significant bottleneck for your fleet, add your scale data and reactions to https://github.com/argoproj/argo-cd/issues/14947; the maintainers have said prioritization needs evidence that payload, not CPU, is the dominant bottleneck."
+      }
+    ],
+    "resolution": {
+      "summary": "Open upstream feature request. The ArgoCD maintainers have not implemented server-side pagination for the /applications endpoint; they asked for evidence that payload size (not CPU) is the dominant bottleneck before prioritizing it. The community payload-pruning snippet in the issue thread is an unmaintained debugging demonstration, not a fix. Watch the source issue for a shipped implementation.",
+      "codeSnippets": []
+    }
+  },
+  "metadata": {
+    "tags": [
+      "argo",
+      "graduated",
+      "app-definition",
+      "feature",
+      "open-feature-request"
+    ],
+    "cncfProjects": [
+      "argo"
+    ],
+    "targetResourceKinds": [],
+    "difficulty": "advanced",
+    "issueTypes": [
+      "feature"
+    ],
+    "maturity": "graduated",
+    "sourceUrls": {
+      "issue": "https://github.com/argoproj/argo-cd/issues/14947",
+      "repo": "https://github.com/argoproj/argo-cd"
+    },
+    "reactions": 165,
+    "comments": 72,
+    "synthesizedBy": "copilot"
+  },
+  "prerequisites": {
+    "kubernetes": ">=1.24",
+    "tools": [
+      "kubectl"
+    ],
+    "description": "A running Kubernetes cluster with argo installed or the issue environment reproducible."
+  },
+  "security": {
+    "scannedAt": "2026-12-02T06:02:22.433Z",
+    "scannerVersion": "cncf-gen-3.0.0",
+    "sanitized": true,
+    "findings": []
+  }
+}
