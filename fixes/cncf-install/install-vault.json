@@ -16,7 +16,7 @@
       },
       {
         "title": "Install Vault in dev mode",
-        "description": "Install Vault in dev mode for a fast bootstrap install. Dev mode runs a single pod with an in-memory storage backend, auto-unseals the vault on startup, and uses the root token 'root'. The next step replaces dev mode with HA + Raft for any environment that needs durable storage or rotation-resilient auth.\n```bash\nhelm install vault hashicorp/vault --version 0.32.0 \\\n  --namespace vault --create-namespace \\\n  --set 'server.dev.enabled=true' \\\n  --set 'server.dev.devRootToken=root'\n```\nThe dev-mode warning printed by the chart is expected. **Never run dev mode in production: storage is in-memory and lost on every restart.**"
+        "description": "Install Vault in dev mode for a fast bootstrap install. Dev mode runs a single pod with an in-memory storage backend, auto-unseals the vault on startup, and uses the root token 'root'. The next step replaces dev mode with HA + Raft for any environment that needs durable storage or rotation-resilient auth.\n```bash\nhelm install vault hashicorp/vault --version 0.35.0 \\\n  --namespace vault --create-namespace \\\n  --set 'server.dev.enabled=true' \\\n  --set 'server.dev.devRootToken=root'\n```\nThe dev-mode warning printed by the chart is expected. **Never run dev mode in production: storage is in-memory and lost on every restart.**"
       },
       {
         "title": "Verify the installation",
@@ -28,7 +28,7 @@
       },
       {
         "title": "Switch to HA mode with Raft for production",
-        "description": "Production deployments use HA mode with Raft integrated storage. Three replicas form a Raft consensus group, data is persisted to PVCs, and the cluster survives a single node loss. Reinstall with HA enabled and disable dev mode.\n```bash\nhelm upgrade vault hashicorp/vault --version 0.32.0 \\\n  --namespace vault \\\n  --reuse-values \\\n  --set 'server.dev.enabled=false' \\\n  --set 'server.ha.enabled=true' \\\n  --set 'server.ha.raft.enabled=true' \\\n  --set 'server.ha.replicas=3' \\\n  --set 'server.dataStorage.enabled=true' \\\n  --set 'server.dataStorage.size=2Gi'\n```\nReplicas come up sealed. The next step covers initializing and unsealing the cluster."
+        "description": "Production deployments use HA mode with Raft integrated storage. Three replicas form a Raft consensus group, data is persisted to PVCs, and the cluster survives a single node loss. Reinstall with HA enabled and disable dev mode.\n```bash\nhelm upgrade vault hashicorp/vault --version 0.35.0 \\\n  --namespace vault \\\n  --reuse-values \\\n  --set 'server.dev.enabled=false' \\\n  --set 'server.ha.enabled=true' \\\n  --set 'server.ha.raft.enabled=true' \\\n  --set 'server.ha.replicas=3' \\\n  --set 'server.dataStorage.enabled=true' \\\n  --set 'server.dataStorage.size=2Gi'\n```\nReplicas come up sealed. The next step covers initializing and unsealing the cluster."
       },
       {
         "title": "Initialize and unseal the HA cluster",
@@ -68,7 +68,7 @@
       },
       {
         "title": "Upgrade Vault",
-        "description": "Upgrade the release to the desired chart version. For HA deployments, the chart uses an OnDelete update strategy so you must manually delete each pod to roll out the new image. Always upgrade and unseal one replica at a time.\n```bash\nhelm upgrade vault hashicorp/vault --namespace vault --version 0.32.0 --reuse-values\nkubectl delete pod --namespace vault vault-2\nkubectl exec --namespace vault vault-2 -- vault operator unseal <UNSEAL_KEY_1>\nkubectl exec --namespace vault vault-2 -- vault operator unseal <UNSEAL_KEY_2>\nkubectl exec --namespace vault vault-2 -- vault operator unseal <UNSEAL_KEY_3>\n```\nRepeat for vault-1, then vault-0 (the leader, which steps down before restart)."
+        "description": "Check https://github.com/hashicorp/vault/releases and https://github.com/hashicorp/vault-helm/releases for the latest chart version and substitute it for `<NEW_VERSION>`. Upgrade the release to the desired chart version. For HA deployments, the chart uses an OnDelete update strategy so you must manually delete each pod to roll out the new image. Always upgrade and unseal one replica at a time.\n```bash\nhelm upgrade vault hashicorp/vault --namespace vault --version <NEW_VERSION> --reuse-values\nkubectl delete pod --namespace vault vault-2\nkubectl exec --namespace vault vault-2 -- vault operator unseal <UNSEAL_KEY_1>\nkubectl exec --namespace vault vault-2 -- vault operator unseal <UNSEAL_KEY_2>\nkubectl exec --namespace vault vault-2 -- vault operator unseal <UNSEAL_KEY_3>\n```\nRepeat for vault-1, then vault-0 (the leader, which steps down before restart)."
       },
       {
         "title": "Verify the upgrade",
@@ -105,7 +105,7 @@
       "summary": "A successful production install of Vault has three Vault pods Running in the 'vault' namespace with Raft integrated storage backed by PVCs, the cluster initialized once with the unseal keys and root token persisted to a secret manager off-cluster, auto-unseal configured via a cloud KMS so pods unseal themselves on restart, the Vault agent injector running for in-cluster secret injection, and the UI/API reachable on port 8200. From there you can mount secret engines (kv, database, pki, aws), define auth methods (kubernetes, jwt, oidc), and integrate Vault with downstream consumers via the agent injector or CSI driver.",
       "codeSnippets": [
         "helm repo add hashicorp https://helm.releases.hashicorp.com\nhelm repo update",
-        "helm install vault hashicorp/vault --version 0.32.0 \\\n  --namespace vault --create-namespace \\\n  --set 'server.dev.enabled=true' \\\n  --set 'server.dev.devRootToken=root'",
+        "helm install vault hashicorp/vault --version 0.35.0 \\\n  --namespace vault --create-namespace \\\n  --set 'server.dev.enabled=true' \\\n  --set 'server.dev.devRootToken=root'",
         "kubectl get pods --namespace vault",
         "kubectl exec --namespace vault vault-0 -- vault operator init -key-shares=5 -key-threshold=3",
         "kubectl exec --namespace vault vault-0 -- vault operator unseal <UNSEAL_KEY_1>",
@@ -140,10 +140,10 @@
     "installMethods": [
       "helm"
     ],
-    "projectVersion": "v1.21.2",
+    "projectVersion": "v2.2.2",
     "containerImages": [
-      "docker.io/hashicorp/vault:1.21.2",
-      "docker.io/hashicorp/vault-k8s:1.7.0"
+      "docker.io/hashicorp/vault:2.2.2",
+      "docker.io/hashicorp/vault-k8s:1.8.0"
     ],
     "sourceUrls": {
       "docs": "https://developer.hashicorp.com/vault/docs",
