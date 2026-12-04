@@ -16,8 +16,10 @@
  *      source runs that actually started jobs, so the `startup_failure`
  *      arm added by #3972 never fires. The runbook, docs/slo.md and
  *      runbooks/README.md must keep saying the class is NOT covered until
- *      a detector that queries the Actions API exists (issue #3980) —
- *      this test forces that pairing.
+ *      a detector that queries the Actions API exists — its spec is
+ *      carried in-repo by the runbook's "Prevention (spec tracked in this
+ *      runbook, not implemented)" section, item 1 (originally issue
+ *      #3980, now closed) — this test forces that pairing.
  *   3. pr-verifier.yml is self-contained (no external `uses:` workflow
  *      call), which is the evidence separating the burst class from the
  *      #3336 pin-drift class.
@@ -102,7 +104,8 @@ describe('pull_request_target startup_failure burst runbook drift guards', () =>
     // run for a source run that failed at startup, so the startup_failure
     // arm added to the alert by #3972 is unreachable. If this test fails
     // because the docs were changed back to claiming coverage, either a
-    // working detector (see issue #3980) landed and the runbook's
+    // working detector (see the runbook's spec-tracked Prevention
+    // section, item 1) landed and the runbook's
     // Prevention section plus slo.md's follow-up paragraph were updated
     // in the same change (fine), or the false coverage claim is being
     // reintroduced (not fine).
@@ -134,5 +137,43 @@ describe('pull_request_target startup_failure burst runbook drift guards', () =>
     // The index row must not regress to claiming automated coverage.
     expect(readme).toContain('still not covered by the automated alert')
     expect(readme).toContain('#3980')
+  })
+
+  it('carries the unlanded workflow specs in-repo, not only in closed issues', () => {
+    // The patrol spec (and the three smaller workflow-file specs) originally
+    // lived only inside issues #3980/#3774/#3785; #3980 and #3774 closed
+    // docs-only without the workflow halves landing, so the only complete
+    // spec for the sole viable startup_failure detector was buried in a
+    // closed issue (issue #3992). This pins that the specs now have a
+    // durable in-repo home: the runbook's "spec tracked" Prevention section
+    // exists, carries the patrol's defining lines, and names which lane can
+    // land each spec. If a workflows-lane PR lands one of the specs, update
+    // this test together with the runbook's "not covered" claims.
+    const section = '## Prevention (spec tracked in this runbook, not implemented)'
+    expect(runbook).toContain(section)
+
+    // The patrol's defining lines (workflow name, cron cadence, lookback,
+    // and the Actions-API query it exists to run).
+    expect(runbook).toContain('name: Startup Failure Patrol')
+    expect(runbook).toContain("cron: '23 * * * *'")
+    expect(runbook).toContain("'2 hours ago'")
+    expect(runbook).toContain('select(.conclusion == "startup_failure"')
+    // The three smaller specs are carried too.
+    expect(runbook).toContain('The `Scripts Tests` watch-list + gate extension')
+    expect(runbook).toContain('The `mission-safety-scan.yml` `startup_failure` arm')
+    expect(runbook).toContain('search-state push-retry `PUSHED` flag')
+    // Each names the lane that can land it.
+    expect(runbook).toContain('(workflows lane)')
+
+    // And the docs that used to cite the closed issues as the live carriers
+    // now point at the runbook section instead.
+    const slo = readFileSync(SLO, 'utf-8')
+    expect(slo).toContain(
+      '"Prevention (spec tracked in this runbook, not implemented)" section',
+    )
+    const readme = readFileSync(join(REPO_ROOT, 'runbooks', 'README.md'), 'utf-8')
+    expect(readme).toContain(
+      "runbook's \"Prevention (spec tracked in this runbook, not implemented)\" section",
+    )
   })
 })

@@ -295,11 +295,13 @@ workflows in the table above — see "Fixed" in the Scope section. The one
 workflow in this repo that still has no automated alert, `mission-safety-scan.yml`,
 is not in that table at all — it runs `on: pull_request` only, with no
 schedule or push trigger, and gating it on plain `conclusion == 'failure'`
-would incorrectly alert on every routine content rejection. That gap is
-tracked as `[operations]`/`[telemetry]` issue
-[#3774](https://github.com/kubestellar/console-kb/issues/3774) with the
-exact `startup_failure`-gated diff, still blocked on `workflows`
-permission these contribution credentials don't have.
+would incorrectly alert on every routine content rejection. That gap's
+exact `startup_failure`-gated diff is specified in this runbook's
+"Prevention (spec tracked in this runbook, not implemented)" section,
+item 3 (originally filed as issue
+[#3774](https://github.com/kubestellar/console-kb/issues/3774), now closed),
+still blocked on `workflows` permission these contribution credentials
+don't have.
 
 One further class sits outside that alert's reach:
 
@@ -322,10 +324,273 @@ One further class sits outside that alert's reach:
   `startup_failure` completions effectively never did (1/26, that one
   explained by a same-moment green completion). A working detector
   needs a scheduled patrol that queries the Actions API (`gh run list`
-  reports `startup_failure` conclusions reliably); tracked as
-  [#3980](https://github.com/kubestellar/console-kb/issues/3980) with
-  the exact workflow text for the workflows lane.
+  reports `startup_failure` conclusions reliably); its exact workflow
+  text is carried in this runbook's
+  "Prevention (spec tracked in this runbook, not implemented)" section,
+  item 1 for the workflows lane (originally filed as issue
+  [#3980](https://github.com/kubestellar/console-kb/issues/3980), now
+  closed).
 - The alerting workflow's own silent failure. It is itself a workflow
   with no meta-alert; if it ever stops running, every protection above
   disappears quietly. The fallback is the manual history check in this
   runbook's Detection section.
+
+## Prevention (spec tracked in this runbook, not implemented)
+
+Four workflow-file changes are specified but unlanded. They originally
+lived only inside issues #3980, #3774, and #3785; two of those issues have
+since closed (#3980 and #3774's parent threads) without the workflow halves
+landing, which is exactly how a spec gets lost — a closed issue is where
+specs go to be forgotten. This section is the durable in-repo home for all
+four. Each is labeled with the lane that can land it. The workflow-file
+changes themselves need `workflows` permission and stay out of docs-only
+PRs; nothing here changes `.github/workflows/**`.
+
+### 1. The hourly `startup-failure-patrol.yml` workflow (workflows lane)
+
+The only reliable detection surface for `startup_failure` is querying the
+Actions API on a schedule. Spec origin: closed issue #3980 (folded
+comment). Full workflow text:
+
+```yaml
+name: Startup Failure Patrol
+
+# The scheduled-workflow-failure-issue.yml alert cannot see startup_failure
+# runs: GitHub does not start a workflow_run-triggered run for a source run
+# that failed at startup, so its startup_failure arm (added in #3972,
+# verified unreachable 2026-12-04) never fires. This patrol queries the
+# Actions API directly, where startup_failure conclusions ARE visible.
+# Spec: this runbook's "Prevention (spec tracked in this runbook, not
+# implemented)" section, item 1 (originally issue #3980, now closed).
+
+on:
+  schedule:
+    - cron: '23 * * * *'  # hourly; bursts last minutes, an hour of lag is fine
+  workflow_dispatch: {}
+
+permissions: read-all
+
+jobs:
+  patrol:
+    permissions:
+      contents: read
+      issues: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+      - name: Install scripts dependencies
+        working-directory: scripts
+        run: npm ci
+      - name: Detect startup_failure runs in the last 2 hours
+        id: detect
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          SINCE=$(date -u -d '2 hours ago' +%Y-%m-%dT%H:%M:%SZ)
+          FOUND=$(gh run list --repo "$REPOSITORY" --limit 100 \
+            --json conclusion,createdAt,workflowName,databaseId,headBranch \
+            --jq --arg since "$SINCE" '
+            [.[] | select(.conclusion == "startup_failure" and .createdAt >= $since)] | length')
+          echo "count=${FOUND}" >> "$GITHUB_OUTPUT"
+          gh run list --repo "$REPOSITORY" --limit 100 \
+            --json conclusion,createdAt,workflowName,databaseId,headBranch \
+            --jq --arg since "$SINCE" '
+            [.[] | select(.conclusion == "startup_failure" and .createdAt >= $since)] | .[] |
+            "\(.workflowName) run \(.databaseId) on \(.headBranch) at \(.createdAt)"' \
+            > startup-failures.txt || true
+          cat startup-failures.txt
+      - name: Check for existing open tracking issue
+        if: steps.detect.outputs.count != '0'
+        id: check
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          EXISTING=$(gh issue list --repo "$REPOSITORY" --state open \
+            --label workflow-failure \
+            --search 'in:title "startup_failure burst detected"' \
+            --json number --jq 'length')
+          echo "exists=$([[ -n "$EXISTING" && "$EXISTING" != "0" ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+      - name: Open or comment on the tracking issue
+        if: steps.detect.outputs.count != '0' && steps.check.outputs.exists == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          gh label create "workflow-failure" --repo "$REPOSITORY" \
+            --description "Automated: scheduled workflow failed" \
+            --color "d93f0b" 2>/dev/null || true
+          {
+            echo "## startup_failure burst detected"
+            echo
+            echo "The hourly Startup Failure Patrol found \`startup_failure\` runs in the last 2 hours:"
+            echo
+            echo '```'
+            cat startup-failures.txt
+            echo '```'
+            echo
+            echo "Triage per the runbook's \"Incident class: correlated \`startup_failure\` bursts\" section:"
+            echo "https://github.com/kubestellar/console-kb/blob/master/runbooks/incident-response-scheduled-workflow-failure.md"
+            echo
+            echo "Do not close until the affected workflows run clean. Auto-filed issues keep the"
+            echo "\`lifecycle/frozen\` label convention; a human should add it if stale.yml is a concern."
+          } > issue-body.md
+          gh issue create --repo "$REPOSITORY" \
+            --title "startup_failure burst detected (hourly patrol)" \
+            --label workflow-failure --label kind/bug \
+            --body-file issue-body.md
+      - name: Comment on the existing tracking issue
+        if: steps.detect.outputs.count != '0' && steps.check.outputs.exists == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          NUMBER=$(gh issue list --repo "$REPOSITORY" --state open \
+            --label workflow-failure \
+            --search 'in:title "startup_failure burst detected"' \
+            --json number --jq '.[0].number')
+          {
+            echo "**Still failing** - patrol found \`startup_failure\` runs in the last 2 hours:"
+            echo
+            echo '```'
+            cat startup-failures.txt
+            echo '```'
+          } > comment-body.md
+          gh issue comment "$NUMBER" --repo "$REPOSITORY" --body-file comment-body.md
+```
+
+Shape notes: the 2-hour lookback on an hourly cadence tolerates one missed
+patrol run (each burst is seen twice); dedup is by issue title search, the
+same convention the existing alert uses; `lifecycle/frozen` should be
+applied to auto-filed issues so `stale.yml` cannot auto-close them
+mid-burst. When this lands, this runbook's "not covered" claims, the
+`docs/slo.md` follow-up paragraph, the `runbooks/README.md` index row, and
+the drift test `scripts/__tests__/pr-target-startup-failure-doc-drift.test.mjs`
+must be updated in the same change. Optional cleanup in the same change:
+the now-proven-dead `startup_failure` arm and the four
+`pull_request_target` names on the watch list in
+`scheduled-workflow-failure-issue.yml` can be removed — nothing can fire
+them, and their presence is what misled the docs into claiming coverage.
+
+### 2. The `Scripts Tests` watch-list + gate extension (workflows lane)
+
+`Scripts Tests` (runs `on: push` and `on: pull_request`) is on no watch
+list, so its failures never match either arm of the alert's job gate —
+this is the blind spot that reddened `master` for hours on 2026-12-04
+with zero tracked issue. Spec origin: closed issue #3980. Two edits in
+`.github/workflows/scheduled-workflow-failure-issue.yml`:
+
+Edit 1 — add `"Scripts Tests"` to the `on.workflow_run.workflows` list
+(alongside `"Fuzzing"`, which already watches the same suite's daily
+scheduled run).
+
+Edit 2 — extend the job gate so name-based push failures of the two
+test-suite workflows also fire (the `Build Mission Index` special case
+already establishes the pattern):
+
+```yaml
+    if: >-
+      (github.event.workflow_run.conclusion == 'failure' &&
+       (github.event.workflow_run.event == 'schedule' ||
+        github.event.workflow_run.name == 'Build Mission Index' ||
+        github.event.workflow_run.name == 'Scripts Tests' ||
+        github.event.workflow_run.name == 'Fuzzing'))
+```
+
+Note: this extension can only see runs that actually started jobs; the
+`startup_failure` case for these workflows remains blind until the patrol
+above lands.
+
+### 3. The `mission-safety-scan.yml` `startup_failure` arm (workflows lane)
+
+`mission-safety-scan.yml` runs `on: pull_request` only, with no schedule
+or push trigger, so plain `conclusion == 'failure'` would incorrectly
+alert on every routine content rejection. The distinguishing signal is
+GitHub's distinct `startup_failure` conclusion. Spec origin: closed issue
+#3774. Two edits in `.github/workflows/scheduled-workflow-failure-issue.yml`:
+
+Edit 1 — add `"Mission Safety Scan"` to the `on.workflow_run.workflows`
+list (after `"Build Mission Index"`):
+
+```yaml
+    workflows:
+      - "CodeQL Security Analysis"
+      - "OpenSSF Scorecard"
+      - "Stale Issues"
+      - "Generate CNCF Install Missions"
+      - "Generate CNCF Missions"
+      - "Generate Platform Install Missions"
+      - "Scan Mission Files"
+      - "Validate Mission Schema"
+      - "Fuzzing"
+      - "Build Mission Index"
+      - "Mission Safety Scan"
+```
+
+Edit 2 — replace the job's `if:` condition:
+
+```yaml
+    if: >-
+      (github.event.workflow_run.conclusion == 'failure' &&
+       (github.event.workflow_run.event == 'schedule' ||
+        github.event.workflow_run.name == 'Build Mission Index')) ||
+      (github.event.workflow_run.name == 'Mission Safety Scan' &&
+       github.event.workflow_run.conclusion == 'startup_failure')
+```
+
+The existing `workflow-failure-notify.mjs` comment/issue rendering,
+dedup-by-open-issue check, and labeling all work unchanged for this case.
+
+### 4. The `cncf-mission-gen.yml` search-state push-retry `PUSHED` flag (workflows lane)
+
+The 3-attempt rebase/push retry loop in the "Commit search state" step
+ends with exit 0 on exhaustion, so the run reports success even though
+`search-state.json` never landed and the alert (which only fires on
+`conclusion == 'failure'`) never fires. Spec origin: closed issue #3785.
+Replace the retry-loop body (inside the "Commit search state" step) with:
+
+```bash
+            # Retry loop handles concurrent push conflicts from parallel batch runs
+            PUSHED=false
+            MAX_RETRIES=3
+            for attempt in $(seq 1 $MAX_RETRIES); do
+              git fetch origin master
+              git rebase origin/master || {
+                echo "Rebase failed on attempt $attempt, aborting and retrying..."
+                git rebase --abort || true
+                sleep 2
+                continue
+              }
+              git stash pop || true
+              git add search-state.json
+              git diff --cached --quiet && { echo "No changes after rebase"; PUSHED=true; break; }
+              git commit -s -m "🌱 Update CNCF mission search state ($(date +%Y-%m-%d))" || true
+              if git push origin master; then
+                echo "Search state pushed (attempt $attempt)"
+                PUSHED=true
+                break
+              fi
+              echo "Push failed (attempt $attempt/$MAX_RETRIES), retrying..."
+              # Undo the commit so next iteration can retry after fetching
+              git reset --soft HEAD~1 2>/dev/null || true
+              git stash
+              sleep 2
+            done
+            if [ "$PUSHED" != "true" ]; then
+              echo "::error::search-state.json push exhausted $MAX_RETRIES retries without landing on master — failing the job so the existing scheduled-workflow failure alert fires instead of reporting a silent success"
+              echo "⚠️ search-state.json push failed after $MAX_RETRIES retries; dedup state on master is now stale" >> "$GITHUB_STEP_SUMMARY"
+              exit 1
+            fi
+```
+
+A `PUSHED` flag set `true` on the two success paths ("no changes after
+rebase" and "push succeeded"), and a final `exit 1` with an `::error::`
+annotation and step-summary warning if the loop exhausts without either —
+letting the existing scheduled-workflow failure alert do its job.

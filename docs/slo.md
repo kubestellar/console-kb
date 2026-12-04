@@ -245,10 +245,13 @@ not an incident. The correct signal is GitHub's distinct
 never ran at all (the same failure class documented for `pr-verifier.yml`
 below), never when the scan step itself ran and found a violation. Either
 way, implementing it means editing `.github/workflows/*.yml`, which needs
-`workflows` permission this contribution's credentials do not have; filed
-as [#3774](https://github.com/kubestellar/console-kb/issues/3774), with
-the exact two-line diff included, instead of included in this docs-only
-change.
+`workflows` permission this contribution's credentials do not have; the
+exact replacement text is carried in-repo by
+[`runbooks/incident-response-scheduled-workflow-failure.md`](../runbooks/incident-response-scheduled-workflow-failure.md)'s
+"Prevention (spec tracked in this runbook, not implemented)" section,
+item 3 (originally filed as issue
+[#3774](https://github.com/kubestellar/console-kb/issues/3774), now
+closed), instead of included in this docs-only change.
 
 `stale.yml` (daily, `0 0 * * *`) is covered by the same alert for
 job-level `failure` and is
@@ -295,8 +298,12 @@ the four watched workflows produced zero alert issues (all 81 alert
 runs in the window skipped, each traceable to a non-`startup_failure`
 completion). The gap this paragraph tracks remains open; a scheduled
 Actions-API patrol that can actually see the `startup_failure`
-conclusion is specified in issue
-[#3980](https://github.com/kubestellar/console-kb/issues/3980).
+conclusion is specified in-repo by
+[`runbooks/incident-response-scheduled-workflow-failure.md`](../runbooks/incident-response-scheduled-workflow-failure.md)'s
+"Prevention (spec tracked in this runbook, not implemented)" section,
+item 1 (originally issue
+[#3980](https://github.com/kubestellar/console-kb/issues/3980), now
+closed).
 
 This silent-failure gap is not limited to cron-triggered workflows: `PR
 Verifier` (`.github/workflows/pr-verifier.yml`, triggered on
@@ -326,9 +333,12 @@ the `startup_failure` arm added to
 `scheduled-workflow-failure-issue.yml` by #3972 cannot fire, because a
 `workflow_run`-triggered workflow is never started for a source run
 that failed at startup (see above and the runbook's Prevention
-section); issue
-[#3980](https://github.com/kubestellar/console-kb/issues/3980) carries
-the working alternative.
+section); the working alternative (the hourly Actions-API patrol) is
+carried in-repo by the runbook's
+"Prevention (spec tracked in this runbook, not implemented)" section,
+item 1 (originally issue
+[#3980](https://github.com/kubestellar/console-kb/issues/3980), now
+closed).
 
 Separately, the section 2 "known exception" above (`cncf-mission-gen.yml`'s
 `--admin` auto-merge bypassing `Mission Safety Scan` and `Validate Mission Schema`)
@@ -432,11 +442,14 @@ report **success** even though `search-state.json` was never pushed. Because
 a stronger gap than either of the two `runbooks/incident-response-search-state-corruption.md`
 "Prevention (tracked, not implemented)" items (a PR-time JSON check and an
 `if: failure()` alert), neither of which would catch a job that never
-fails. Filed as `[telemetry]` issue
-[#3785](https://github.com/kubestellar/console-kb/issues/3785) with the
-exact replacement diff (a `PUSHED` flag plus a final `exit 1` with an
-`::error::` annotation and step-summary warning if the loop exhausts) —
-same `workflows`-permission constraint as the exceptions above.
+fails. The exact replacement diff (a `PUSHED` flag plus a final `exit 1`
+with an `::error::` annotation and step-summary warning if the loop
+exhausts) is carried in-repo by
+[`runbooks/incident-response-scheduled-workflow-failure.md`](../runbooks/incident-response-scheduled-workflow-failure.md)'s
+"Prevention (spec tracked in this runbook, not implemented)" section,
+item 4 (originally filed as `[telemetry]` issue
+[#3785](https://github.com/kubestellar/console-kb/issues/3785), now
+closed) — same `workflows`-permission constraint as the exceptions above.
 
 ## References
 
