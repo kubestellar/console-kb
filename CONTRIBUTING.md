@@ -174,17 +174,18 @@ The repository runs these checks automatically on PRs:
 
 ## Generated Automation Files
 
-Two tracked files in the repository root are written by the CNCF mission generation automation. They are intentionally committed artifacts, but they are **not** hand-authored content files.
+One tracked file in the repository root is written by the CNCF mission generation automation; one further run output is written on every generation run but is **not** tracked. Neither is a hand-authored content file.
 
-### `generation-report.md`
+### `generation-report.md` (untracked, gitignored)
 
 - **Purpose:** Human-readable summary of a CNCF mission generation run.
 - **Produced by:** `node scripts/generate-cncf-missions.mjs` from the repository root and the `.github/workflows/cncf-mission-gen.yml` workflow.
-- **What it contains:** Run timestamp, mission/PR counts, skipped/error totals, per-project summary rows, and links to created Copilot issues or PRs. Batched CI runs also create `generation-report-<batch>.md` artifacts before merging them into the top-level report.
-- **How to maintain it:** Do **not** edit it manually. Only regenerate it when you are intentionally working on the CNCF mission generation pipeline.
-- **PR expectation:** Do not refresh this file for ordinary fix, runbook, or documentation PRs. If you changed generation logic and reran the generator, include the updated report only when the diff is an expected result of that work.
+- **What it contains:** Run timestamp, mission/PR counts, skipped/error totals, per-project summary rows, and links to created Copilot issues or PRs. Batched CI runs create `generation-report-<batch>.md` files that the workflow's `collect` job merges into a top-level report on the runner.
+- **How to read it:** From the workflow run page, not the repository: the run's **Artifacts** (`report-batch-*`) carry the per-batch reports, and the run's step summary aggregates the mission/skipped/error counts. A merged top-level report never leaves the runner.
+- **Why it is not tracked:** A committed copy went stale for 8 months with broken `[#undefined]` PR links (issue #3901), so PR #3902 removed it and added `generation-report.md` / `generation-report-*.md` to `.gitignore`. A local generator run writes the file, but it cannot be committed, by design; do not force it in with `git add -f`.
+- **PR expectation:** No PR should carry this file. If you changed generation logic and reran the generator locally, read the local report and leave it untracked.
 
-### `search-state.json`
+### `search-state.json` (tracked)
 
 - **Purpose:** Persistent search ledger for incremental mission generation.
 - **Produced by:** `scripts/sources/search-state.mjs`, which is used by `scripts/generate-cncf-missions.mjs`.
@@ -203,7 +204,7 @@ cd ..
 node scripts/generate-cncf-missions.mjs
 ```
 
-Run the generator from the **repository root** so it updates the tracked root-level files (`generation-report.md`, `search-state.json`) and the generated mission directories in the correct locations.
+Run the generator from the **repository root** so it updates the tracked root-level file (`search-state.json`) and the generated mission directories in the correct locations. The `generation-report.md` it writes is untracked run output (see above); `.gitignore` already keeps it out of your commits.
 
 ### CI enforcement status
 
