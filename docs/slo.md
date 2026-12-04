@@ -10,6 +10,43 @@ same spirit as `kubestellar/homebrew-tap`'s `docs/slo.md` (formula CI health as 
 
 No exporter or external data flow is added by this document — recommendations only.
 
+## User-facing adoption signals (GA4, via kubestellar/console)
+
+CI health is the closest signal queryable from *inside* this repository, but it is not the
+closest user-facing signal that exists: the KubeStellar Console frontend emits a full GA4
+event set for this repository's product, in another repository's property, and has since
+spring 2026. The emitters live in
+[`web/src/lib/analytics-events/missions.ts`](https://github.com/kubestellar/console/blob/main/web/src/lib/analytics-events/missions.ts)
+in kubestellar/console; the events most relevant to this catalog are:
+
+| GA4 event | Meaning for this repo |
+|---|---|
+| `ksc_fixer_viewed` | a KB fixer detail page was opened (`title`, `cncf_project` params) |
+| `ksc_fixer_imported` | a KB fixer was imported into a Console (`title`, `cncf_project`) |
+| `ksc_fixer_import_error` | an import of a KB fixer failed (`title`, `error_count`, `first_error`) |
+| `ksc_fixer_link_copied` | a KB fixer share link was copied (`title`, `cncf_project`) |
+| `ksc_fixer_search` / `ksc_fixer_search_done` | the fixer browser search was used (`cluster_connected` / `found`, `scanned`) |
+
+`ksc_fixer_imported` is the closest thing this repository has to an install counter, and
+`ksc_fixer_import_error` is a real user-facing quality signal for mission content: a fixer
+that fails on import is broken regardless of whether `Validate Mission Schema` passed on
+its PR. Two caveats keep them out of the SLI tables below:
+
+1. **Access is owner-only.** Querying GA4 requires the console project's Google Analytics
+   property access, which is not held by repository credentials; nothing in this
+   repository's workflows can read these numbers. CI health remains the only adoption
+   signal queryable from inside this repository.
+2. **No targets here.** SLOs need a baseline; defining one against numbers no one in this
+   repo can pull would be aspirational, so this section is a pointer, not a commitment.
+
+The console-side field definitions (which event answers which adoption-metrics row, plus
+the community-vs-generated author split this repo can compute locally from
+`fixes/index.json`'s `author` fields: 34 community-authored missions from 8 authors
+against 1,701 generated ones, ~2% community content) are mapped in
+[kubestellar/console#25218](https://github.com/kubestellar/console/pull/25218)'s
+`docs/ADOPTION-METRICS.md` update. A doc-drift test pins this section's claims to the
+files that carry them (`scripts/__tests__/slo-ga4-adoption-signals-drift.test.mjs`).
+
 ## SLIs and SLOs
 
 ### 1. Index publish integrity
