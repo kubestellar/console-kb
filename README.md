@@ -75,6 +75,7 @@ Browse [`runbooks/`](runbooks/) or start with [`runbooks/README.md`](runbooks/RE
 | [`disaster-recovery.json`](runbooks/disaster-recovery.json) | Back up and restore kubeadm etcd state during disaster recovery for self-managed control planes. |
 | [`restore-etcd-snapshot.json`](runbooks/restore-etcd-snapshot.json) | Restore a Kubernetes control plane from an existing etcd snapshot with rollback safeguards. |
 | [`restore-velero-backup.json`](runbooks/restore-velero-backup.json) | Restore namespaces, volumes, and workloads from a completed Velero backup. |
+| [`verify-cnpg-backup.json`](runbooks/verify-cnpg-backup.json) | Verify a CloudNativePG Barman backup with a disposable restore, application-data assertions, and cleanup checks. |
 | [`incident-response-index-publish-failure.md`](runbooks/incident-response-index-publish-failure.md) | Detect and recover from a bad `fixes/index.json` auto-publish that broke the Console KB page. |
 | [`incident-response-search-state-corruption.md`](runbooks/incident-response-search-state-corruption.md) | Detect and recover from a corrupted `search-state.json` pushed directly to `master` by the `CNCF Mission Generation` workflow. |
 | [`incident-response-unsafe-mission-merge.md`](runbooks/incident-response-unsafe-mission-merge.md) | Detect and recover from a mission merged via `--admin` auto-merge that bypassed `Mission Safety Scan`/`Validate Mission Schema`. |
