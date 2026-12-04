@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { mkdir, writeFile, rm, readFile } from 'fs/promises';
 import { join } from 'path';
-import { buildIndex } from '../build-index.mjs';
+import { buildIndex, computeIndex } from '../build-index.mjs';
 import { readFileSync } from 'fs';
 
 const TEST_DIR = join(process.cwd(), 'solutions', '_test-build-index');
@@ -150,5 +150,65 @@ metadata:
       // Should not throw even though no summary file is configured.
       await expect(buildIndex(TEST_DIR)).resolves.toBeDefined();
     });
+  });
+});
+
+// The read-only projections used by runbook-catalog-invariants.test.mjs's
+// orphan-index race discriminator: computeIndex() must return exactly the
+// index buildIndex() writes (minus the generatedAt build timestamp), and
+// must not write any file - the discriminator's whole value is that a test
+// can compare "what would a fresh build index" against the checked-in
+// artifact without mutating the tree.
+describe('computeIndex (read-only projection)', () => {
+  // Own fixture: the first describe's afterAll removes TEST_DIR before
+  // this block's tests run, so recreate a minimal tree here.
+  const PROJ_DIR = join(TEST_DIR, 'troubleshooting');
+
+  beforeAll(async () => {
+    await mkdir(PROJ_DIR, { recursive: true });
+    await writeFile(join(PROJ_DIR, 'compute-probe.json'), JSON.stringify({
+      title: 'Compute Probe',
+      description: 'Fixture for the read-only projection tests.',
+      type: 'troubleshoot',
+    }));
+    await writeFile(join(PROJ_DIR, 'compute-invalid.json'), 'not: valid: json: {{{}}}');
+    await writeFile(join(TEST_DIR, 'index.json'), '');
+  });
+
+  afterAll(async () => {
+    await rm(TEST_DIR, { recursive: true, force: true });
+  });
+
+  it('returns the same missions buildIndex writes, plus skipped/totalFiles, without writing', async () => {
+    const built = await buildIndex(TEST_DIR);
+    const computed = await computeIndex(TEST_DIR);
+
+    expect(computed.version).toBe(1);
+    expect(computed.count).toBe(built.count);
+    expect(computed.missions).toEqual(built.missions);
+    expect(computed.skipped).toBeGreaterThan(0); // the compute-invalid.json fixture
+    expect(computed.totalFiles).toBe(computed.missions.length + computed.skipped);
+    expect(computed.generatedAt).toBeUndefined();
+  });
+
+  it('leaves the on-disk index byte-identical when only computeIndex runs', async () => {
+    const before = await readFile(join(TEST_DIR, 'index.json'), 'utf8');
+    await computeIndex(TEST_DIR);
+    const after = await readFile(join(TEST_DIR, 'index.json'), 'utf8');
+    expect(after).toBe(before);
+  });
+
+  it('does not touch $GITHUB_STEP_SUMMARY', async () => {
+    const SUMMARY_FILE = join(TEST_DIR, '_compute-summary.md');
+    await writeFile(SUMMARY_FILE, '');
+    process.env.GITHUB_STEP_SUMMARY = SUMMARY_FILE;
+    try {
+      await computeIndex(TEST_DIR);
+      const content = readFileSync(SUMMARY_FILE, 'utf8');
+      expect(content).toBe('');
+    } finally {
+      delete process.env.GITHUB_STEP_SUMMARY;
+      await rm(SUMMARY_FILE, { force: true });
+    }
   });
 });

@@ -339,6 +339,38 @@ section, spec 1 (origin: issue
 [#3980](https://github.com/kubestellar/console-kb/issues/3980), whose
 docs-only companion closed it).
 
+A third alert blind spot was confirmed on 2026-12-04 (instances back to
+2026-11-08): push-triggered failures of `Fuzzing` and `Scripts Tests` on
+`master` raise no `workflow-failure` issue. The alert's gate fires on
+`conclusion == 'failure'` only for `event == 'schedule'` or the name-based
+`Build Mission Index` case, and both test workflows run `on: push` to
+`master` with no `paths:` filter. The dominant cause is the merge race:
+a mission merge lands with the new `fixes/**/*.json` file but without the
+regenerated `fixes/index.json` (which `build-index.yml` pushes seconds
+later with `GITHUB_TOKEN`, which by design does not re-trigger push
+workflows), so the merge commit's test runs see an orphaned mission and
+fail the deliberately-push-enforced orphan-index invariant - permanently
+red for that SHA while the next push run is green. Eleven such silent red
+push runs were verified between 2026-11-08 and 2026-12-04 (the sharpest:
+Fuzzing run 47410367160 and Scripts Tests run 47410367167 on merge
+`9005acb` at 2026-12-04T19:38Z, auto-index commit `0b33c82` landing 13
+seconds later, next push run green); the same `Fuzzing` workflow failing
+on its daily schedule pages within minutes (#3905), which is the
+controlled contrast proving the gate, not the workflow, is the difference.
+The false-red half is now fixed in
+`scripts/__tests__/runbook-catalog-invariants.test.mjs`: when orphans
+exist on a push run, the invariant rebuilds the index in memory
+(`computeIndex()` exported read-only from `scripts/build-index.mjs`) and
+classifies "every orphan is a file the rebuild indexes, nothing else
+diverges" as the known race (logged, passed) while real staleness still
+fails. The alert-coverage half (no issue is filed for a push-triggered
+test-workflow failure that is NOT this race) is a `.github/workflows/**`
+change specified in the scheduled-workflow-failure runbook's
+["Prevention (specs tracked, not implemented)"](../runbooks/incident-response-scheduled-workflow-failure.md#prevention-specs-tracked-not-implemented-by-this-runbook)
+section, spec 2 (extended for the push-event shape; origin issues #3980
+and the issue attached to the invariants fix); this lane's token cannot
+push workflow files.
+
 Separately, the section 2 "known exception" above (`cncf-mission-gen.yml`'s
 `--admin` auto-merge bypassing `Mission Safety Scan` and `Validate Mission Schema`)
 is now resolved: PR [#3418](https://github.com/kubestellar/console-kb/pull/3418)

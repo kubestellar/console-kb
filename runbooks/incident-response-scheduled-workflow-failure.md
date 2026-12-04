@@ -205,6 +205,97 @@ SHAs succeeded, you have this incident class, not a repository defect.
    404-on-logs, actor and timestamps) is exactly what this section
    documents how to collect.
 
+## Incident class: push-triggered `Fuzzing`/`Scripts Tests` failures raise no alert (the merge-race red flash)
+
+A mission merge that adds a `fixes/**/*.json` file lands on `master`
+without a regenerated `fixes/index.json`: the merge commit itself does not
+touch the index, and `.github/workflows/build-index.yml` (triggered by the
+same push) regenerates and pushes it seconds later. But `Fuzzing`
+(`fuzz.yml`) and `Scripts Tests` (`scripts-tests.yml`) also run on that
+same push, with no `paths:` filter, checking out the merge tree before the
+regenerated index exists. `runbook-catalog-invariants.test.mjs`'s
+"every shipped fixes/**/*.json is registered in the index" invariant is
+deliberately enforced on `push` (skipped only on `pull_request`, #3900/#3982)
+precisely because a stale index on master is a real regression, so the
+merge-commit run fails it. The auto-index commit that follows uses
+`GITHUB_TOKEN`, which by design does not re-trigger push workflows, so
+no later push run turns that SHA green: the merge commit's `Fuzzing` and
+`Scripts Tests` runs stay red forever while the very next push run (on a
+tree that includes the regenerated index) is green.
+
+**The alert does not see any of this.** `scheduled-workflow-failure-issue.yml`'s
+gate fires on `conclusion == 'failure'` only when
+`event == 'schedule'` or the name-based `Build Mission Index` case applies;
+a push-triggered `Fuzzing`/`Scripts Tests` failure matches neither arm. The
+contrast is the same workflow failing on its daily schedule, which pages
+within minutes (#3905, 2026-11-06). Verified instances (all with
+`event: push` on the merge commit, all silent, all self-healed on the next
+push):
+
+| Date (UTC) | Failed push runs | Failing invariant | Orphaned mission file(s) | Self-heal |
+|------------|------------------|-------------------|--------------------------|-----------|
+| 2026-11-08 01:50 | Fuzzing 42436009787 (run 20b538b0, PR #3906) | orphan-index | `openyurt-2559-...` | auto-index commit, next push green |
+| 2026-11-09 16:39 | Fuzzing 42657060621 (run b02923b5, PR #3912) | orphan-index | `falco-0-42-1-...` | same |
+| 2026-11-10 06:57 | Fuzzing 42771970250 (run d140fcd1, PR #3923) | orphan-index | `litellm-...-oauth-accounts-...` | same |
+| 2026-11-10 20:33 | Fuzzing 42896397569 (run e601c07f, PR #3926) | orphan-index | `open-policy-agent-opa-...-tls-...` | same |
+| 2026-11-11 06:54 | Fuzzing 42975653598 (run 51c7f397, PR #3931) | orphan-index | `headlamp-3979-...` | same |
+| 2026-12-04 03:39-03:40 | Fuzzing 47260819090 + 47260942071 (merges of #3956/#3957) | orphan-index | `argo-workflows-5037-ui-dark-mode.json`; `keycloak-55293-...` | auto-index commits 58594897..41aad602, next push green |
+| 2026-12-04 09:15-09:19 | Fuzzing 47304791351 + 47304958502 + 47305417340 (merges of #3955/#3974/#3954) | orphan-index (2 runs); slo generated-count split (1 run, pre-#3982 scoping) | `containerd-14485-...`; kyverno orphan; `1,702` vs `1,703` pin | same |
+| 2026-12-04 19:38 | Fuzzing 47410367160 + Scripts Tests 47410367167 (merge 9005acb, PR #3994) | orphan-index | `argo-14947-server-side-pagination-to-make-argocd-ui-a-rocket.json` | auto-index commit 0b33c82 at 19:38:24Z (13s after merge), next push run 47410703489 green |
+
+Every one of the `Fuzzing` runs above failed in its "Run scanner regression
+test suite" step (`npm test`), the `runbook-catalog-invariants` orphan
+assertion naming the just-merged mission file, and the corresponding
+`Scripts Tests` push run on the same SHA failed identically where one
+exists in the record.
+
+**Why this is a race, not a content regression**: the auto-index commit
+lands seconds after the merge and contains exactly the missing index
+entries; the next push run on that tree is green. The red merge-commit run
+is the visible cost, the silent-alert part is the coverage gap.
+
+**Fixed (the false-red half)**: `runbook-catalog-invariants.test.mjs`'s
+orphan invariant now distinguishes the race from real staleness before
+failing. When orphans exist on a push run, it rebuilds the index in memory
+from the same tree (`computeIndex()` exported by
+`scripts/build-index.mjs`, read-only): if every orphan is a file the
+rebuild indexes, the tree is internally consistent, the run logs a
+`[orphan-index race]` classification naming the lagging files, and the
+test passes. A stale index a regeneration would not fix (hand-edit,
+dropped entries, an unparseable new file) still fails as before. This
+removes the guaranteed red flash on every mission merge without weakening
+the invariant's real coverage; the alert-gap half (the runs still being
+red on the merge commit is invisible either way) is the workflow-file
+spec below.
+
+**Detection** (the only working signal today; the alert's gate cannot see
+push-event failures):
+
+```bash
+gh run list --repo kubestellar/console-kb --workflow fuzz.yml \
+  --event push --limit 20 --json conclusion,headSha,createdAt,databaseId
+gh run list --repo kubestellar/console-kb --workflow scripts-tests.yml \
+  --event push --limit 20 --json conclusion,headSha,createdAt,databaseId
+```
+
+Treat any `failure` on a merge commit whose next-push successor is green,
+and whose log names an orphaned mission file, as this class (benign after
+the false-red fix above). A `failure` that persists on the successor run
+is a real regression in the suite, not this class.
+
+**Immediate mitigation**:
+
+1. Confirm the auto-index commit landed for the failing merge (it lands
+   within seconds under normal conditions; `Build Mission Index` failures
+   page via the name-based alert arm, so its absence has its own signal).
+2. Confirm the next push run on the successor commit is green. Nothing
+   else to do for this class.
+3. If a red merge-commit run blocks something downstream (a required
+   check pinned to that SHA), re-run it after the auto-index commit lands
+   (`gh run rerun <id>`); the tree the run checks out is the merge commit,
+   so only the rerun-after-fix path applies. The invariants fix above
+   makes this unnecessary going forward.
+
 ## Symptoms
 
 - `fixes/index.json` (or `search-state.json`) has not been updated in
@@ -480,14 +571,23 @@ Notes on the shape (from #3980's folded finding):
   removed (nothing can fire them), or left with a comment pointing at
   this section.
 
-### Spec 2: `Scripts Tests` push-failure watch (from #3980)
+### Spec 2: `Fuzzing`/`Scripts Tests` push-failure watch (from #3980, extended by #4001)
 
-`Scripts Tests` failures on `master` raise no `workflow-failure` issue:
-the alert's watch list omits the name and its gate fires only on
-`event == 'schedule'` or the name-based `Build Mission Index` case.
-Two edits in `.github/workflows/scheduled-workflow-failure-issue.yml`:
+`Fuzzing` and `Scripts Tests` failures on `master` push runs raise no
+`workflow-failure` issue: `Scripts Tests` is missing from the alert's
+watch list entirely, and the gate fires only on
+`event == 'schedule'` or the name-based `Build Mission Index` case, while
+both workflows run `on: push` to `master` with no `paths:` filter. The
+original #3980 finding observed this for `Scripts Tests` during the
+2026-12-04 morning red window; the 2026-12-04 19:38Z instance (Fuzzing
+run 47410367160 and Scripts Tests run 47410367167 on merge `9005acb`,
+both failing the orphan-index invariant, both silent) plus the
+incident-class section above confirm it for `Fuzzing` too, with eleven
+verified silent instances since 2026-11-08. Two edits in
+`.github/workflows/scheduled-workflow-failure-issue.yml`:
 
-Edit 1 - add `Scripts Tests` to the watch list (after `"Fuzzing"`):
+Edit 1 - add `Scripts Tests` to the watch list (after `"Fuzzing"`;
+`Fuzzing` is already listed):
 
 ```yaml
       - "Fuzzing"
@@ -495,25 +595,37 @@ Edit 1 - add `Scripts Tests` to the watch list (after `"Fuzzing"`):
       - "Build Mission Index"
 ```
 
-Edit 2 - extend the job gate so name-based push failures of the
-test-suite workflow also fire (keeping `Fuzzing` covered on its
-schedule arm as today):
+Edit 2 - extend the job gate so push-triggered failures of the two test
+workflows on master also fire, without changing what fires on
+`pull_request` (routine PR-rejection noise stays excluded; the original
+#3980 text used a bare `name == 'Scripts Tests'` arm and flagged the
+pull_request noise as an open consideration - the event-scoped shape
+below resolves it, and adds `Fuzzing`'s push arm alongside):
 
 ```yaml
     if: >-
       (github.event.workflow_run.conclusion == 'failure' &&
        (github.event.workflow_run.event == 'schedule' ||
         github.event.workflow_run.name == 'Build Mission Index' ||
-        github.event.workflow_run.name == 'Scripts Tests')) ||
+        (github.event.workflow_run.event == 'push' &&
+         (github.event.workflow_run.name == 'Fuzzing' ||
+          github.event.workflow_run.name == 'Scripts Tests')))) ||
       github.event.workflow_run.conclusion == 'startup_failure'
 ```
 
-Applier's consideration (from the origin finding): unlike
-`Build Mission Index`, `Scripts Tests` also runs on `pull_request`, and
-PR-triggered test failures are routine content/gate rejections, not
-incidents. If that noise is a concern, tighten the new arm to
-`github.event.workflow_run.event != 'pull_request'` instead. Either
-shape closes the master-red blind spot.
+Considerations for the applier:
+
+- The dominant historical noise source for this arm is the merge-race
+  red flash documented in the incident-class section above, and that
+  false-red is fixed by `runbook-catalog-invariants.test.mjs`'s race
+  discriminator (see the incident section's "Fixed" paragraph). With
+  that fix in, a push `Fuzzing`/`Scripts Tests` failure means a real
+  suite regression, so alerting on it is the point. If this spec is
+  applied BEFORE the invariants fix, expect one issue (or one commented
+  issue, via the dedup-by-open-issue check) per mission merge.
+- `workflow-failure-notify.mjs`'s dedup keys on
+  `Workflow failure: <name>`, so a persistent red state comments on one
+  issue rather than filing one per run, same as the schedule arm today.
 
 ### Spec 3: `search-state.json` push-retry exhaustion guard (from #3785)
 
