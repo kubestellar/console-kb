@@ -16,7 +16,7 @@
       },
       {
         "title": "Install Loki using Helm",
-        "description": "Install Loki in a new namespace called 'loki' using the SingleBinary deployment mode for the bootstrap install. Persistence is enabled and the chart's bundled MinIO subchart is turned on so the install comes up cleanly on a fresh cluster. The next step replaces the bundled MinIO with production object storage.\n```bash\nhelm install loki grafana/loki --version 7.0.0 \\\n  --namespace loki --create-namespace \\\n  --set deploymentMode=SingleBinary \\\n  --set singleBinary.replicas=1 \\\n  --set 'loki.commonConfig.replication_factor=1' \\\n  --set 'loki.useTestSchema=true' \\\n  --set minio.enabled=true \\\n  --set chunksCache.enabled=false \\\n  --set resultsCache.enabled=false \\\n  --set read.replicas=0 \\\n  --set write.replicas=0 \\\n  --set backend.replicas=0\n```\nThe bundled MinIO is suitable for evaluation only and is a single replica with no resilience guarantees."
+        "description": "Install Loki in a new namespace called 'loki' using the SingleBinary deployment mode for the bootstrap install. Persistence is enabled and the chart's bundled MinIO subchart is turned on so the install comes up cleanly on a fresh cluster. The next step replaces the bundled MinIO with production object storage.\n```bash\nhelm install loki grafana/loki --version 7.7.0 \\\n  --namespace loki --create-namespace \\\n  --set deploymentMode=SingleBinary \\\n  --set singleBinary.replicas=1 \\\n  --set 'loki.commonConfig.replication_factor=1' \\\n  --set 'loki.useTestSchema=true' \\\n  --set minio.enabled=true \\\n  --set chunksCache.enabled=false \\\n  --set resultsCache.enabled=false \\\n  --set read.replicas=0 \\\n  --set write.replicas=0 \\\n  --set backend.replicas=0\n```\nThe bundled MinIO is suitable for evaluation only and is a single replica with no resilience guarantees."
       },
       {
         "title": "Verify the installation",
@@ -24,7 +24,7 @@
       },
       {
         "title": "Configure production object storage",
-        "description": "Loki requires S3-compatible object storage for chunks and the ruler. The bundled MinIO is a single-replica evaluation backend only. Production should use AWS S3, GCS, Azure Blob, or a managed S3-compatible service. Disable the bundled MinIO and point Loki at your bucket via 'loki.storage'.\n\nAWS S3 example (loki-storage-values.yaml):\n```yaml\nminio:\n  enabled: false\nloki:\n  storage:\n    type: s3\n    bucketNames:\n      chunks: my-loki-chunks\n      ruler: my-loki-ruler\n    s3:\n      region: us-east-1\n      accessKeyId: <ACCESS_KEY>\n      secretAccessKey: <SECRET_KEY>\n      s3ForcePathStyle: false\n      insecure: false\n```\nGCS example:\n```yaml\nminio:\n  enabled: false\nloki:\n  storage:\n    type: gcs\n    bucketNames:\n      chunks: my-loki-chunks\n      ruler: my-loki-ruler\n    gcs:\n      chunkBufferSize: 0\n      requestTimeout: 0s\n      enableHttp2: true\n```\n(Mount the GCS service-account JSON via 'serviceAccount.annotations' for Workload Identity, or via 'extraVolumes' as a Secret-backed file.)\n\nApply by upgrading the release with the values file:\n```bash\nhelm upgrade loki grafana/loki --version 7.0.0 \\\n  --namespace loki \\\n  --reuse-values \\\n  -f loki-storage-values.yaml\n```\nLoki will restart and write new chunks to the configured bucket. Existing chunks in the bundled MinIO are not migrated automatically."
+        "description": "Loki requires S3-compatible object storage for chunks and the ruler. The bundled MinIO is a single-replica evaluation backend only. Production should use AWS S3, GCS, Azure Blob, or a managed S3-compatible service. Disable the bundled MinIO and point Loki at your bucket via 'loki.storage'.\n\nAWS S3 example (loki-storage-values.yaml):\n```yaml\nminio:\n  enabled: false\nloki:\n  storage:\n    type: s3\n    bucketNames:\n      chunks: my-loki-chunks\n      ruler: my-loki-ruler\n    s3:\n      region: us-east-1\n      accessKeyId: <ACCESS_KEY>\n      secretAccessKey: <SECRET_KEY>\n      s3ForcePathStyle: false\n      insecure: false\n```\nGCS example:\n```yaml\nminio:\n  enabled: false\nloki:\n  storage:\n    type: gcs\n    bucketNames:\n      chunks: my-loki-chunks\n      ruler: my-loki-ruler\n    gcs:\n      chunkBufferSize: 0\n      requestTimeout: 0s\n      enableHttp2: true\n```\n(Mount the GCS service-account JSON via 'serviceAccount.annotations' for Workload Identity, or via 'extraVolumes' as a Secret-backed file.)\n\nApply by upgrading the release with the values file:\n```bash\nhelm upgrade loki grafana/loki --version 7.7.0 \\\n  --namespace loki \\\n  --reuse-values \\\n  -f loki-storage-values.yaml\n```\nLoki will restart and write new chunks to the configured bucket. Existing chunks in the bundled MinIO are not migrated automatically."
       },
       {
         "title": "Send logs to Loki",
@@ -36,7 +36,7 @@
       },
       {
         "title": "Configure resource limits",
-        "description": "Set resource limits on the Loki SingleBinary deployment to match your ingest rate and retention window. For SimpleScalable or Distributed mode, tune each component (read, write, backend, distributor, ingester, querier) separately.\n```bash\nhelm upgrade loki grafana/loki --version 7.0.0 \\\n  --namespace loki \\\n  --reuse-values \\\n  --set singleBinary.resources.requests.cpu=200m \\\n  --set singleBinary.resources.requests.memory=512Mi \\\n  --set singleBinary.resources.limits.cpu=1 \\\n  --set singleBinary.resources.limits.memory=2Gi\n```"
+        "description": "Set resource limits on the Loki SingleBinary deployment to match your ingest rate and retention window. For SimpleScalable or Distributed mode, tune each component (read, write, backend, distributor, ingester, querier) separately.\n```bash\nhelm upgrade loki grafana/loki --version 7.7.0 \\\n  --namespace loki \\\n  --reuse-values \\\n  --set singleBinary.resources.requests.cpu=200m \\\n  --set singleBinary.resources.requests.memory=512Mi \\\n  --set singleBinary.resources.limits.cpu=1 \\\n  --set singleBinary.resources.limits.memory=2Gi\n```"
       }
     ],
     "uninstall": [
@@ -68,7 +68,7 @@
       },
       {
         "title": "Upgrade Loki",
-        "description": "Upgrade to the desired chart version. Always read the chart's CHANGELOG for breaking changes between major versions, especially around storage schemas and deployment-mode renames.\n```bash\nhelm upgrade loki grafana/loki --namespace loki --version 7.0.0 --reuse-values\n```"
+        "description": "Check https://github.com/grafana/helm-charts/releases for the latest chart version and substitute it for `<NEW_VERSION>`.\nUpgrade to the desired chart version. Always read the chart's CHANGELOG for breaking changes between major versions, especially around storage schemas and deployment-mode renames.\n```bash\nhelm upgrade loki grafana/loki --namespace loki --version <NEW_VERSION> --reuse-values\n```"
       },
       {
         "title": "Verify the upgrade",
@@ -105,7 +105,7 @@
       "summary": "A successful production install of Loki has the SingleBinary, SimpleScalable, or Distributed pods Running in the 'loki' namespace, an external S3, GCS, or Azure bucket configured under 'loki.storage', the bundled MinIO disabled, the gateway service reachable, and a log shipper (Alloy, Promtail, Vector, or Fluent Bit) writing logs to '/loki/api/v1/push'. Logs are queryable via the Loki HTTP API or through Grafana with Loki added as a datasource pointing at 'http://loki-gateway.loki.svc.cluster.local'.",
       "codeSnippets": [
         "helm repo add grafana https://grafana.github.io/helm-charts\nhelm repo update",
-        "helm install loki grafana/loki --version 7.0.0 \\\n  --namespace loki --create-namespace \\\n  --set deploymentMode=SingleBinary \\\n  --set singleBinary.replicas=1 \\\n  --set 'loki.commonConfig.replication_factor=1' \\\n  --set 'loki.useTestSchema=true' \\\n  --set minio.enabled=true \\\n  --set chunksCache.enabled=false \\\n  --set resultsCache.enabled=false \\\n  --set read.replicas=0 --set write.replicas=0 --set backend.replicas=0",
+        "helm install loki grafana/loki --version 7.7.0 \\\n  --namespace loki --create-namespace \\\n  --set deploymentMode=SingleBinary \\\n  --set singleBinary.replicas=1 \\\n  --set 'loki.commonConfig.replication_factor=1' \\\n  --set 'loki.useTestSchema=true' \\\n  --set minio.enabled=true \\\n  --set chunksCache.enabled=false \\\n  --set resultsCache.enabled=false \\\n  --set read.replicas=0 --set write.replicas=0 --set backend.replicas=0",
         "kubectl get pods --namespace loki",
         "helm upgrade loki grafana/loki --version 7.0.0 \\\n  --namespace loki --reuse-values \\\n  -f loki-storage-values.yaml",
         "kubectl port-forward svc/loki-gateway --namespace loki 3100:80",
@@ -139,9 +139,9 @@
     "installMethods": [
       "helm"
     ],
-    "projectVersion": "v3.6.7",
+    "projectVersion": "3.6.11",
     "containerImages": [
-      "docker.io/grafana/loki:3.6.7"
+      "docker.io/grafana/loki:3.6.11"
     ],
     "sourceUrls": {
       "docs": "https://grafana.com/docs/loki/latest/",
