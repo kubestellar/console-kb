@@ -135,4 +135,39 @@ describe('pull_request_target startup_failure burst runbook drift guards', () =>
     expect(readme).toContain('still not covered by the automated alert')
     expect(readme).toContain('#3980')
   })
+
+  it('carries the patrol spec in-repo, not only in the closed origin issue', () => {
+    // #3980 (closed by its docs-only companion) was the only home of the
+    // hourly Actions-API patrol spec - the sole viable startup_failure
+    // detector. The runbook's "Prevention (specs tracked, not
+    // implemented)" section is now the durable carrier; pin its existence
+    // and its defining lines so the spec cannot silently disappear from
+    // the repository again (the docs must keep citing it as the live
+    // carrier while no patrol workflow exists in .github/workflows/).
+    expect(runbook).toContain(
+      '## Prevention (specs tracked, not implemented by this runbook)',
+    )
+    expect(runbook).toContain('### Spec 1: hourly Actions-API `startup_failure` patrol (from #3980)')
+    expect(runbook).toContain('startup-failure-patrol.yml')
+    expect(runbook).toContain("cron: '23 * * * *'")
+    // The README index row must point at the in-repo spec home, not only
+    // at the closed issue number.
+    const readme = readFileSync(join(REPO_ROOT, 'runbooks', 'README.md'), 'utf-8')
+    expect(readme).toContain(
+      '"Prevention (specs tracked, not implemented)" section, spec 1',
+    )
+  })
+
+  it('names the closed origin issues in the docs as history, with the in-repo spec as the carrier', () => {
+    // docs/slo.md's three citations of the orphaned specs must say where
+    // the spec lives now; a bare "#3980 carries the working alternative"
+    // (the pre-fix text) reads as an open carrier and is what this
+    // change corrects. Pin the corrected shapes so neither regresses to
+    // pointing at the closed issue alone.
+    const slo = readFileSync(SLO, 'utf-8')
+    expect(slo).toContain(
+      "the spec's durable home is the\nscheduled-workflow-failure runbook's",
+    )
+    expect(slo).not.toContain('carries\nthe working alternative')
+  })
 })
