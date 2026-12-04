@@ -99,7 +99,7 @@ describe('check-exec-sites-ledger findExecSites', () => {
     const dir = mkdtempSync(join(tmpdir(), 'exec-ledger-'))
     try {
       const root = buildFixture(dir)
-      const sites = findExecSites([root])
+      const sites = findExecSites([root], dir)
       expect(sites.map(s => s.key).sort()).toEqual([
         'scripts/lib/probe.mjs:3',
         'scripts/runner.mjs:4',
@@ -113,7 +113,7 @@ describe('check-exec-sites-ledger findExecSites', () => {
     const dir = mkdtempSync(join(tmpdir(), 'exec-ledger-'))
     try {
       const root = buildFixture(dir)
-      const sites = findExecSites([root])
+      const sites = findExecSites([root], dir)
       // runner.mjs line 3 is the comment; only line 4 is the call
       expect(sites.map(s => s.key)).not.toContain('scripts/runner.mjs:3')
     } finally {
@@ -125,7 +125,7 @@ describe('check-exec-sites-ledger findExecSites', () => {
     const dir = mkdtempSync(join(tmpdir(), 'exec-ledger-'))
     try {
       const root = buildFixture(dir)
-      const sites = findExecSites([root])
+      const sites = findExecSites([root], dir)
       const byKey = Object.fromEntries(sites.map(s => [s.key, s.callName]))
       expect(byKey['scripts/runner.mjs:4']).toBe('spawnSync')
       expect(byKey['scripts/lib/probe.mjs:3']).toBe('execFileSync')
@@ -163,7 +163,7 @@ describe('check-exec-sites-ledger buildReport (ledger vs tree)', () => {
     withFixture((root) => {
       const report = buildReport({
         ledgerEntries: parseLedger(LEDGER),
-        sites: findExecSites([root]),
+        sites: findExecSites([root], dir),
       })
       expect(report.missing).toEqual([])
       expect(report.stale).toEqual([])
@@ -179,7 +179,7 @@ describe('check-exec-sites-ledger buildReport (ledger vs tree)', () => {
       )
       const report = buildReport({
         ledgerEntries: parseLedger(LEDGER),
-        sites: findExecSites([root]),
+        sites: findExecSites([root], dir),
       })
       expect(report.missing.map(s => s.key)).toContain('scripts/extra.mjs:2')
     })
@@ -202,7 +202,7 @@ describe('check-exec-sites-ledger buildReport (ledger vs tree)', () => {
       )
       const report = buildReport({
         ledgerEntries: parseLedger(LEDGER),
-        sites: findExecSites([root]),
+        sites: findExecSites([root], dir),
       })
       expect(report.missing.map(s => s.key)).toContain('scripts/lib/probe.mjs:4')
       expect(report.stale.map(e => e.entry)).toContain('scripts/lib/probe.mjs:3')
@@ -214,7 +214,7 @@ describe('check-exec-sites-ledger buildReport (ledger vs tree)', () => {
       rmSync(join(dir, 'scripts', 'lib', 'probe.mjs'))
       const report = buildReport({
         ledgerEntries: parseLedger(LEDGER),
-        sites: findExecSites([root]),
+        sites: findExecSites([root], dir),
       })
       expect(report.stale.map(e => e.entry)).toContain('scripts/lib/probe.mjs:3')
     })
@@ -251,7 +251,15 @@ describe('check-exec-sites-ledger against the real tree', () => {
   it('the mission-content-validation crane site cites the #4007 validator', () => {
     const ledgerPath = join(__dirname, '..', '..', '.github', 'exec-sites.txt')
     const entries = parseLedger(readFileSync(ledgerPath, 'utf8'))
-    const crane = entries.find(e => e.rest.includes('mission-content-validation.mjs:180'))
+    // Derive the crane site's line from the source instead of hardcoding
+    // it: #4010's validator insertion moved the call, which is exactly
+    // the drift the ledger exists to pin.
+    const src = readFileSync(join(__dirname, '..', 'mission-content-validation.mjs'), 'utf8').split('\n')
+    const craneLine = src.findIndex(l => l.includes("execFileSync('crane'")) + 1
+    expect(craneLine).toBeGreaterThan(0)
+    const crane = entries.find(e =>
+      e.rest.startsWith(`scripts/mission-content-validation.mjs:${craneLine} `)
+    )
     expect(crane?.rest).toContain('validateContainerImageRef')
   })
 })

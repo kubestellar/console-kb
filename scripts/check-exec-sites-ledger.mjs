@@ -116,9 +116,12 @@ function isCommentLine(trimmed) {
 
 /**
  * Finds every exec call site under the roots. Returns a sorted array of
- * "repo-relative-path:line" keys plus the matched call name per site.
+ * "<keyBase>-relative-path:line" keys plus the matched call name per site.
+ * keyBase (default: the repository root) is what keys are relative to, so
+ * a fixture tree outside the repo still yields "scripts/..." keys; the
+ * production default keeps keys repo-relative to match the ledger.
  */
-export function findExecSites(roots, readFile = readFileSync) {
+export function findExecSites(roots, keyBase = REPO_ROOT, readFile = readFileSync) {
   const sites = []
   const seenFiles = new Set()
   for (const root of roots) {
@@ -145,7 +148,7 @@ export function findExecSites(roots, readFile = readFileSync) {
         // match are excluded by requiring the token to start the
         // statement or follow `=`, `(`, `return`, `await`, or `{`.
         const callName = m[0].replace(/\s*\($/, '')
-        sites.push({ key: relative(REPO_ROOT, file) + ':' + (i + 1), callName })
+        sites.push({ key: relative(keyBase, file) + ':' + (i + 1), callName })
       }
     }
   }
