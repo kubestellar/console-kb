@@ -31,6 +31,7 @@ jobs:
       contents: read
       pull-requests: read
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       configured: ${{ steps.llm.outputs.configured }}
       matrix: ${{ steps.plan.outputs.matrix || '[0]' }}
@@ -77,7 +78,7 @@ jobs:
               return 0
             fi
 
-            if printf '%s' "$value" | grep -Eq '^[A-Za-z0-9._/-]+(,[A-Za-z0-9._/-]+)*$'; then
+            if grep -Eq '^[A-Za-z0-9._/-]+(,[A-Za-z0-9._/-]+)*$' <<<"$value"; then
               printf '%s' "$value"
               return 0
             fi
@@ -167,6 +168,7 @@ jobs:
     needs: plan
     if: ${{ needs.plan.outputs.configured == 'true' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     strategy:
       matrix:
         batch_index: ${{ fromJson(needs.plan.outputs.matrix) }}
@@ -217,6 +219,7 @@ jobs:
     needs: [plan, generate]
     if: ${{ !cancelled() && needs.plan.outputs.configured == 'true' && needs.generate.result == 'success' && needs.plan.outputs.dry_run != 'true' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:

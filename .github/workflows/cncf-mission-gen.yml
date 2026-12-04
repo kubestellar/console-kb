@@ -44,6 +44,7 @@ jobs:
       pull-requests: read
       issues: read
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       matrix: ${{ steps.calc.outputs.matrix }}
       batch_count: ${{ steps.calc.outputs.batch_count }}
@@ -78,7 +79,7 @@ jobs:
               return 0
             fi
 
-            if printf '%s' "$value" | grep -Eq '^[A-Za-z0-9._/-]+(,[A-Za-z0-9._/-]+)*$'; then
+            if grep -Eq '^[A-Za-z0-9._/-]+(,[A-Za-z0-9._/-]+)*$' <<<"$value"; then
               printf '%s' "$value"
               return 0
             fi
@@ -160,6 +161,7 @@ jobs:
       contents: read  # script uses ORG_TOKEN for issue/PR operations
     needs: plan
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     strategy:
       matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
       max-parallel: 3
@@ -201,6 +203,7 @@ jobs:
     needs: [plan, generate]
     if: always() && needs.plan.outputs.dry_run != 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Download all batch artifacts
@@ -302,6 +305,7 @@ jobs:
     needs: [plan, generate, collect]
     if: needs.plan.outputs.dry_run != 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
