@@ -297,8 +297,10 @@ is not in that table at all — it runs `on: pull_request` only, with no
 schedule or push trigger, and gating it on plain `conclusion == 'failure'`
 would incorrectly alert on every routine content rejection. That gap is
 tracked as `[operations]`/`[telemetry]` issue
-[#3774](https://github.com/kubestellar/console-kb/issues/3774) with the
-exact `startup_failure`-gated diff, still blocked on `workflows`
+[#3774](https://github.com/kubestellar/console-kb/issues/3774) (closed
+by its docs-only companion, so the spec's durable home is "Prevention
+(specs tracked, not implemented)" below, spec 4) with the exact
+`startup_failure`-gated diff, still blocked on `workflows`
 permission these contribution credentials don't have.
 
 One further class sits outside that alert's reach:
@@ -324,8 +326,302 @@ One further class sits outside that alert's reach:
   needs a scheduled patrol that queries the Actions API (`gh run list`
   reports `startup_failure` conclusions reliably); tracked as
   [#3980](https://github.com/kubestellar/console-kb/issues/3980) with
-  the exact workflow text for the workflows lane.
+  the exact workflow text for the workflows lane; that text now also
+  lives in this runbook, in "Prevention (specs tracked, not
+  implemented)" below, so it survives the issue's closure.
 - The alerting workflow's own silent failure. It is itself a workflow
   with no meta-alert; if it ever stops running, every protection above
   disappears quietly. The fallback is the manual history check in this
   runbook's Detection section.
+
+## Prevention (specs tracked, not implemented by this runbook)
+
+Several detection gaps above have fully specified fixes that live under
+`.github/workflows/**`. Each was originally filed in an issue whose
+docs-only companion PR closed it, which orphaned the spec inside a
+closed issue; this section is the durable in-repo home for those
+specs, so a workflows-capable lane (label `hive/workflows-lane`) or a
+maintainer can apply them mechanically without archaeology. Each spec
+names its origin issue for the full rationale and evidence.
+
+### Spec 1: hourly Actions-API `startup_failure` patrol (from #3980)
+
+The only reliable detection surface for `startup_failure` is querying
+the Actions API on a schedule. Add `.github/workflows/startup-failure-patrol.yml`:
+
+```yaml
+name: Startup Failure Patrol
+
+# The scheduled-workflow-failure-issue.yml alert cannot see startup_failure
+# runs: GitHub does not start a workflow_run-triggered run for a source run
+# that failed at startup, so its startup_failure arm (added in #3972,
+# verified unreachable 2026-12-04) never fires. This patrol queries the
+# Actions API directly, where startup_failure conclusions ARE visible.
+
+on:
+  schedule:
+    - cron: '23 * * * *'  # hourly; bursts last minutes, an hour of lag is fine
+  workflow_dispatch: {}
+
+permissions: read-all
+
+jobs:
+  patrol:
+    permissions:
+      contents: read
+      issues: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+      - name: Install scripts dependencies
+        working-directory: scripts
+        run: npm ci
+      - name: Detect startup_failure runs in the last 2 hours
+        id: detect
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          SINCE=$(date -u -d '2 hours ago' +%Y-%m-%dT%H:%M:%SZ)
+          FOUND=$(gh run list --repo "$REPOSITORY" --limit 100 \
+            --json conclusion,createdAt,workflowName,databaseId,headBranch \
+            --jq --arg since "$SINCE" '
+            [.[] | select(.conclusion == "startup_failure" and .createdAt >= $since)] | length')
+          echo "count=${FOUND}" >> "$GITHUB_OUTPUT"
+          gh run list --repo "$REPOSITORY" --limit 100 \
+            --json conclusion,createdAt,workflowName,databaseId,headBranch \
+            --jq --arg since "$SINCE" '
+            [.[] | select(.conclusion == "startup_failure" and .createdAt >= $since)] | .[] |
+            "\(.workflowName) run \(.databaseId) on \(.headBranch) at \(.createdAt)"' \
+            > startup-failures.txt || true
+          cat startup-failures.txt
+      - name: Check for existing open tracking issue
+        if: steps.detect.outputs.count != '0'
+        id: check
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          EXISTING=$(gh issue list --repo "$REPOSITORY" --state open \
+            --label workflow-failure \
+            --search 'in:title "startup_failure burst detected"' \
+            --json number --jq 'length')
+          echo "exists=$([[ -n "$EXISTING" && "$EXISTING" != "0" ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+      - name: Open or comment on the tracking issue
+        if: steps.detect.outputs.count != '0' && steps.check.outputs.exists == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          gh label create "workflow-failure" --repo "$REPOSITORY" \
+            --description "Automated: scheduled workflow failed" \
+            --color "d93f0b" 2>/dev/null || true
+          {
+            echo "## startup_failure burst detected"
+            echo
+            echo "The hourly Startup Failure Patrol found \`startup_failure\` runs in the last 2 hours:"
+            echo
+            echo '```'
+            cat startup-failures.txt
+            echo '```'
+            echo
+            echo "Triage per the runbook's \"Incident class: correlated \`startup_failure\` bursts\" section:"
+            echo "https://github.com/kubestellar/console-kb/blob/master/runbooks/incident-response-scheduled-workflow-failure.md"
+            echo
+            echo "Do not close until the affected workflows run clean. Auto-filed issues keep the"
+            echo "\`lifecycle/frozen\` label convention; a human should add it if stale.yml is a concern."
+          } > issue-body.md
+          gh issue create --repo "$REPOSITORY" \
+            --title "startup_failure burst detected (hourly patrol)" \
+            --label workflow-failure --label kind/bug \
+            --body-file issue-body.md
+      - name: Comment on the existing tracking issue
+        if: steps.detect.outputs.count != '0' && steps.check.outputs.exists == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          NUMBER=$(gh issue list --repo "$REPOSITORY" --state open \
+            --label workflow-failure \
+            --search 'in:title "startup_failure burst detected"' \
+            --json number --jq '.[0].number')
+          {
+            echo "**Still failing** - patrol found \`startup_failure\` runs in the last 2 hours:"
+            echo
+            echo '```'
+            cat startup-failures.txt
+            echo '```'
+          } > comment-body.md
+          gh issue comment "$NUMBER" --repo "$REPOSITORY" --body-file comment-body.md
+```
+
+Notes on the shape (from #3980's folded finding):
+
+- The 2-hour lookback on an hourly cadence tolerates one missed patrol
+  run (each burst is seen twice).
+- Dedup is by issue title search, the same convention the existing
+  alert uses.
+- `lifecycle/frozen` should be applied to auto-filed issues so
+  `stale.yml` cannot auto-close them mid-burst; add
+  `--label lifecycle/frozen` to the create, after ensuring the label
+  exists, if exact parity with the existing alert is preferred.
+- After this lands, update this runbook's "not covered" claims and
+  `scripts/__tests__/pr-target-startup-failure-doc-drift.test.mjs` in
+  the same change (the test's header says exactly this).
+- Optional cleanup in the same change: the now-proven-dead
+  `startup_failure` arm and the four `pull_request_target` names on
+  the watch list of `scheduled-workflow-failure-issue.yml` can be
+  removed (nothing can fire them), or left with a comment pointing at
+  this section.
+
+### Spec 2: `Scripts Tests` push-failure watch (from #3980)
+
+`Scripts Tests` failures on `master` raise no `workflow-failure` issue:
+the alert's watch list omits the name and its gate fires only on
+`event == 'schedule'` or the name-based `Build Mission Index` case.
+Two edits in `.github/workflows/scheduled-workflow-failure-issue.yml`:
+
+Edit 1 - add `Scripts Tests` to the watch list (after `"Fuzzing"`):
+
+```yaml
+      - "Fuzzing"
+      - "Scripts Tests"
+      - "Build Mission Index"
+```
+
+Edit 2 - extend the job gate so name-based push failures of the
+test-suite workflow also fire (keeping `Fuzzing` covered on its
+schedule arm as today):
+
+```yaml
+    if: >-
+      (github.event.workflow_run.conclusion == 'failure' &&
+       (github.event.workflow_run.event == 'schedule' ||
+        github.event.workflow_run.name == 'Build Mission Index' ||
+        github.event.workflow_run.name == 'Scripts Tests')) ||
+      github.event.workflow_run.conclusion == 'startup_failure'
+```
+
+Applier's consideration (from the origin finding): unlike
+`Build Mission Index`, `Scripts Tests` also runs on `pull_request`, and
+PR-triggered test failures are routine content/gate rejections, not
+incidents. If that noise is a concern, tighten the new arm to
+`github.event.workflow_run.event != 'pull_request'` instead. Either
+shape closes the master-red blind spot.
+
+### Spec 3: `search-state.json` push-retry exhaustion guard (from #3785)
+
+`cncf-mission-gen.yml`'s "Commit search state" step retries the push
+up to 3 times but never checks whether any attempt succeeded: on
+exhaustion the loop ends with exit 0 and the run reports success, so
+the alert never fires and the next run re-scans against stale dedup
+state. Replace the retry-loop body (inside the "Commit search state"
+step) with:
+
+```bash
+            # Retry loop handles concurrent push conflicts from parallel batch runs
+            PUSHED=false
+            MAX_RETRIES=3
+            for attempt in $(seq 1 $MAX_RETRIES); do
+              git fetch origin master
+              git rebase origin/master || {
+                echo "Rebase failed on attempt $attempt, aborting and retrying..."
+                git rebase --abort || true
+                sleep 2
+                continue
+              }
+              git stash pop || true
+              git add search-state.json
+              git diff --cached --quiet && { echo "No changes after rebase"; PUSHED=true; break; }
+              git commit -s -m "🌱 Update CNCF mission search state ($(date +%Y-%m-%d))" || true
+              if git push origin master; then
+                echo "Search state pushed (attempt $attempt)"
+                PUSHED=true
+                break
+              fi
+              echo "Push failed (attempt $attempt/$MAX_RETRIES), retrying..."
+              # Undo the commit so next iteration can retry after fetching
+              git reset --soft HEAD~1 2>/dev/null || true
+              git stash
+              sleep 2
+            done
+            if [ "$PUSHED" != "true" ]; then
+              echo "::error::search-state.json push exhausted $MAX_RETRIES retries without landing on master - failing the job so the existing scheduled-workflow failure alert fires instead of reporting a silent success"
+              echo "⚠️ search-state.json push failed after $MAX_RETRIES retries; dedup state on master is now stale" >> "$GITHUB_STEP_SUMMARY"
+              exit 1
+            fi
+          fi
+```
+
+The `PUSHED` flag is set `true` on the two success paths ("no changes
+after rebase" and "push succeeded"); exhaustion fails the step with an
+`::error::` annotation and a step-summary warning, letting the
+existing alert do its job.
+
+### Spec 4: `mission-safety-scan.yml` `startup_failure` arm (from #3774)
+
+`mission-safety-scan.yml` runs `on: pull_request` only, so neither the
+`event == 'schedule'` arm nor the `build-index.yml`-style name special
+case covers it, and gating it on plain `conclusion == 'failure'` would
+wrongly alert on every routine content rejection. The correct signal
+is GitHub's distinct `conclusion == 'startup_failure'` value. Two
+edits in `.github/workflows/scheduled-workflow-failure-issue.yml`:
+
+1. Add `"Mission Safety Scan"` to the `on.workflow_run.workflows` list
+   (after `"Build Mission Index"`):
+
+```yaml
+    workflows:
+      - "CodeQL Security Analysis"
+      - "OpenSSF Scorecard"
+      - "Stale Issues"
+      - "Generate CNCF Install Missions"
+      - "Generate CNCF Missions"
+      - "Generate Platform Install Missions"
+      - "Scan Mission Files"
+      - "Validate Mission Schema"
+      - "Fuzzing"
+      - "Build Mission Index"
+      - "Mission Safety Scan"
+```
+
+2. Replace the job's `if:` condition:
+
+```yaml
+    if: >-
+      github.event.workflow_run.conclusion == 'failure' &&
+      (github.event.workflow_run.event == 'schedule' ||
+       github.event.workflow_run.name == 'Build Mission Index')
+```
+
+with:
+
+```yaml
+    if: >-
+      (github.event.workflow_run.conclusion == 'failure' &&
+       (github.event.workflow_run.event == 'schedule' ||
+        github.event.workflow_run.name == 'Build Mission Index')) ||
+      (github.event.workflow_run.name == 'Mission Safety Scan' &&
+       github.event.workflow_run.conclusion == 'startup_failure')
+```
+
+No other changes needed: the existing `workflow-failure-notify.mjs`
+comment/issue rendering, dedup-by-open-issue check, and
+`workflow-failure,kind/bug,lifecycle/frozen` labeling all work
+unchanged for this case.
+
+**Caveat for the applier:** spec 1 supersedes the `startup_failure`
+arms in specs 2 and 4 in the sense that GitHub never dispatches a
+`workflow_run` run for a `startup_failure` source (verified 2026-12-04,
+#3980), so those arms are dead logic the same way #3972's was. Apply
+the patrol (spec 1) as the primary detector; treat the arm additions
+in specs 2 and 4 as harmless but inert unless GitHub's behavior
+changes, and prefer their name/watch-list additions (which do work for
+`failure` conclusions) over their arm text. When the patrol lands,
+remove or comment the dead arms in the same change.
