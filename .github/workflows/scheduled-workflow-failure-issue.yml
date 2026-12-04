@@ -5,6 +5,14 @@
 # this workflow calls, ported from kubestellar/homebrew-tap's equivalent
 # workflow of the same name.
 #
+# The four pull_request_target workflows (PR Verifier, Greetings, AI Fix
+# with Copilot, Copilot PR Automation) are also watched: a plain
+# `failure` on those is often an expected content rejection, so that arm
+# stays scoped to scheduled runs and Build Mission Index, but a
+# `startup_failure` is never expected and always fires the alert
+# (correlated burst class in runbooks/incident-response-scheduled-workflow-failure.md,
+# issue #3967).
+#
 # Auto-filed issues are labeled `lifecycle/frozen` in addition to
 # `kind/bug` so stale.yml cannot silently auto-close an unresolved
 # workflow-failure tracking issue (mirrors homebrew-tap's convention).
@@ -23,6 +31,10 @@ on:
       - "Validate Mission Schema"
       - "Fuzzing"
       - "Build Mission Index"
+      - "PR Verifier"
+      - "Greetings"
+      - "AI Fix with Copilot"
+      - "Copilot PR Automation"
     types:
       - completed
 
@@ -36,9 +48,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     if: >-
-      github.event.workflow_run.conclusion == 'failure' &&
-      (github.event.workflow_run.event == 'schedule' ||
-       github.event.workflow_run.name == 'Build Mission Index')
+      (github.event.workflow_run.conclusion == 'failure' &&
+       (github.event.workflow_run.event == 'schedule' ||
+        github.event.workflow_run.name == 'Build Mission Index')) ||
+      github.event.workflow_run.conclusion == 'startup_failure'
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

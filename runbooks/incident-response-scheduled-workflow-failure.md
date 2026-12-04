@@ -148,9 +148,9 @@ observations; nothing in this repository's own files reproduces or
 explains it. Treat the root cause as an external transient until
 evidence narrows it.
 
-**Detection** (this is the only detection that exists today; the
-`scheduled-workflow-failure-issue.yml` alert cannot see these runs,
-see Prevention below):
+**Detection** (the `scheduled-workflow-failure-issue.yml` alert now also
+fires on these runs via its `startup_failure` arm, see Prevention below;
+the manual check remains the correlation check):
 
 ```bash
 gh run list --repo kubestellar/console-kb --workflow=pr-verifier.yml \
@@ -297,18 +297,16 @@ tracked as `[operations]`/`[telemetry]` issue
 exact `startup_failure`-gated diff, still blocked on `workflows`
 permission these contribution credentials don't have.
 
-Two further classes sit outside that alert's reach:
+One further class sits outside that alert's reach:
 
 - The `pull_request_target` burst class documented in the section above
   ("Incident class: correlated `startup_failure` bursts across all four
-  `pull_request_target` workflows"). The alert's job-level `if:` gate
-  matches `conclusion == 'failure'` only, and these runs conclude
-  `startup_failure`, so neither recorded burst (2026-11-09, 2026-12-04)
-  produced a tracked issue. Covering them needs a `conclusion ==
-  'startup_failure'` arm scoped to the four `pull_request_target`
-  workflow names, in the same workflow file as the existing alert -
-  `.github/workflows/` is not pushable with these credentials, so the
-  exact diff belongs in a workflows-lane issue rather than this runbook.
+  `pull_request_target` workflows") **is now covered**: the alert's
+  job-level `if:` gate has a `conclusion == 'startup_failure'` arm, and
+  the four `pull_request_target` workflow names (PR Verifier, Greetings,
+  AI Fix with Copilot, Copilot PR Automation) are on the `workflow_run`
+  watch list, so a burst now files tracked issues automatically
+  (landed via issue #3967's workflows-lane change).
 - The alerting workflow's own silent failure. It is itself a workflow
   with no meta-alert; if it ever stops running, every protection above
   disappears quietly. The fallback is the manual history check in this
