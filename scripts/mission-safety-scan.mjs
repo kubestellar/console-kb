@@ -122,9 +122,24 @@ export function scanFileForSafetyIssues(filePath, content) {
 
   const mission = tryLoadMissionSteps(content)
   if (mission && mission.missionClass === 'install') {
-    const hasCmd = mission.steps.some(step =>
-      /kubectl|helm|curl|apt|pip/.test(String(step))
-    )
+    // Steps in shipped kc-mission-v1 documents are objects
+    // ({ title, description }); `String(step)` on an object is always
+    // "[object Object]", so the command regex never matched and EVERY
+    // touched install mission failed this check with a false "no actual
+    // install commands" error (exposed when outreach PR #3969 touched
+    // seven cncf-install missions that all carry real kubectl/helm
+    // commands). Test the description text; keep the bare-string shape
+    // working for hand-written YAML missions where a step can be a
+    // plain string.
+    const hasCmd = mission.steps.some(step => {
+      const text =
+        typeof step === 'string'
+          ? step
+          : typeof step?.description === 'string'
+            ? step.description
+            : ''
+      return /kubectl|helm|curl|apt|pip/.test(text)
+    })
     if (!hasCmd) {
       errors.push('Install mission has no actual install commands')
     }
