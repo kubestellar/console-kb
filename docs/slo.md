@@ -210,6 +210,33 @@ previously failed silently with `startup_failure` due to an invalid
 via the Actions tab at the time. A repeat of that failure mode today would
 now generate a tracked `kind/bug` issue instead.
 
+A second alert blind spot was confirmed on 2026-12-04 (first seen
+2026-11-09): correlated `startup_failure` bursts in which **every**
+`pull_request_target`-triggered workflow in this repo (`PR Verifier`,
+`Greetings`, `AI Fix with Copilot`, `Copilot PR Automation`) fails with
+zero jobs and zero check runs in a single short window, while every
+`pull_request`-triggered workflow succeeds on the same head SHAs in the
+same minute. Two bursts are on record: 2026-11-09 (three windows across
+`hive/adopt-3910`, `fix/build-index-regen-on-race-3914`, and
+`quality/fix-mission-index-falco-3733`/PR #3917) and 2026-12-04
+02:55:46-02:56:24 UTC (all four workflows, all six adoption PRs
+#3954-#3959, 24 runs). The existing alert cannot see either: its gate is
+`conclusion == 'failure'` only, and these runs conclude
+`startup_failure`. The workflow files themselves are provably not the
+cause - `pr-verifier.yml` has been self-contained since #3441, and the
+four files' blobs are byte-identical between the last good run
+(2026-12-01, PR #3951) and the failing heads. Full evidence, detection
+commands, impact assessment (merge-safety content gates are unaffected;
+only PR-hygiene and cosmetic checks are lost) and mitigation guidance are
+in
+[`runbooks/incident-response-scheduled-workflow-failure.md`](../runbooks/incident-response-scheduled-workflow-failure.md)'s
+"Incident class: correlated `startup_failure` bursts across all four
+`pull_request_target` workflows" section. Covering it needs a
+`startup_failure`-gated arm in `scheduled-workflow-failure-issue.yml`
+scoped to those four workflow names - a `.github/workflows/` change, so
+the exact diff is filed as a workflows-lane issue rather than landed from
+this repo's ordinary contribution credentials.
+
 This silent-failure gap is not limited to cron-triggered workflows: `PR
 Verifier` (`.github/workflows/pr-verifier.yml`, triggered on
 `pull_request_target`) had a 100% `startup_failure` rate from at least

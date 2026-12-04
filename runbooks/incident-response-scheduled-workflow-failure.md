@@ -93,6 +93,114 @@ be spot-checked the same way after any change to its pinned `uses:` SHA,
 since a green check elsewhere in the repo does not imply this one still
 works.
 
+## Incident class: correlated `startup_failure` bursts across all four `pull_request_target` workflows
+
+A distinct sub-class of the event-triggered gap above appeared twice, on
+2026-11-09 and again on 2026-12-04: every workflow in this repo that
+triggers on `pull_request_target` failed with `startup_failure` at the
+same instant, while every workflow that triggers on plain `pull_request`
+succeeded on the same commits in the same minute. The two events differ
+in which workflows failed, which is what separates this class from a
+caller/callee pin problem like the #3336 history above.
+
+**Confirmed windows** (all times UTC; job counts verified via
+`/actions/runs/<id>/jobs` returning `total_count: 0` on every failed run,
+and run logs returning 404 because no job ever started):
+
+| Window | Branches / PRs | Workflows that `startup_failure` | Workflows that succeeded in the same minute |
+|--------|----------------|-----------------------------------|---------------------------------------------|
+| 2026-11-09 16:02:11-16:02:12 | `hive/adopt-3910` | PR Verifier, Copilot PR Automation | every `pull_request`-triggered workflow on the same head |
+| 2026-11-09 16:46:54-16:47:25 | `fix/build-index-regen-on-race-3914` | PR Verifier, Greetings, Copilot PR Automation, AI Fix with Copilot | CodeQL, Fuzzing, Lint Workflows, Scripts Tests (`pull_request`) |
+| 2026-11-09 17:42:57-17:43:00 | `quality/fix-mission-index-falco-3733` (PR #3917) | same four | every `pull_request`-triggered workflow on the same head |
+| 2026-12-04 02:55:46-02:56:24 | `hive/adopt-3936`/`3941`/`3942`/`3943`/`3944`/`3947` (PRs #3954-#3959) | same four, on all six PRs, 24 runs total | every `pull_request`-triggered workflow on all six heads |
+
+**Why this is not the #3336 pin-drift class:**
+
+- `pr-verifier.yml` has been fully self-contained since #3441 (no
+  `uses:` call to any external workflow), yet it fails in these bursts
+  too. A caller/callee interface mismatch cannot explain a workflow
+  with no callee.
+- The failing workflows' file blobs are byte-identical between the last
+  known-good run (2026-12-01 12:32 UTC, hive-opened PR #3951: Greetings
+  and PR Verifier both `success` with real jobs) and the failing heads
+  of 2026-12-04 (verified per-file blob SHA via the contents API). No
+  repository change is implicated.
+- The same four workflows succeed on `pull_request_target` runs
+  triggered by other actors outside the burst windows (e.g. the
+  2026-12-02 `cncf-mission/argo-14947-*` PR), and `Greetings` succeeds
+  on the `issues` event to this day. The failure tracks the burst
+  window, not the workflow definition.
+- Every failed run has `triggering_actor` set, a completed status, zero
+  jobs and zero check runs, and no downloadable logs - the workflow was
+  rejected before any job was queued, with no error surface other than
+  the run's `conclusion`.
+
+**What the bursts have in common** is that each was a short window in
+which multiple PRs were opened or synchronized nearly simultaneously by
+automation (the 2026-12-04 window spans six adoption PRs opened within
+40 seconds; the 2026-11-09 windows each follow a rapid branch push plus
+PR open or sync). GitHub Actions rejected the `pull_request_target`
+runs at parse/startup time while accepting the plain `pull_request` runs
+for the same events. The `pull_request`/`pull_request_target` pair
+differs in which token and ref the run uses, so a transient
+control-plane rejection on the privileged side is consistent with all
+observations; nothing in this repository's own files reproduces or
+explains it. Treat the root cause as an external transient until
+evidence narrows it.
+
+**Detection** (this is the only detection that exists today; the
+`scheduled-workflow-failure-issue.yml` alert cannot see these runs,
+see Prevention below):
+
+```bash
+gh run list --repo kubestellar/console-kb --workflow=pr-verifier.yml \
+  --limit 40 --json conclusion,createdAt,headBranch \
+  --jq 'group_by(.conclusion) | .[] | "\(.[0].conclusion): \(length)"'
+```
+
+Any `startup_failure` count above zero in the recent window warrants the
+correlation check: pull the same window for all four
+`pull_request_target` workflows (`pr-verifier.yml`, `greetings.yml`,
+`ai-fix.yml`, `copilot-automation.yml`). If they cluster in one short
+time window while `pull_request`-triggered workflows on the same head
+SHAs succeeded, you have this incident class, not a repository defect.
+
+**Impact assessment** - what is actually lost while these runs fail:
+
+- `PR Verifier`: the PR title/body presence check does not run; affected
+  PRs show no `verify` check for that head SHA. Tolerable for the burst
+  duration, but if the window persists, PR hygiene enforcement is
+  silently off.
+- `Greetings`: first-time contributors get no greeting comment. Cosmetic.
+- `AI Fix with Copilot` / `Copilot PR Automation`: both carry `if:`
+  gates restricting them to PRs authored by the `Copilot` login, so on
+  human- or bot-authored PRs they report `skipped`, not a lost
+  capability. Their `startup_failure` still matters because it hides
+  whether the gate even evaluated.
+- **What is NOT lost**: all `pull_request`-triggered content gates
+  (Mission Safety Scan, Validate Mission Schema, Mission Content
+  Validation, KB Quality Enforcement, Scan Mission Files, Scripts
+  Tests, Fuzzing, CodeQL, Lint Workflows) run normally on the same
+  commits. Merge safety is unaffected.
+
+**Immediate mitigation**:
+
+1. Do not change any workflow file in response to one of these bursts -
+   the workflow definitions are provably not the cause (see above), and
+   an unneeded diff to `.github/workflows/**` carries its own risk.
+2. Confirm the burst is over by checking the next `pull_request_target`
+   run of any of the four workflows after the window ends; in both
+   recorded incidents, runs immediately after the window (and re-runs
+   on unaffected branches during the window) succeeded with no change.
+3. If a PR's `verify` check is missing on its current head SHA and the
+   PR needs it, push any trivial update (or re-run the failed run via
+   `gh run rerun <id>`) once the window has closed.
+4. If bursts recur at a frequency that materially disrupts PR hygiene,
+   record the window in this table and escalate to GitHub support with
+   the run IDs - the evidence needed (zero jobs, zero check runs,
+   404-on-logs, actor and timestamps) is exactly what this section
+   documents how to collect.
+
 ## Symptoms
 
 - `fixes/index.json` (or `search-state.json`) has not been updated in
@@ -188,3 +296,20 @@ tracked as `[operations]`/`[telemetry]` issue
 [#3774](https://github.com/kubestellar/console-kb/issues/3774) with the
 exact `startup_failure`-gated diff, still blocked on `workflows`
 permission these contribution credentials don't have.
+
+Two further classes sit outside that alert's reach:
+
+- The `pull_request_target` burst class documented in the section above
+  ("Incident class: correlated `startup_failure` bursts across all four
+  `pull_request_target` workflows"). The alert's job-level `if:` gate
+  matches `conclusion == 'failure'` only, and these runs conclude
+  `startup_failure`, so neither recorded burst (2026-11-09, 2026-12-04)
+  produced a tracked issue. Covering them needs a `conclusion ==
+  'startup_failure'` arm scoped to the four `pull_request_target`
+  workflow names, in the same workflow file as the existing alert -
+  `.github/workflows/` is not pushable with these credentials, so the
+  exact diff belongs in a workflows-lane issue rather than this runbook.
+- The alerting workflow's own silent failure. It is itself a workflow
+  with no meta-alert; if it ever stops running, every protection above
+  disappears quietly. The fallback is the manual history check in this
+  runbook's Detection section.
