@@ -393,6 +393,26 @@ was never applied as such — #3431 solved the same gap with a different,
 already-merged implementation — so that runbook is now historical context
 only, not a pending action.
 
+`render-ci-step-summary.mjs`'s `KNOWN_EVENTS` registry is the single
+choke point for every structured step summary those workflows post, and
+an event the registry does not know is silently dropped (placeholder,
+not error) — the gap class that hit `mission-content-validation-summary`
+after #3658 landed without registering it (issue
+[#3978](https://github.com/kubestellar/console-kb/issues/3978), fixed by
+PR [#3979](https://github.com/kubestellar/console-kb/pull/3979)). Two
+more emitters had the same drop — `mission-freshness-audit-summary`
+(#3977) and `cncf-mission-generation-summary`, whose per-batch record is
+otherwise unreachable once the generate job ends — registered and guarded
+by issue [#3998](https://github.com/kubestellar/console-kb/issues/3998)'s
+registry-drift test, which diffs `KNOWN_EVENTS` against every
+`summary()` emitter in `scripts/` on every `Scripts Tests` run, so the
+next emitter without a registry entry (or a self-surfacing exemption)
+fails CI instead of posting a placeholder. Piping a script's log through
+`node scripts/render-ci-step-summary.mjs --event <event> --title <title>`
+now works for both new events; wiring either into a workflow step
+remains a `.github/workflows/**` change (see the freshness audit's
+script header for the ready-to-run invocation).
+
 The section 2 "fifth known exception" above (`mission-content-validation.yml`
 never validating `runbooks/**` on PRs, despite triggering on it) also
 requires editing that workflow's `git diff` pathspec to include

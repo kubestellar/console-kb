@@ -214,6 +214,117 @@ describe('render-ci-step-summary.mjs renderSummary', () => {
     expect(out).not.toContain('No structured CI summary line found')
   })
 
+  it('renders a passing mission-freshness-audit-summary as a markdown table', () => {
+    // Shape mission-freshness-audit.mjs's summary() call emits (#3977).
+    const input = [
+      'auditing fixes/cncf-install ...',
+      JSON.stringify({
+        event: 'mission-freshness-audit-summary',
+        fixesDir: 'fixes/cncf-install',
+        total: 120,
+        current: 100,
+        'stale-chart': 15,
+        broken: 0,
+        'stale-app': 4,
+        'behind-prerelease': 1,
+        unknown: 0,
+      }),
+    ].join('\n')
+
+    const out = renderSummary(input)
+
+    expect(out).toContain('| Fixes dir | fixes/cncf-install |')
+    expect(out).toContain('| Missions audited | 120 |')
+    expect(out).toContain('| Current | 100 |')
+    expect(out).toContain('| Stale chart pins | 15 |')
+    expect(out).toContain('| Broken pins | 0 |')
+    expect(out).toContain('| Result | ✅ pass |')
+  })
+
+  it('renders a mission-freshness-audit-summary with broken pins as a fail', () => {
+    const input = JSON.stringify({
+      event: 'mission-freshness-audit-summary',
+      fixesDir: 'fixes/cncf-install',
+      total: 3,
+      current: 1,
+      'stale-chart': 1,
+      broken: 1,
+      'stale-app': 0,
+      'behind-prerelease': 0,
+      unknown: 0,
+    })
+
+    const out = renderSummary(input)
+
+    expect(out).toContain('| Broken pins | 1 |')
+    expect(out).toContain('| Result | ❌ fail |')
+  })
+
+  it('renders the mission-freshness-audit-summary when --event names it explicitly', () => {
+    // Before the event was registered in KNOWN_EVENTS (issue #3998),
+    // piping the audit's log through the renderer with
+    // --event mission-freshness-audit-summary returned the placeholder.
+    const input = JSON.stringify({
+      event: 'mission-freshness-audit-summary',
+      fixesDir: 'fixes/cncf-install',
+      total: 1,
+      current: 1,
+      'stale-chart': 0,
+      broken: 0,
+      'stale-app': 0,
+      'behind-prerelease': 0,
+      unknown: 0,
+    })
+
+    const out = renderSummary(input, { event: 'mission-freshness-audit-summary' })
+
+    expect(out).toContain('| Missions audited | 1 |')
+    expect(out).not.toContain('No structured CI summary line found')
+  })
+
+  it('renders a passing cncf-mission-generation-summary as a markdown table', () => {
+    // Shape generate-cncf-missions.mjs's per-batch summary() call emits.
+    const input = [
+      'Report written to: generation-report-0.md',
+      JSON.stringify({
+        event: 'cncf-mission-generation-summary',
+        batchIndex: 0,
+        projectsProcessed: 12,
+        generated: 5,
+        skipped: 7,
+        errors: 0,
+        durationMs: 9000,
+      }),
+    ].join('\n')
+
+    const out = renderSummary(input)
+
+    expect(out).toContain('| Batch | 0 |')
+    expect(out).toContain('| Projects processed | 12 |')
+    expect(out).toContain('| Mission PRs created | 5 |')
+    expect(out).toContain('| Skipped | 7 |')
+    expect(out).toContain('| Errors | 0 |')
+    expect(out).toContain('| Duration (ms) | 9000 |')
+    expect(out).toContain('| Result | ✅ pass |')
+  })
+
+  it('renders a cncf-mission-generation-summary with errors as a fail', () => {
+    const input = JSON.stringify({
+      event: 'cncf-mission-generation-summary',
+      batchIndex: 1,
+      projectsProcessed: 4,
+      generated: 0,
+      skipped: 1,
+      errors: 3,
+      durationMs: 2500,
+    })
+
+    const out = renderSummary(input)
+
+    expect(out).toContain('| Errors | 3 |')
+    expect(out).toContain('| Result | ❌ fail |')
+  })
+
   it('prepends a "### <title>" heading when --title is set', () => {
     const input = JSON.stringify({ event: 'kb-quality-ci-summary', total: 1, passed: 1, failed: 0 })
 

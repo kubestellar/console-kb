@@ -9,9 +9,12 @@
  * `kb-quality-ci-summary` from test-kb-quality-ci.mjs,
  * `fuzz-json-fixtures-summary` from fuzz-json-fixtures.mjs,
  * `fuzz-mission-scanner-summary` from fuzz-mission-scanner.mjs,
- * `mission-safety-scan-summary` from mission-safety-scan.mjs, and
+ * `mission-safety-scan-summary` from mission-safety-scan.mjs,
  * `mission-content-validation-summary` from
- * mission-content-validation.mjs) from
+ * mission-content-validation.mjs,
+ * `mission-freshness-audit-summary` from mission-freshness-audit.mjs,
+ * and `cncf-mission-generation-summary` from
+ * generate-cncf-missions.mjs) from
  * stdin, and renders that summary as a GitHub Actions job-summary
  * markdown table on stdout.
  *
@@ -71,10 +74,23 @@
  * Only the small, already-bounded set of fields each script's
  * summary() call emits is ever rendered — no free-form or
  * caller-controlled labels, keeping cardinality bounded.
+ *
+ * The registry is exported (and pinned by
+ * __tests__/render-ci-step-summary-registry-drift.test.mjs against every
+ * `summary()` emitter in scripts/) because an unregistered event is
+ * silently dropped, not an error: the renderer prints its placeholder
+ * and the structured record computed on that run never reaches the job
+ * summary. console-kb#3978/#3979 (mission-content-validation-summary)
+ * and #3998 (this registry-drift guard) both landed to close that gap
+ * after the fact.
  */
 
-/** Known summary events this renderer understands, and how to format them. */
-const KNOWN_EVENTS = {
+/**
+ * Known summary events this renderer understands, and how to format them.
+ * Exported so the registry-drift test can diff it against the set of
+ * events scripts actually emit (see issue #3998).
+ */
+export const KNOWN_EVENTS = {
   'schema-validation-summary': {
     fields: [
       ['trigger', 'Trigger'],
@@ -125,6 +141,35 @@ const KNOWN_EVENTS = {
       ['warnings', 'Warnings'],
       ['durationMs', 'Duration (ms)'],
     ],
+    result: s => ((s.errors ?? 0) > 0 ? '❌ fail' : '✅ pass'),
+  },
+  'mission-freshness-audit-summary': {
+    fields: [
+      ['fixesDir', 'Fixes dir'],
+      ['total', 'Missions audited'],
+      ['current', 'Current'],
+      ['stale-chart', 'Stale chart pins'],
+      ['broken', 'Broken pins'],
+      ['stale-app', 'Stale app pins'],
+      ['behind-prerelease', 'Behind prerelease'],
+      ['unknown', 'Unknown'],
+    ],
+    // The audit is a reporting tool (exit 0 always), but a `broken` pin
+    // is a mission whose install command cannot resolve at all — the
+    // class issue #3975 filed 26 of — so surface it as a fail while
+    // stale/unknown counts stay informational.
+    result: s => ((s.broken ?? 0) > 0 ? '❌ fail' : '✅ pass'),
+  },
+  'cncf-mission-generation-summary': {
+    fields: [
+      ['batchIndex', 'Batch'],
+      ['projectsProcessed', 'Projects processed'],
+      ['generated', 'Mission PRs created'],
+      ['skipped', 'Skipped'],
+      ['errors', 'Errors'],
+      ['durationMs', 'Duration (ms)'],
+    ],
+    // Matches the script's own exit rule: >30% errors fails the batch.
     result: s => ((s.errors ?? 0) > 0 ? '❌ fail' : '✅ pass'),
   },
 }
