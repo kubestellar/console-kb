@@ -1,0 +1,199 @@
+import { describe, it, expect } from 'vitest'
+import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import {
+  parseVersion,
+  isPrerelease,
+  compareVersions,
+  extractHelmPin,
+  pinResolves,
+  latestStable,
+  chartVersionsFromIndexBody,
+  auditCatalog,
+} from '../mission-freshness-audit.mjs'
+
+describe('parseVersion', () => {
+  it('parses plain and v-prefixed versions', () => {
+    expect(parseVersion('1.21.0')).toEqual([1, 21, 0])
+    expect(parseVersion('v0.58.1')).toEqual([0, 58, 1])
+    expect(parseVersion('2')).toEqual([2, 0, 0])
+  })
+  it('returns null for non-version strings', () => {
+    expect(parseVersion('flag')).toBeNull()
+    expect(parseVersion('latest')).toBeNull()
+    expect(parseVersion('')).toBeNull()
+    expect(parseVersion(null)).toBeNull()
+  })
+})
+
+describe('isPrerelease', () => {
+  it('detects alpha/beta/rc/test markers', () => {
+    expect(isPrerelease('1.21.0-pre.5')).toBe(true)
+    expect(isPrerelease('0.8.0-rc.0')).toBe(true)
+    expect(isPrerelease('1.0.0-beta.1')).toBe(true)
+    expect(isPrerelease('2.1.0-alpha')).toBe(true)
+  })
+  it('passes stable versions', () => {
+    expect(isPrerelease('1.21.0')).toBe(false)
+    expect(isPrerelease('0.58.1')).toBe(false)
+  })
+})
+
+describe('compareVersions', () => {
+  it('marks equal versions current (v-prefix tolerant)', () => {
+    expect(compareVersions('v0.58.1', '0.58.1')).toBe('current')
+  })
+  it('marks older pinned versions stale', () => {
+    expect(compareVersions('14.0.0', '31.0.2')).toBe('stale')
+    expect(compareVersions('1.19.1', '1.20.5')).toBe('stale')
+  })
+  it('marks newer pinned versions current', () => {
+    expect(compareVersions('1.22.0', '1.21.0')).toBe('current')
+  })
+  it('reports behind-prerelease when latest is a prerelease', () => {
+    expect(compareVersions('1.19.1', '1.21.0-pre.5')).toBe('behind-prerelease')
+  })
+  it('returns unknown for unparseable inputs', () => {
+    expect(compareVersions('flag', '1.0.0')).toBe('unknown')
+  })
+})
+
+describe('extractHelmPin', () => {
+  it('extracts repo url, chart and pinned version', () => {
+    const mission = {
+      mission: {
+        steps: [
+          {
+            description:
+              '```bash\nhelm repo add kubereboot https://kubereboot.github.io/charts\nhelm repo update\n```',
+          },
+          {
+            description:
+              '```bash\nhelm install kured kubereboot/kured --namespace kured --create-namespace --version 1.21.0\n```',
+          },
+        ],
+      },
+    }
+    const pin = extractHelmPin(mission)
+    expect(pin.repoUrl).toBe('https://kubereboot.github.io/charts')
+    expect(pin.chart).toBe('kured')
+    expect(pin.pinned).toBe('1.21.0')
+  })
+  it('returns null when no helm install command exists', () => {
+    expect(extractHelmPin({ mission: { steps: [{ description: 'kubectl apply -f x.yaml' }] } })).toBeNull()
+  })
+})
+
+describe('pinResolves', () => {
+  it('resolves exact matches', () => {
+    expect(pinResolves('0.58.1', ['0.58.1', '0.58.0'])).toBe(true)
+  })
+  it('resolves v-prefix differences in either direction', () => {
+    expect(pinResolves('v0.58.1', ['0.58.1'])).toBe(true)
+    expect(pinResolves('2.8.1', ['v2.8.1'])).toBe(true)
+  })
+  it('resolves k8up-style full-name pins', () => {
+    expect(pinResolves('k8up-4.8.6', ['4.10.1', '4.8.6'])).toBe(true)
+  })
+  it('does not resolve app-version-as-chart pins (harbor/atlantis class)', () => {
+    expect(pinResolves('v0.40.0', ['7.9.0', '7.8.0'])).toBe(false)
+  })
+  it('does not resolve dropped chart lines (kured class)', () => {
+    expect(pinResolves('1.21.0', ['6.1.0', '6.0.0', '5.12.1'])).toBe(false)
+  })
+})
+
+describe('latestStable', () => {
+  it('skips prerelease versions', () => {
+    expect(latestStable(['1.21.0-pre.5', '1.20.3', '1.20.2'])).toBe('1.20.3')
+  })
+  it('returns the only version even when prerelease', () => {
+    expect(latestStable(['0.8.0-rc.0'])).toBe('0.8.0-rc.0')
+  })
+})
+
+describe('chartVersionsFromIndexBody', () => {
+  const indexBody = [
+    'apiVersion: v1',
+    'entries:',
+    '  kured:',
+    '  - version: 6.1.0',
+    '  - version: 6.0.0',
+    '  other-chart:',
+    '  - version: 1.0.0',
+    '',
+  ].join('\n')
+  it('extracts versions for the named chart only', () => {
+    expect(chartVersionsFromIndexBody(indexBody, 'kured')).toEqual(['6.1.0', '6.0.0'])
+    expect(chartVersionsFromIndexBody(indexBody, 'other-chart')).toEqual(['1.0.0'])
+    expect(chartVersionsFromIndexBody(indexBody, 'absent')).toEqual([])
+  })
+})
+
+describe('auditCatalog', () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'freshness-audit-'))
+  afterAll(() => rmSync(tmp, { recursive: true, force: true }))
+
+  const chartIndexBody = (versions) =>
+    ['apiVersion: v1', 'entries:', '  demo:', ...versions.map((v) => `  - version: ${v}`), ''].join('\n')
+
+  it('classifies broken, stale and current helm missions against a served index', async () => {
+    writeFileSync(join(tmp, 'install-demo-current.json'), JSON.stringify({
+      mission: { steps: [
+        { description: '```bash\nhelm repo add demo https://charts.example.com\n```' },
+        { description: '```bash\nhelm install d demo/demo --version 2.0.0\n```' },
+      ] },
+    }))
+    writeFileSync(join(tmp, 'install-demo-stale.json'), JSON.stringify({
+      mission: { steps: [
+        { description: '```bash\nhelm repo add demo https://charts.example.com\n```' },
+        { description: '```bash\nhelm install d demo/demo --version 1.0.0\n```' },
+      ] },
+    }))
+    writeFileSync(join(tmp, 'install-demo-broken.json'), JSON.stringify({
+      mission: { steps: [
+        { description: '```bash\nhelm repo add demo https://charts.example.com\n```' },
+        { description: '```bash\nhelm install d demo/demo --version 9.9.9\n```' },
+      ] },
+    }))
+    writeFileSync(join(tmp, 'install-demo-manifest.json'), JSON.stringify({
+      metadata: { projectVersion: 'v1.2.0', sourceUrls: { repo: 'https://github.com/example/project' } },
+      mission: { steps: [{ description: 'kubectl apply -f https://example.com/install.yaml' }] },
+    }))
+
+    const fetchImpl = async (url) => {
+      if (url === 'https://charts.example.com/index.yaml') {
+        return { ok: true, text: async () => chartIndexBody(['2.0.0', '1.5.0', '1.0.0']) }
+      }
+      if (url === 'https://api.github.com/repos/example/project/releases/latest') {
+        return { ok: true, json: async () => ({ tag_name: 'v1.4.0' }) }
+      }
+      return { ok: false }
+    }
+
+    const report = await auditCatalog(tmp, { fetchImpl })
+    const byFile = Object.fromEntries(report.results.map((r) => [r.file, r]))
+    expect(byFile['install-demo-current.json'].tier).toBe('current')
+    expect(byFile['install-demo-stale.json'].tier).toBe('stale-chart')
+    expect(byFile['install-demo-broken.json'].tier).toBe('broken')
+    expect(byFile['install-demo-broken.json'].reason).toBe('pinned version not in chart index')
+    expect(byFile['install-demo-manifest.json'].tier).toBe('stale-app')
+    expect(report.counts).toEqual({ current: 1, 'stale-chart': 1, broken: 1, 'stale-app': 1 })
+  })
+
+  it('marks unreachable chart indexes unknown, never broken', async () => {
+    writeFileSync(join(tmp, 'install-demo-unreachable.json'), JSON.stringify({
+      mission: { steps: [
+        { description: '```bash\nhelm repo add demo https://charts.example.com\n```' },
+        { description: '```bash\nhelm install d demo/demo --version 1.0.0\n```' },
+      ] },
+    }))
+    const report = await auditCatalog(tmp, { fetchImpl: async () => ({ ok: false }) })
+    const r = report.results.find((x) => x.file === 'install-demo-unreachable.json')
+    expect(r.tier).toBe('unknown')
+    expect(r.reason).toContain('unreachable')
+  })
+})
+
+import { afterAll } from 'vitest'
