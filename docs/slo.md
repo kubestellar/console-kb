@@ -46,6 +46,16 @@ against 1,703 generated ones, ~2% community content) are mapped in
 [kubestellar/console#25218](https://github.com/kubestellar/console/pull/25218)'s
 `docs/ADOPTION-METRICS.md` update. A doc-drift test pins this section's claims to the
 files that carry them (`scripts/__tests__/slo-ga4-adoption-signals-drift.test.mjs`).
+The generated count is refreshed by automation (`build-index.yml` re-commits
+`fixes/index.json` after every mission merge; `platform-install-gen.yml` regenerates it
+4x daily), so the split pin is enforced on `pull_request` CI only — the one event
+context where `docs/slo.md` and `fixes/index.json` both come from the same tree and a
+human can refresh the doc in the same change (community count and author count still
+pin on every event, since only human PRs can move them: automation authors every
+mission it ingests as `KubeStellar Bot`). A push-triggered run after an automated
+ingest therefore no longer reddens master on a number no PR carried
+(#3980, same event-scoping pattern as `shouldEnforceOrphanIndexCheck()` in
+`runbook-catalog-invariants.test.mjs`).
 
 ## SLIs and SLOs
 

@@ -54,6 +54,19 @@ const CONSOLE_FIXER_EVENTS = [
 // The console-side module path slo.md links for the emitter reference.
 const EMITTER_MODULE = 'web/src/lib/analytics-events/missions.ts'
 
+// The generated-mission count in fixes/index.json is refreshed by automation
+// after every mission ingest (build-index.yml re-commits the index on push;
+// platform-install-gen.yml regenerates it 4x daily), so the generated half of
+// the split is only consistent with docs/slo.md prose inside a pull_request,
+// where both files come from the same tree and a human can refresh the doc in
+// the same change. Community count and author set still pin on every event:
+// only human PRs can move them (automation authors every mission it ingests
+// as 'KubeStellar Bot'). Mirrors shouldEnforceOrphanIndexCheck() in
+// runbook-catalog-invariants.test.mjs (#3980).
+function shouldPinGeneratedCount (githubEventName) {
+  return githubEventName !== 'push' && githubEventName !== 'schedule'
+}
+
 // build-index.mjs's default author for files without one; the generated
 // missions all carry it. Mirrors the default in scripts/build-index.mjs.
 const GENERATED_AUTHOR_DEFAULT = 'KubeStellar Bot'
@@ -122,7 +135,9 @@ describe('docs/slo.md GA4 adoption-signals section drift guards', () => {
     // refresh.
     const withSeparator = (n) => n.toLocaleString('en-US')
     expect(slo).toContain(`${community} community-authored missions from ${communityAuthors.size} authors`)
-    expect(slo).toContain(`${withSeparator(generated)} generated ones`)
+    if (shouldPinGeneratedCount(process.env.GITHUB_EVENT_NAME)) {
+      expect(slo).toContain(`${withSeparator(generated)} generated ones`)
+    }
   })
 
   it('keeps the owner-only GA4 access caveat (no repo credential can query it)', () => {
