@@ -160,7 +160,7 @@ describe('check-exec-sites-ledger buildReport (ledger vs tree)', () => {
   }
 
   it('complete ledger reports zero missing and zero stale', () => {
-    withFixture((root) => {
+    withFixture((root, dir) => {
       const report = buildReport({
         ledgerEntries: parseLedger(LEDGER),
         sites: findExecSites([root], dir),
