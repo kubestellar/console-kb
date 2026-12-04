@@ -6,30 +6,39 @@
   "authorGithub": "kubestellar",
   "mission": {
     "title": "localai: Native windows version?",
-    "description": "Native windows version?. Requested by 15+ users.",
+    "description": "Run LocalAI natively on Windows (no WSL or Docker), or via the documented WSL/Docker path when the native build is not enough. Requested by 15+ users.",
     "type": "feature",
     "status": "completed",
     "steps": [
       {
-        "title": "Check current localai deployment",
-        "description": "Verify your localai version and configuration:\n```bash\nkubectl get pods -n localai -l app.kubernetes.io/name=localai\nhelm list -n localai 2>/dev/null || echo \"Not installed via Helm\"\n```\nThis feature requires a working localai installation."
+        "title": "Check what is installed on the Windows host",
+        "description": "The issue asked for a Windows build of LocalAI that runs without WSL or Docker Desktop, because the original reporter wanted to compare LocalAI's CPU efficiency against llama.cpp on Windows.\n\nThe upstream issue (mudler/LocalAI#2368) is now closed as **completed** by the merged PR [mudler/LocalAI#11429](https://github.com/mudler/LocalAI/pull/11429), which added a native windows/amd64 server binary and a native llama.cpp backend. Before running the mission, check what you already have on the Windows host:\n```powershell\nlocal-ai --version\nwsl --list --verbose\ndocker --version\n```\nIf `local-ai --version` already prints a version, the native build is installed and you can skip to the verify step."
       },
       {
-        "title": "Review localai configuration",
-        "description": "Inspect the relevant localai configuration:\n```bash\nkubectl get all -n localai -l app.kubernetes.io/name=localai\nkubectl get configmap -n localai -l app.kubernetes.io/part-of=localai\n```\nHelllo, I personally find LocalAI very nice, but wish to compare it's efficiency to llama (and derivatives).\nIs a windows version (with cpu only option) gonna be available soon?"
+        "title": "Review the native Windows build constraints",
+        "description": "The native Windows build has documented constraints that decide which path to take. The [Install on Windows](https://localai.io/docs/start/install/windows/) guide lists them:\n```powershell\n# Confirm the CPU architecture - there is no Windows arm64 build\n$env:PROCESSOR_ARCHITECTURE\n```\n- **Windows 10 or 11 on amd64 only.** There is no Windows arm64 build; on arm64 use the WSL/Docker path.\n- **llama.cpp is the only backend with a native Windows build.** Other backends (vLLM, MLX, ds4-distributed) stop with `this backend has no Windows build`.\n- **Audio features need ffmpeg**, which is not bundled: `winget install Gyan.FFmpeg` or set `LOCALAI_FFMPEG_PATH`.\n- **The Sandbox add-on and the built-in bash tool are not available** on native Windows yet."
       },
       {
-        "title": "Apply the fix for Native windows version?",
-        "description": "Sadly I don't use windows so I probably will struggle into this to various levels (testing, time dedicated to it, etc. ) but any help from the community into that direction is very much appreciated. This point keeps popping up around from the community - even if WSL and Docker works. maybe  could help here?\n\nSee the source issue for community-verified solutions."
+        "title": "Install the native Windows build (no WSL, no Docker)",
+        "description": "Native Windows install - no WSL, no Docker Desktop, no MSYS2 (the documented resolution of the upstream issue):\n\n1. Run the official PowerShell installer. It downloads the release file `local-ai-<version>-windows-amd64.exe`, verifies its SHA-256 checksum, installs into `%LOCALAPPDATA%\\LocalAI\\bin` and adds that folder to your user `PATH`. No administrator rights are needed. To read the script before you run it, download it first:\n```powershell\nirm https://localai.io/install.ps1 -OutFile install.ps1\nGet-Content .\\install.ps1\npowershell -ExecutionPolicy Bypass -File .\\install.ps1\n```\n2. Download a model and start the server:\n```powershell\nlocal-ai models install huggingface://bartowski/Llama-3.2-1B-Instruct-GGUF:Q4_K_M\nlocal-ai run\n```\nLocalAI picks the llama.cpp binary from the Windows backend image automatically; nothing needs to be configured. Re-running the installer upgrades the install when a new release is out."
       },
       {
-        "title": "Verify the feature works",
-        "description": "Test that the new capability is working as expected:\n```bash\nkubectl get pods -n localai -l app.kubernetes.io/name=localai\nkubectl get events -n localai --sort-by='.lastTimestamp' | tail -10\n```\nConfirm the feature described in \"Native windows version?\" is functioning correctly."
+        "title": "Install the WSL/Docker alternative when needed",
+        "description": "Container/WSL path - the documented alternative when you want GPU images, other backends than llama.cpp, or you are on Windows arm64. The [Containers](https://localai.io/docs/start/install/containers/) guide covers it. Docker Desktop on Windows uses the WSL2 backend, so the same compose file works for both paths:\n```bash\ncurl -fsSL https://localai.io/install/docker-compose.yaml -o docker-compose.yaml\ndocker compose up -d\n```\nFor an NVIDIA GPU use the CUDA image instead of the CPU `latest` image:\n```bash\ndocker run -ti --name local-ai -p 8080:8080 --gpus all localai/localai:latest-gpu-nvidia-cuda-12\n```"
+      },
+      {
+        "title": "Verify LocalAI is serving on Windows",
+        "description": "Confirm the server answers on the documented health endpoints, listed in the [Troubleshooting](https://localai.io/docs/administration/troubleshooting/) guide:\n```bash\n# Native or container: /readyz must answer 200\ncurl -s -o /dev/null -w \"%{http_code}\\n\" http://localhost:8080/readyz\n# List the models that finished loading\ncurl http://localhost:8080/v1/models\n```\nExpected output on success: the `/readyz` probe prints `200` (an empty body), and `/v1/models` lists the model you installed in JSON form. While the model is still downloading or loading, `/readyz` may print `503` with `{\"status\":\"starting\"}` - retry after a few seconds. If the server is not listening, curl exits with `Failed to connect to localhost port 8080`.\n\nFor the container path, also check the container is healthy:\n```bash\ndocker ps -a | grep local-ai\ndocker logs -f local-ai\n```\n`/readyz` printing `200` confirms the Windows build (native or WSL/Docker) is serving."
       }
     ],
     "resolution": {
-      "summary": "Sadly I don't use windows so I probably will struggle into this to various levels (testing, time dedicated to it, etc. ) but any help from the community into that direction is very much appreciated. This point keeps popping up around from the community - even if WSL and Docker works. maybe  could help here?",
-      "codeSnippets": []
+      "summary": "The upstream feature request (mudler/LocalAI#2368, \"Native windows version?\") is closed as **completed**: merged PR mudler/LocalAI#11429 added a native windows/amd64 `local-ai.exe` server binary plus a native llama.cpp backend packaged as OCI tarballs, so LocalAI now runs on Windows 10/11 amd64 without WSL, Docker Desktop or MSYS2. Install it with the official PowerShell script (`irm https://localai.io/install.ps1 | iex`), which verifies the release checksum, installs into `%LOCALAPPDATA%\\LocalAI\\bin` and updates your user `PATH` — no administrator rights required.\n\n**Documented workaround while the native build is limited:** the WSL/Docker path that the community used throughout the issue's lifetime still works and is the documented path when you need features the native build does not have yet. The native build supports only the llama.cpp backend and only amd64; for other backends (vLLM, MLX), GPU-accelerated CUDA/ROCm/Vulkan images, Windows arm64, or the Sandbox add-on, run LocalAI in Docker Desktop (WSL2 backend) or in a WSL2 distro with the same compose file: `curl -fsSL https://localai.io/install/docker-compose.yaml -o docker-compose.yaml && docker compose up -d`.",
+      "codeSnippets": [
+        "irm https://localai.io/install.ps1 | iex",
+        "local-ai models install huggingface://bartowski/Llama-3.2-1B-Instruct-GGUF:Q4_K_M\nlocal-ai run",
+        "curl -fsSL https://localai.io/install/docker-compose.yaml -o docker-compose.yaml\ndocker compose up -d",
+        "curl http://localhost:8080/readyz"
+      ]
     }
   },
   "metadata": {
@@ -37,31 +46,33 @@
       "localai",
       "community",
       "llm-serving",
-      "feature"
+      "feature",
+      "windows"
     ],
     "cncfProjects": [
       "localai"
     ],
     "targetResourceKinds": [],
-    "difficulty": "intermediate",
+    "difficulty": "beginner",
     "issueTypes": [
       "feature"
     ],
     "maturity": "community",
     "sourceUrls": {
       "issue": "https://github.com/mudler/LocalAI/issues/2368",
-      "repo": "https://github.com/mudler/LocalAI"
+      "repo": "https://github.com/mudler/LocalAI",
+      "pr": "https://github.com/mudler/LocalAI/pull/11429",
+      "docs": "https://localai.io/docs/start/install/windows/"
     },
     "reactions": 15,
     "comments": 8,
     "synthesizedBy": "copilot"
   },
   "prerequisites": {
-    "kubernetes": ">=1.24",
     "tools": [
-      "kubectl"
+      "powershell"
     ],
-    "description": "A running Kubernetes cluster with localai installed or the issue environment reproducible."
+    "description": "For the native path: Windows 10 or 11 on amd64 with PowerShell (Windows PowerShell 5.1 or PowerShell 7). For the WSL/Docker path: Docker Desktop with the WSL2 backend, or a WSL2 distro. No Kubernetes cluster is required for either path."
   },
   "security": {
     "scannedAt": "2026-11-20T06:24:58.638Z",
