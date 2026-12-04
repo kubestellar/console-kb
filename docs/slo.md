@@ -220,9 +220,9 @@ same minute. Two bursts are on record: 2026-11-09 (three windows across
 `hive/adopt-3910`, `fix/build-index-regen-on-race-3914`, and
 `quality/fix-mission-index-falco-3733`/PR #3917) and 2026-12-04
 02:55:46-02:56:24 UTC (all four workflows, all six adoption PRs
-#3954-#3959, 24 runs). The existing alert cannot see either: its gate is
-`conclusion == 'failure'` only, and these runs conclude
-`startup_failure`. The workflow files themselves are provably not the
+#3954-#3959, 24 runs). Neither burst was visible to the alert as it
+stood then: its gate was `conclusion == 'failure'` only, and these runs
+conclude `startup_failure`. The workflow files themselves are provably not the
 cause - `pr-verifier.yml` has been self-contained since #3441, and the
 four files' blobs are byte-identical between the last good run
 (2026-12-01, PR #3951) and the failing heads. Full evidence, detection
@@ -231,11 +231,12 @@ only PR-hygiene and cosmetic checks are lost) and mitigation guidance are
 in
 [`runbooks/incident-response-scheduled-workflow-failure.md`](../runbooks/incident-response-scheduled-workflow-failure.md)'s
 "Incident class: correlated `startup_failure` bursts across all four
-`pull_request_target` workflows" section. Covering it needs a
-`startup_failure`-gated arm in `scheduled-workflow-failure-issue.yml`
-scoped to those four workflow names - a `.github/workflows/` change, so
-the exact diff is filed as a workflows-lane issue rather than landed from
-this repo's ordinary contribution credentials.
+`pull_request_target` workflows" section. **Now covered**: issue
+[#3967](https://github.com/kubestellar/console-kb/issues/3967)'s
+workflows-lane change added a `startup_failure`-gated arm to
+`scheduled-workflow-failure-issue.yml` and put the four
+`pull_request_target` workflow names on its watch list, so a burst now
+files tracked issues automatically.
 
 This silent-failure gap is not limited to cron-triggered workflows: `PR
 Verifier` (`.github/workflows/pr-verifier.yml`, triggered on
@@ -260,8 +261,10 @@ fifth recorded `startup_failure` incident for this workflow since
 for the retrospective on why none of the first four incidents produced a
 safeguard against this recurring failure class before #3441 finally broke
 the cycle. The underlying silent-failure gap (no alert distinguishing a
-`startup_failure` from a healthy run) remains a follow-up for scheduled
-workflows generally — see above.
+`startup_failure` from a healthy run) is now closed for the workflows on
+`scheduled-workflow-failure-issue.yml`'s watch list, which includes the
+scheduled/publish workflows and the four `pull_request_target`
+workflows — see above.
 
 Separately, the section 2 "known exception" above (`cncf-mission-gen.yml`'s
 `--admin` auto-merge bypassing `Mission Safety Scan` and `Validate Mission Schema`)

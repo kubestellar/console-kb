@@ -95,15 +95,20 @@ describe('pull_request_target startup_failure burst runbook drift guards', () =>
     expect(reusableCall.test(body)).toBe(false)
   })
 
-  it('keeps the "alert cannot see these bursts" claim true: alert gates on failure only', () => {
-    // The runbook and docs/slo.md both claim the alert's gate matches
-    // `conclusion == 'failure'` only. If this test fails because a
-    // `startup_failure` arm was added to the alert, update the runbook's
-    // Prevention section and slo.md's follow-up paragraph in the same
-    // change so they stop claiming non-coverage.
+  it('keeps the "alert sees these bursts" claim true: alert gates on failure and startup_failure', () => {
+    // The runbook and docs/slo.md claim the alert now covers the burst
+    // class via a `startup_failure` arm. If this test fails because that
+    // arm was removed, update the runbook's Prevention section and
+    // slo.md's follow-up paragraph in the same change so they stop
+    // claiming coverage.
     const alert = readFileSync(ALERT_WORKFLOW, 'utf-8')
     expect(alert).toContain("github.event.workflow_run.conclusion == 'failure'")
-    expect(alert).not.toContain("startup_failure")
+    expect(alert).toContain("github.event.workflow_run.conclusion == 'startup_failure'")
+    // The four pull_request_target workflow names stay on the watch list
+    // so the startup_failure arm has bursts to see.
+    for (const name of ['PR Verifier', 'Greetings', 'AI Fix with Copilot', 'Copilot PR Automation']) {
+      expect(alert).toContain(`"${name}"`)
+    }
   })
 
   it('records the burst class in docs/slo.md follow-up section', () => {
