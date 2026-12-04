@@ -1,4 +1,8 @@
 import { describe, it, expect, afterEach } from 'vitest'
+import { mkdtempSync, writeFileSync, chmodSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { readFileSync } from 'node:fs'
 import {
   defaultCheckUrl,
   defaultCheckImage,
@@ -23,6 +27,29 @@ describe("mission-content-validation defaultCheckUrl", () => {
   it("returns '000' when curl cannot be resolved on PATH (fallback branch)", () => {
     process.env.PATH = '/var/empty'
     expect(defaultCheckUrl('https://example.invalid/nope')).toBe('000')
+  })
+
+  it("invokes curl with -L so redirecting chart repos are followed, not failed", () => {
+    // Chart repos increasingly serve index.yaml via a 302 to the project
+    // domain (charts.external-secrets.io does). `helm repo add` follows
+    // redirects when fetching the index; the probe must too, or it reports
+    // the upstream-documented URL as unreachable. A stub `curl` records
+    // its argv and exits 0 printing 200, so the assertion is on the
+    // arguments actually passed — no network involved.
+    const dir = mkdtempSync(join(tmpdir(), 'curl-stub-'))
+    const argvFile = join(dir, 'argv.json')
+    const stub = join(dir, 'curl')
+    writeFileSync(stub, `#!/bin/sh\nprintf '%s\\n' "$@" > "${argvFile}"\necho 200\n`)
+    chmodSync(stub, 0o755)
+    process.env.PATH = dir
+    try {
+      expect(defaultCheckUrl('https://charts.example.com')).toBe('200')
+      const argv = readFileSync(argvFile, 'utf8').trim().split('\n')
+      expect(argv).toContain('-sfL')
+      expect(argv).toContain('https://charts.example.com')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })
 

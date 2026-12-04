@@ -154,9 +154,14 @@ export function extractUrls(mission) {
  */
 export function defaultCheckUrl(url) {
   try {
+    // -L follows redirects, matching how `helm repo add` itself fetches
+    // index.yaml: several chart repos (e.g. charts.external-secrets.io)
+    // now serve their index via a 302 to the project domain. Without -L
+    // the probe reported the redirect itself as unreachable and failed
+    // otherwise-valid missions whose URL is the upstream-documented one.
     const code = execFileSync(
       'curl',
-      ['-sf', '-o', '/dev/null', '-w', '%{http_code}', '--connect-timeout', '5', '--max-time', '10', url],
+      ['-sfL', '-o', '/dev/null', '-w', '%{http_code}', '--connect-timeout', '5', '--max-time', '10', url],
       { encoding: 'utf8' }
     ).trim()
     return code

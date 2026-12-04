@@ -20,7 +20,7 @@
       },
       {
         "title": "Install Falco using chart 8.0.1 (app v0.43.0) with the embedded ruleset",
-        "description": "The Helm --version flag takes the CHART version, not the application version. Chart 8.0.1 maps to Falco app v0.43.0. Passing --version 0.43.0 fails with 'chart not found'. Confirm the mapping with helm search repo falcosecurity/falco --versions.\n\nThe two falcoctl --set flags disable the runtime rule downloader. By default the falcoctl-artifact-install init container fetches https://falcosecurity.github.io/falcoctl/index.yaml at pod startup. On clusters with restricted egress (kind, k3d, air-gapped, corporate networks blocking github.io) this hangs and the init container crash-loops. Disabling the downloader is the documented way to use the snapshot of the official ruleset that is baked into the Falco image. Re-enable it later if your cluster has reliable outbound HTTPS to github.io and you want automatic rule updates.\n\n```bash\nhelm install falco falcosecurity/falco \\\n  --namespace falco --create-namespace \\\n  --version 8.0.1 \\\n  --set falcoctl.artifact.install.enabled=false \\\n  --set falcoctl.artifact.follow.enabled=false\n```",
+        "description": "The Helm --version flag takes the CHART version, not the application version. Chart 9.2.2 maps to Falco app v0.45.2. Passing an app version like --version 0.45.1 fails with 'chart not found'. Confirm the mapping with helm search repo falcosecurity/falco --versions.\n\nThe two falcoctl --set flags disable the runtime rule downloader. By default the falcoctl-artifact-install init container fetches https://falcosecurity.github.io/falcoctl/index.yaml at pod startup. On clusters with restricted egress (kind, k3d, air-gapped, corporate networks blocking github.io) this hangs and the init container crash-loops. Disabling the downloader is the documented way to use the snapshot of the official ruleset that is baked into the Falco image. Re-enable it later if your cluster has reliable outbound HTTPS to github.io and you want automatic rule updates.\n\n```bash\nhelm install falco falcosecurity/falco \\\n  --namespace falco --create-namespace \\\n  --version 9.2.2 \\\n  --set falcoctl.artifact.install.enabled=false \\\n  --set falcoctl.artifact.follow.enabled=false\n```",
         "commands": [
           "helm install falco falcosecurity/falco --namespace falco --create-namespace --version 8.0.1 --set falcoctl.artifact.install.enabled=false --set falcoctl.artifact.follow.enabled=false"
         ]
@@ -84,7 +84,7 @@
       },
       {
         "title": "Refresh the chart index and helm-upgrade Falco",
-        "description": "Find the chart version that matches your target Falco app version with helm search repo falcosecurity/falco --versions. Pass the chart version to --version. Keep the falcoctl --set flags consistent with the install or your pod will start trying to download rules again.\n\n```bash\nhelm repo update\nhelm search repo falcosecurity/falco --versions | head -5\nhelm upgrade falco falcosecurity/falco \\\n  --namespace falco \\\n  --version 8.0.1 \\\n  --reuse-values\nkubectl rollout status daemonset/falco -n falco --timeout=300s\n```",
+        "description": "Check https://github.com/falcosecurity/charts/releases for the latest chart version and substitute it for `<NEW_VERSION>`.\nFind the chart version that matches your target Falco app version with helm search repo falcosecurity/falco --versions. Pass the chart version to --version. Keep the falcoctl --set flags consistent with the install or your pod will start trying to download rules again.\n\n```bash\nhelm repo update\nhelm search repo falcosecurity/falco --versions | head -5\nhelm upgrade falco falcosecurity/falco \\\n  --namespace falco \\\n  --version <NEW_VERSION> \\\n  --reuse-values\nkubectl rollout status daemonset/falco -n falco --timeout=300s\n```",
         "commands": [
           "helm repo update",
           "helm search repo falcosecurity/falco --versions | head -5",
@@ -139,7 +139,7 @@
       "summary": "After helm-installing chart 8.0.1 with the falcoctl artifact flags disabled, the falco DaemonSet rolls out and each pod reports 1/1 Ready with the falco container in Running state. Reading /etc/shadow inside any pod produces a 'Sensitive file opened for reading by non-trusted program' Warning event in the Falco logs, confirming the BPF probe is attached and the embedded ruleset is loaded. The root cause of the previous mission failing on kind and other restricted-egress clusters was that helm install --version 0.43.0 always errored with 'chart not found' because 0.43.0 is the app version not the chart version, and that even when the chart version was correct the falcoctl-artifact-install init container hung trying to reach falcosecurity.github.io and crash-looped the pod. This corrected mission pins chart 8.0.1, disables the runtime artifact downloader so the embedded ruleset is used, waits for the DaemonSet rollout, and triggers a sample event to validate end-to-end.",
       "codeSnippets": [
         "helm repo add falcosecurity https://falcosecurity.github.io/charts\nhelm repo update",
-        "helm install falco falcosecurity/falco --namespace falco --create-namespace --version 8.0.1 --set falcoctl.artifact.install.enabled=false --set falcoctl.artifact.follow.enabled=false",
+        "helm install falco falcosecurity/falco --namespace falco --create-namespace --version 9.2.2 --set falcoctl.artifact.install.enabled=false --set falcoctl.artifact.follow.enabled=false",
         "kubectl rollout status daemonset/falco -n falco --timeout=300s",
         "kubectl get pods -n falco -l app.kubernetes.io/name=falco",
         "kubectl logs -n falco -l app.kubernetes.io/name=falco -c falco --tail=50",
@@ -179,11 +179,11 @@
       "helm"
     ],
     "maturity": "graduated",
-    "projectVersion": "0.43.0",
+    "projectVersion": "0.45.2",
     "containerImages": [
-      "docker.io/falcosecurity/falco:0.43.0",
-      "docker.io/falcosecurity/falco-driver-loader:0.43.0",
-      "docker.io/falcosecurity/falcoctl:0.12.2"
+      "docker.io/falcosecurity/falco:0.45.2",
+      "docker.io/falcosecurity/falco-driver-loader:0.45.2",
+      "docker.io/falcosecurity/falcoctl:0.14.3"
     ],
     "sourceUrls": {
       "docs": "https://falco.org/docs/",
