@@ -40,6 +40,12 @@ export const MALICIOUS_ALLOWLIST = [
   // Upstream `curl localhost:9090/api/v1/status/tsdb | python3 -m json.tool` pretty-printer against local Prometheus.
   { file: `${CG}/prometheus/prometheus-968-configurable-limit-for-prometheus-s-disk-space-usage.json`,
     type: 'Suspicious curl pipe', value: /^curl -s http:\/\/localhost:9090\/api\/v1\/status\/tsdb \| python3$/ },
+  // Official Envoy binary installer: func-e is the Envoy ecosystem tool
+  // (listed at envoyproxy.io, github.com/tetratelabs/func-e) and its README
+  // prescribes exactly `curl -fsSL https://func-e.io/install.sh | sh`. The
+  // envoy install mission quotes that command verbatim.
+  { file: 'fixes/cncf-install/install-envoy.json',
+    type: 'Suspicious curl pipe', value: /^curl -L https:\/\/func-e\.io\/install\.sh \| bash$/ },
 ];
 
 function normalizePath(file) {

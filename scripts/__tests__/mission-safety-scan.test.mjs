@@ -51,6 +51,39 @@ describe('mission-safety-scan.mjs scanFileForSafetyIssues (CI observability)', (
     expect(errors).not.toContain('Install mission has no actual install commands')
   })
 
+  // Shipped kc-mission-v1 documents under fixes/ use object steps
+  // ({ title, description }); `String(step)` on those is "[object Object]",
+  // so before this case existed the check false-errored every touched
+  // install mission that carried real kubectl/helm commands (outreach PR
+  // #3969 surfaced it on seven cncf-install missions at once).
+  it('does not flag an install mission whose object steps carry real commands in descriptions', () => {
+    const content = JSON.stringify({
+      missionClass: 'install',
+      mission: {
+        steps: [
+          { title: 'Add repo', description: 'helm repo add foo https://foo.example/charts' },
+          { title: 'Install', description: 'helm install foo foo/foo --namespace foo' },
+        ],
+      },
+    })
+    const { errors } = scanFileForSafetyIssues('fixes/x.json', content)
+    expect(errors).not.toContain('Install mission has no actual install commands')
+  })
+
+  it('flags an install mission whose object steps have no commands in any description', () => {
+    const content = JSON.stringify({
+      missionClass: 'install',
+      mission: {
+        steps: [
+          { title: 'Prepare', description: 'Read the documentation first.' },
+          { title: 'Finish', description: 'Enjoy your install.' },
+        ],
+      },
+    })
+    const { errors } = scanFileForSafetyIssues('fixes/x.json', content)
+    expect(errors).toContain('Install mission has no actual install commands')
+  })
+
   it('does not flag a non-install mission with no install commands', () => {
     const content = JSON.stringify({
       missionClass: 'diagnostic',
