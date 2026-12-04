@@ -8,8 +8,10 @@
  * `schema-validation-summary` from validate-schema.mjs,
  * `kb-quality-ci-summary` from test-kb-quality-ci.mjs,
  * `fuzz-json-fixtures-summary` from fuzz-json-fixtures.mjs,
- * `fuzz-mission-scanner-summary` from fuzz-mission-scanner.mjs, and
- * `mission-safety-scan-summary` from mission-safety-scan.mjs) from
+ * `fuzz-mission-scanner-summary` from fuzz-mission-scanner.mjs,
+ * `mission-safety-scan-summary` from mission-safety-scan.mjs, and
+ * `mission-content-validation-summary` from
+ * mission-content-validation.mjs) from
  * stdin, and renders that summary as a GitHub Actions job-summary
  * markdown table on stdout.
  *
@@ -110,6 +112,15 @@ const KNOWN_EVENTS = {
   'mission-safety-scan-summary': {
     fields: [
       ['filesScanned', 'Files scanned'],
+      ['errors', 'Errors'],
+      ['warnings', 'Warnings'],
+      ['durationMs', 'Duration (ms)'],
+    ],
+    result: s => ((s.errors ?? 0) > 0 ? '❌ fail' : '✅ pass'),
+  },
+  'mission-content-validation-summary': {
+    fields: [
+      ['filesValidated', 'Files validated'],
       ['errors', 'Errors'],
       ['warnings', 'Warnings'],
       ['durationMs', 'Duration (ms)'],

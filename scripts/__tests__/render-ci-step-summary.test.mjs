@@ -152,6 +152,68 @@ describe('render-ci-step-summary.mjs renderSummary', () => {
     expect(out).toContain('| Result | ❌ fail |')
   })
 
+  it('renders a passing mission-content-validation-summary as a markdown table', () => {
+    const input = [
+      '::warning file=fixes/cncf-install/install-foo.json::Image tag not pinned',
+      JSON.stringify({
+        event: 'mission-content-validation-summary',
+        level: 'info',
+        filesValidated: 3,
+        errors: 0,
+        warnings: 1,
+        durationMs: 42,
+      }),
+      '',
+      '=== Validation Summary ===',
+      'Errors: 0',
+      'Warnings: 1',
+    ].join('\n')
+
+    const out = renderSummary(input)
+
+    expect(out).toContain('| Files validated | 3 |')
+    expect(out).toContain('| Errors | 0 |')
+    expect(out).toContain('| Warnings | 1 |')
+    expect(out).toContain('| Duration (ms) | 42 |')
+    expect(out).toContain('| Result | ✅ pass |')
+  })
+
+  it('renders a failing mission-content-validation-summary with the fail icon', () => {
+    const input = JSON.stringify({
+      event: 'mission-content-validation-summary',
+      level: 'error',
+      filesValidated: 2,
+      errors: 1,
+      warnings: 0,
+      durationMs: 7,
+    })
+
+    const out = renderSummary(input)
+
+    expect(out).toContain('| Result | ❌ fail |')
+    expect(out).toContain('| Errors | 1 |')
+  })
+
+  it('renders the mission-content-validation-summary when --event names it explicitly', () => {
+    // mission-content-validation.yml pipes the validation step's log
+    // through `--event mission-content-validation-summary`; before the
+    // event was registered in KNOWN_EVENTS this returned the placeholder
+    // on every run (issue #3978).
+    const input = JSON.stringify({
+      event: 'mission-content-validation-summary',
+      level: 'info',
+      filesValidated: 1,
+      errors: 0,
+      warnings: 0,
+      durationMs: 5,
+    })
+
+    const out = renderSummary(input, { event: 'mission-content-validation-summary' })
+
+    expect(out).toContain('| Files validated | 1 |')
+    expect(out).not.toContain('No structured CI summary line found')
+  })
+
   it('prepends a "### <title>" heading when --title is set', () => {
     const input = JSON.stringify({ event: 'kb-quality-ci-summary', total: 1, passed: 1, failed: 0 })
 
