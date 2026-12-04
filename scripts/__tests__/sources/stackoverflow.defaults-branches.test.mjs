@@ -3,6 +3,22 @@ import { StackOverflowSource } from '../../sources/stackoverflow.mjs'
 
 const ORIGINAL_FETCH = globalThis.fetch
 
+// extractMission() -> buildMission() -> synthesizeMission() picks up a real
+// LLM backend from ambient env (ANTHROPIC_API_KEY / COPILOT_TOKEN /
+// GITHUB_TOKEN / LLM_BASE_URL+LLM_API_KEY) and then makes live network calls
+// with retry backoff, blowing the 5s test timeout for anyone who runs
+// `npm test` with a key in their shell (CI sets none, so it stays green
+// there by accident). Same guard as stackoverflow.branches.test.mjs.
+const ENV_KEYS = ['USE_COPILOT', 'COPILOT_TOKEN', 'GITHUB_TOKEN', 'ANTHROPIC_API_KEY', 'LLM_BASE_URL', 'LLM_API_KEY']
+const ORIGINAL_ENV = Object.fromEntries(ENV_KEYS.map(key => [key, process.env[key]]))
+
+function restoreEnv() {
+  for (const key of ENV_KEYS) {
+    if (ORIGINAL_ENV[key] === undefined) delete process.env[key]
+    else process.env[key] = ORIGINAL_ENV[key]
+  }
+}
+
 const BARE_PROJECT = {
   name: 'kubevirt',
   repo: 'kubevirt/kubevirt',
@@ -14,6 +30,8 @@ const FRESH_STATE = { lastSearched: null, processedIds: [], cursor: null }
 
 describe('StackOverflowSource — default-fallback branches', () => {
   beforeEach(() => {
+    restoreEnv()
+    for (const key of ENV_KEYS) delete process.env[key]
     vi.spyOn(console, 'log').mockImplementation(() => {})
     vi.spyOn(console, 'warn').mockImplementation(() => {})
   })
@@ -21,6 +39,7 @@ describe('StackOverflowSource — default-fallback branches', () => {
   afterEach(() => {
     vi.restoreAllMocks()
     globalThis.fetch = ORIGINAL_FETCH
+    restoreEnv()
   })
 
   it('search uses [project.name] tags fallback and 365-day fromDate default when sourceState + searchWindow are unset', async () => {

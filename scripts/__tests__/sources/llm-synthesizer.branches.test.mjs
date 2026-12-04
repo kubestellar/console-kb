@@ -333,6 +333,14 @@ describe('synthesizeMission — additional branch coverage', () => {
   })
 
   it('synthesizeWithFallback: Copilot exhausts retries, falls back to Anthropic', async () => {
+    // getBackendConfig() prefers an ambient LLM proxy (LLM_BASE_URL +
+    // LLM_API_KEY) over the COPILOT_TOKEN set below; without clearing them
+    // here the three mocked copilot failures would be spent on the proxy
+    // instead and the Anthropic fallback (the 4th mocked call) would never
+    // happen — the test would fail for anyone running it with a proxy
+    // configured locally, even though CI (no proxy set) stays green.
+    delete process.env.LLM_BASE_URL
+    delete process.env.LLM_API_KEY
     process.env.COPILOT_TOKEN = 'copilot-tok'
     // Ensure Copilot is preferred (default USE_COPILOT !== 'false')
     delete process.env.USE_COPILOT
