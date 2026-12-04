@@ -286,7 +286,7 @@ runs in the window skipped, each traceable to a non-`startup_failure`
 completion). The gap this paragraph tracks remains open; a scheduled
 Actions-API patrol that can actually see the `startup_failure`
 conclusion is specified in issue
-[#3981](https://github.com/kubestellar/console-kb/issues/3981).
+[#3980](https://github.com/kubestellar/console-kb/issues/3980).
 
 This silent-failure gap is not limited to cron-triggered workflows: `PR
 Verifier` (`.github/workflows/pr-verifier.yml`, triggered on
@@ -317,7 +317,7 @@ the `startup_failure` arm added to
 `workflow_run`-triggered workflow is never started for a source run
 that failed at startup (see above and the runbook's Prevention
 section); issue
-[#3981](https://github.com/kubestellar/console-kb/issues/3981) carries
+[#3980](https://github.com/kubestellar/console-kb/issues/3980) carries
 the working alternative.
 
 Separately, the section 2 "known exception" above (`cncf-mission-gen.yml`'s

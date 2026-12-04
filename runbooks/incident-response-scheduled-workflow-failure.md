@@ -323,7 +323,7 @@ One further class sits outside that alert's reach:
   explained by a same-moment green completion). A working detector
   needs a scheduled patrol that queries the Actions API (`gh run list`
   reports `startup_failure` conclusions reliably); tracked as
-  [#3981](https://github.com/kubestellar/console-kb/issues/3981) with
+  [#3980](https://github.com/kubestellar/console-kb/issues/3980) with
   the exact workflow text for the workflows lane.
 - The alerting workflow's own silent failure. It is itself a workflow
   with no meta-alert; if it ever stops running, every protection above

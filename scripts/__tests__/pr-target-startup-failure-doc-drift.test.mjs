@@ -16,7 +16,7 @@
  *      source runs that actually started jobs, so the `startup_failure`
  *      arm added by #3972 never fires. The runbook, docs/slo.md and
  *      runbooks/README.md must keep saying the class is NOT covered until
- *      a detector that queries the Actions API exists (issue #3981) —
+ *      a detector that queries the Actions API exists (issue #3980) —
  *      this test forces that pairing.
  *   3. pr-verifier.yml is self-contained (no external `uses:` workflow
  *      call), which is the evidence separating the burst class from the
@@ -102,7 +102,7 @@ describe('pull_request_target startup_failure burst runbook drift guards', () =>
     // run for a source run that failed at startup, so the startup_failure
     // arm added to the alert by #3972 is unreachable. If this test fails
     // because the docs were changed back to claiming coverage, either a
-    // working detector (see issue #3981) landed and the runbook's
+    // working detector (see issue #3980) landed and the runbook's
     // Prevention section plus slo.md's follow-up paragraph were updated
     // in the same change (fine), or the false coverage claim is being
     // reintroduced (not fine).
@@ -133,6 +133,6 @@ describe('pull_request_target startup_failure burst runbook drift guards', () =>
     expect(readme).toContain('correlated `startup_failure` bursts')
     // The index row must not regress to claiming automated coverage.
     expect(readme).toContain('still not covered by the automated alert')
-    expect(readme).toContain('#3981')
+    expect(readme).toContain('#3980')
   })
 })
