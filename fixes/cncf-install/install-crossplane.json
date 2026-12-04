@@ -16,15 +16,15 @@
       },
       {
         "title": "Install Crossplane",
-        "description": "Install Crossplane using Helm, creating a namespace for it.\n```bash\nhelm install crossplane crossplane-stable/crossplane --namespace crossplane-system --create-namespace --version 1.17.1\n```"
+        "description": "Install Crossplane using Helm, creating a namespace for it. Chart 2.5.0 ships Crossplane v2.5.0, the current stable release.\n```bash\nhelm install crossplane crossplane-stable/crossplane --namespace crossplane-system --create-namespace --version 2.5.0\n```"
       },
       {
         "title": "Verify the installation",
         "description": "Check if the Crossplane pods are running successfully.\n```bash\nkubectl get pods -n crossplane-system\n```"
       },
       {
-        "title": "Port-forward to access Crossplane API",
-        "description": "Forward a local port to the Crossplane API service for easy access.\n```bash\nkubectl port-forward svc/crossplane --namespace crossplane-system 8080:443\n```"
+        "title": "Verify the Crossplane CRDs are established",
+        "description": "Crossplane is controlled through kubectl and its custom APIs, not through a web endpoint. Confirm the Crossplane CRDs are registered in your cluster:\n```bash\nkubectl get crds | grep crossplane.io\n```"
       }
     ],
     "uninstall": [
@@ -51,8 +51,8 @@
         "description": "Update the Helm repository to fetch the latest charts.\n```bash\nhelm repo update\n```"
       },
       {
-        "title": "Upgrade Crossplane",
-        "description": "Upgrade Crossplane to the latest version.\n```bash\nhelm upgrade crossplane crossplane-stable/crossplane --namespace crossplane-system --version 1.17.1\n```"
+        "title": "Upgrade Crossplane one minor version at a time",
+        "description": "Upstream requires upgrading sequentially through one minor version at a time, using the most recent patch version of each (https://docs.crossplane.io/latest/guides/upgrade-crossplane/). Crossplane migrates its CRDs on every minor upgrade, so skipping minors is unsupported. For each step in the path (for example 2.4.4 then 2.5.0), run:\n```bash\nhelm upgrade crossplane crossplane-stable/crossplane --namespace crossplane-system --version <NEXT_MINOR_LATEST_PATCH>\n```\nFind the latest patch of each minor release at https://github.com/crossplane/crossplane/releases. If you are still on a v1.x release, upgrade to v1.20 (the final v1.x release) before moving to v2, and run `crossplane beta upgrade check` from the v1.20 CLI first to catch removed v1 features (https://docs.crossplane.io/latest/guides/upgrade-to-crossplane-v2/)."
       },
       {
         "title": "Verify the upgrade",
@@ -69,17 +69,17 @@
         "description": "If the Helm install fails with a 'chart not found' error, verify that the correct Helm repository is added and updated.\n```bash\nhelm repo list\nhelm repo update\n```"
       },
       {
-        "title": "Crossplane API not reachable",
-        "description": "If you cannot access the Crossplane API, ensure that the port-forward command is running and that the service is correctly configured.\n```bash\nkubectl get svc -n crossplane-system\n```"
+        "title": "Crossplane CRDs not listed",
+        "description": "If `kubectl get crds | grep crossplane.io` returns nothing, check that the Crossplane pods are running and that the release installed from the crossplane-stable repository.\n```bash\nkubectl get pods -n crossplane-system\nhelm list -n crossplane-system\n```"
       }
     ],
     "resolution": {
-      "summary": "A successful installation of Crossplane will have all pods running in the 'crossplane-system' namespace without errors. You should be able to access the Crossplane API via the configured port-forward.",
+      "summary": "A successful installation of Crossplane will have all pods running in the 'crossplane-system' namespace without errors, and the Crossplane CRDs (names ending in .crossplane.io) registered in the cluster.",
       "codeSnippets": [
         "helm repo add crossplane-stable https://charts.crossplane.io/stable\nhelm repo update",
-        "helm install crossplane crossplane-stable/crossplane --namespace crossplane-system --create-namespace --version 1.17.1",
+        "helm install crossplane crossplane-stable/crossplane --namespace crossplane-system --create-namespace --version 2.5.0",
         "kubectl get pods -n crossplane-system",
-        "kubectl port-forward svc/crossplane --namespace crossplane-system 8080:443"
+        "kubectl get crds | grep crossplane.io"
       ]
     }
   },
@@ -107,9 +107,9 @@
       "helm"
     ],
     "maturity": "graduated",
-    "projectVersion": "v2.2.0",
+    "projectVersion": "v2.5.0",
     "containerImages": [
-      "crossplane/crossplane:v1.17.1"
+      "xpkg.crossplane.io/crossplane/crossplane:v2.5.0"
     ],
     "sourceUrls": {
       "docs": "https://crossplane.io",
