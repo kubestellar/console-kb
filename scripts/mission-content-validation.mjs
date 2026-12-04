@@ -171,11 +171,37 @@ export function defaultCheckUrl(url) {
 }
 
 /**
+ * Validates a container image reference before it is placed into a
+ * `crane digest` argv element (ruling on kubestellar/kubestellar-mcp#1399:
+ * a user-controlled string must pass a named validator before it reaches a
+ * subprocess argv position; this repo's instance is #4007).
+ *
+ * `metadata.containerImages[]` entries come from PR-supplied mission JSON,
+ * so a PR author fully controls the string. An argv element beginning with
+ * `-` is parsed by `crane` as a flag rather than an image reference —
+ * `containerImages: ["--help"]` makes `crane digest --help` exit 0, so a
+ * mission referencing a nonexistent image would pass the existence check.
+ * Image references are `[registry/][namespace/]repo[:tag][@digest]` and
+ * never begin with `-`; anything else is rejected before the exec.
+ */
+export function validateContainerImageRef(img) {
+  if (typeof img !== 'string' || img === '' || img.startsWith('-')) {
+    return false
+  }
+  return true
+}
+
+/**
  * Default container image existence check (via `crane digest`), matching
  * the original bash. Exported so the fallback `false` branch (crane
  * absent or non-zero exit) can be exercised without a real registry.
+ * A reference rejected by `validateContainerImageRef` returns `false`
+ * without invoking crane at all.
  */
 export function defaultCheckImage(img) {
+  if (!validateContainerImageRef(img)) {
+    return false
+  }
   try {
     execFileSync('crane', ['digest', img], { stdio: 'ignore' })
     return true
@@ -233,7 +259,10 @@ export function runContentValidation(
     }
 
     for (const img of extractContainerImages(mission)) {
-      if (!checkImage(img)) {
+      // A reference rejected by the named validator never reaches the
+      // (possibly injected) probe: it is reported as not found rather than
+      // letting a flag-shaped argv element be probed at all (#4007).
+      if (!validateContainerImageRef(img) || !checkImage(img)) {
         findings.push({ level: 'warning', filePath, message: `Container image not found in registry: ${img}` })
         warnings += 1
       }
