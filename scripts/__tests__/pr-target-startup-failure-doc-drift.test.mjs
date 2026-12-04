@@ -11,11 +11,13 @@
  *      `pull_request_target` (pr-verifier.yml, greetings.yml, ai-fix.yml,
  *      copilot-automation.yml). If a fifth is added, or one of these stops
  *      using that trigger, the runbook's "all four" framing is stale.
- *   2. The automated alert (scheduled-workflow-failure-issue.yml) gates on
- *      `conclusion == 'failure'` only, which is why it cannot see the
- *      bursts. If someone adds a `startup_failure` arm to that alert,
- *      the runbook's "not covered by the automated alert" claim must be
- *      updated in the same change — this test forces that pairing.
+ *   2. The automated alert (scheduled-workflow-failure-issue.yml) cannot
+ *      see the bursts: its `workflow_run` events are only delivered for
+ *      source runs that actually started jobs, so the `startup_failure`
+ *      arm added by #3972 never fires. The runbook, docs/slo.md and
+ *      runbooks/README.md must keep saying the class is NOT covered until
+ *      a detector that queries the Actions API exists (issue #3980) —
+ *      this test forces that pairing.
  *   3. pr-verifier.yml is self-contained (no external `uses:` workflow
  *      call), which is the evidence separating the burst class from the
  *      #3336 pin-drift class.
@@ -95,30 +97,42 @@ describe('pull_request_target startup_failure burst runbook drift guards', () =>
     expect(reusableCall.test(body)).toBe(false)
   })
 
-  it('keeps the "alert sees these bursts" claim true: alert gates on failure and startup_failure', () => {
-    // The runbook and docs/slo.md claim the alert now covers the burst
-    // class via a `startup_failure` arm. If this test fails because that
-    // arm was removed, update the runbook's Prevention section and
-    // slo.md's follow-up paragraph in the same change so they stop
-    // claiming coverage.
+  it('keeps the "alert cannot see these bursts" claim true: docs record the arm as ineffective', () => {
+    // Verified 2026-12-04: GitHub never starts a workflow_run-triggered
+    // run for a source run that failed at startup, so the startup_failure
+    // arm added to the alert by #3972 is unreachable. If this test fails
+    // because the docs were changed back to claiming coverage, either a
+    // working detector (see issue #3980) landed and the runbook's
+    // Prevention section plus slo.md's follow-up paragraph were updated
+    // in the same change (fine), or the false coverage claim is being
+    // reintroduced (not fine).
     const alert = readFileSync(ALERT_WORKFLOW, 'utf-8')
+    // The arm's text being present is what the docs' "cannot fire" claim
+    // describes; pin both halves so they move together.
     expect(alert).toContain("github.event.workflow_run.conclusion == 'failure'")
     expect(alert).toContain("github.event.workflow_run.conclusion == 'startup_failure'")
-    // The four pull_request_target workflow names stay on the watch list
-    // so the startup_failure arm has bursts to see.
-    for (const name of ['PR Verifier', 'Greetings', 'AI Fix with Copilot', 'Copilot PR Automation']) {
-      expect(alert).toContain(`"${name}"`)
-    }
+    expect(runbook).toContain('cannot see these runs')
+    expect(runbook).toContain('remains uncovered despite')
+    expect(runbook).toContain(
+      'GitHub never starts a\n  `workflow_run`-triggered run for a source run that failed at startup',
+    )
   })
 
   it('records the burst class in docs/slo.md follow-up section', () => {
     const slo = readFileSync(SLO, 'utf-8')
     expect(slo).toContain('A second alert blind spot was confirmed on 2026-12-04')
     expect(slo).toContain('`startup_failure` bursts')
+    // The attempted coverage must be recorded as not working, with the
+    // verified evidence window and the follow-up issue.
+    expect(slo).toContain('Attempted coverage does not\nwork')
+    expect(slo).toContain('remains open for every workflow')
   })
 
   it('cross-links the runbook from runbooks/README.md', () => {
     const readme = readFileSync(join(REPO_ROOT, 'runbooks', 'README.md'), 'utf-8')
     expect(readme).toContain('correlated `startup_failure` bursts')
+    // The index row must not regress to claiming automated coverage.
+    expect(readme).toContain('still not covered by the automated alert')
+    expect(readme).toContain('#3980')
   })
 })

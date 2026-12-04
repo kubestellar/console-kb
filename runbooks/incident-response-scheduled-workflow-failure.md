@@ -113,6 +113,7 @@ and run logs returning 404 because no job ever started):
 | 2026-11-09 16:46:54-16:47:25 | `fix/build-index-regen-on-race-3914` | PR Verifier, Greetings, Copilot PR Automation, AI Fix with Copilot | CodeQL, Fuzzing, Lint Workflows, Scripts Tests (`pull_request`) |
 | 2026-11-09 17:42:57-17:43:00 | `quality/fix-mission-index-falco-3733` (PR #3917) | same four | every `pull_request`-triggered workflow on the same head |
 | 2026-12-04 02:55:46-02:56:24 | `hive/adopt-3936`/`3941`/`3942`/`3943`/`3944`/`3947` (PRs #3954-#3959) | same four, on all six PRs, 24 runs total | every `pull_request`-triggered workflow on all six heads |
+| 2026-12-04 02:55-10:49 (sustained, not a short burst) | every `pull_request_target`-triggered branch pushed in the window: `hive/adopt-3936`-`3947`, `quality/test-llm-env-isolation`, `ops/pr-target-startup-failure-alert`, `scanner/fix-3963`, `scanner/fix-3967-startup-failure-alert`, `outreach/*`, `telemetry/*` | all four, at a sustained elevated rate all morning: 31 PR Verifier, 18 Greetings, 18 AI Fix with Copilot, 28 Copilot PR Automation runs | every `pull_request`-triggered workflow on the same heads, throughout |
 
 **Why this is not the #3336 pin-drift class:**
 
@@ -148,9 +149,12 @@ observations; nothing in this repository's own files reproduces or
 explains it. Treat the root cause as an external transient until
 evidence narrows it.
 
-**Detection** (the `scheduled-workflow-failure-issue.yml` alert now also
-fires on these runs via its `startup_failure` arm, see Prevention below;
-the manual check remains the correlation check):
+**Detection** (the `scheduled-workflow-failure-issue.yml` alert's
+`startup_failure` arm cannot see these runs - GitHub does not start a
+`workflow_run`-triggered run for a source run that never started jobs,
+so no payload can ever reach that arm; verified 2026-12-04, see
+Prevention below. The manual check below is the only working detection
+today):
 
 ```bash
 gh run list --repo kubestellar/console-kb --workflow=pr-verifier.yml \
@@ -301,12 +305,26 @@ One further class sits outside that alert's reach:
 
 - The `pull_request_target` burst class documented in the section above
   ("Incident class: correlated `startup_failure` bursts across all four
-  `pull_request_target` workflows") **is now covered**: the alert's
-  job-level `if:` gate has a `conclusion == 'startup_failure'` arm, and
-  the four `pull_request_target` workflow names (PR Verifier, Greetings,
-  AI Fix with Copilot, Copilot PR Automation) are on the `workflow_run`
-  watch list, so a burst now files tracked issues automatically
-  (landed via issue #3967's workflows-lane change).
+  `pull_request_target` workflows") **remains uncovered despite the
+  `startup_failure` arm merged in #3972**. That change added the four
+  `pull_request_target` workflow names to the `workflow_run` watch list
+  and a `conclusion == 'startup_failure'` arm to the job gate, but the
+  arm is unreachable in practice: GitHub never starts a
+  `workflow_run`-triggered run for a source run that failed at startup,
+  so the watching workflow's `if:` gate is never evaluated against a
+  `startup_failure` payload. Verified 2026-12-04: between the #3972
+  merge (~07:40Z) and ~11:05Z, 22 `startup_failure` completions of the
+  four watched workflows occurred, the alert workflow created 81 runs
+  in that window (every one `skipped`, each traceable to a
+  non-`startup_failure` completion 0-30s earlier), and zero
+  `Workflow failure:` issues were filed. Green watched completions
+  produced alert runs within 30s about 72% of the time;
+  `startup_failure` completions effectively never did (1/26, that one
+  explained by a same-moment green completion). A working detector
+  needs a scheduled patrol that queries the Actions API (`gh run list`
+  reports `startup_failure` conclusions reliably); tracked as
+  [#3980](https://github.com/kubestellar/console-kb/issues/3980) with
+  the exact workflow text for the workflows lane.
 - The alerting workflow's own silent failure. It is itself a workflow
   with no meta-alert; if it ever stops running, every protection above
   disappears quietly. The fallback is the manual history check in this
