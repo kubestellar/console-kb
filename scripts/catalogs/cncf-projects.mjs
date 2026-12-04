@@ -171,7 +171,6 @@ export const CNCF_PROJECTS = [
   { name: "kubeslice", repo: "kubeslice/kubeslice", maturity: "sandbox", category: "app-definition" },
   { name: "kubestellar", repo: "kubestellar/kubestellar", maturity: "sandbox", category: "orchestration" },
   { name: "kubewarden", repo: "kubewarden/kubewarden-controller", maturity: "sandbox", category: "security" },
-  { name: "kudo", repo: "kudobuilder/kudo", maturity: "sandbox", category: "app-definition" },
   { name: "kuma", repo: "kumahq/kuma", maturity: "sandbox", category: "networking" },
   { name: "kured", repo: "kubereboot/kured", maturity: "sandbox", category: "app-definition" },
   { name: "kusionstack", repo: "KusionStack/kusion", maturity: "sandbox", category: "app-definition" },
