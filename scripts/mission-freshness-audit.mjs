@@ -143,6 +143,15 @@ async function fetchChartIndex(url, fetchImpl) {
 /**
  * Extract the version list for one chart from an index.yaml body.
  * Handles the standard `entries:\n  <chart>:\n  - version: X` layout.
+ *
+ * Chart entries are one-item-per-version list blocks; everything indented
+ * deeper than the entry items belongs to a nested mapping (dependencies,
+ * annotations, maintainers) and is NOT a chart version. Matching deeper
+ * lines anyway mis-resolves the latest version from foreign sections:
+ * the kaito workspace chart's dependency list (flux2 2.16.3) was reported
+ * as the workspace chart's latest, and argo-cd matched a dependency
+ * version the same way. Only lines that open an entry item (or continue
+ * one at item depth, e.g. `appVersion` siblings) count.
  */
 export function chartVersionsFromIndexBody(body, chart) {
   if (typeof body !== 'string') return []
@@ -166,8 +175,22 @@ export function chartVersionsFromIndexBody(body, chart) {
         continue
       }
       if (inChart) {
-        const vm = line.match(/^\s*-?\s*version:\s*["']?([\w.\-]+)["']?/)
-        if (vm) versions.push(vm[1])
+        // Entry-item lines only: `  - version: X` (a new item) or the
+        // `    version: X` sibling that completes an item opened by another
+        // key (`  - annotations:` … `    version: X`). Deeper
+        // `      version:` lines are nested-block values (dependencies,
+        // annotations) and must not count as chart versions: the kaito
+        // workspace chart's flux2 dependency 2.16.3 was mis-read as the
+        // chart's latest that way.
+        const itemOpen = line.match(/^ {2}- /)
+        const itemField = line.match(/^ {4}(?! )\w[\w.-]*:\s*["']?([\w.\-]*)["']?/)
+        const isVersionKey =
+          (itemOpen && /- version:/.test(line)) ||
+          (!itemOpen && itemField && /^ {4}version:/.test(line))
+        if (isVersionKey) {
+          const vm = line.match(/version:\s*["']?([\w.\-]+)["']?/)
+          if (vm) versions.push(vm[1])
+        }
       }
     }
   }
