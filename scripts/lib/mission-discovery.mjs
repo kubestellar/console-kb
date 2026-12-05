@@ -12,7 +12,7 @@ export const SKIP_FILENAMES = new Set(['index.json']);
  * Returns an array of relative file paths.
  *
  * Silently returns [] when `dir` does not exist. A --all scan enumerates
- * every configured mission root (fixes/, runbooks/, solutions/), and a
+ * every configured mission root (fixes/, runbooks/), and a
  * working tree that only carries one of them (e.g. a partial checkout, a
  * fresh clone of the scripts/ subpackage, or a temp-dir test that
  * populates only fixes/) must not crash the whole scan on ENOENT of the

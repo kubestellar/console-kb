@@ -234,11 +234,7 @@ describe('validate-schema.mjs --all discovery', () => {
     })
   })
 
-  it('also discovers mission files under solutions/, in addition to fixes/ and runbooks/', () => {
-    // Guards against the same false-green regression as the runbooks/ test
-    // above, for solutions/cncf-generated/*.json (console-kb#3744): same
-    // kc-mission-v1 schema, previously zero scheduled/push validation
-    // coverage because ALL_MODE_DIRS omitted it.
+  it('does not discover mission files under the retired solutions root', () => {
     withTempDir(dir => {
       mkdirSync(join(dir, 'fixes'), { recursive: true })
       mkdirSync(join(dir, 'solutions'), { recursive: true })
@@ -248,15 +244,15 @@ describe('validate-schema.mjs --all discovery', () => {
       const result = runCli(dir, ['--all'])
 
       expect(result.status).toBe(0)
-      expect(result.stdout).toMatch(/Discovered 2 mission files to validate\./)
+      expect(result.stdout).toMatch(/Discovered 1 mission files to validate\./)
       expect(result.stdout).toContain('a.json')
-      expect(result.stdout).toContain('c.json')
+      expect(result.stdout).not.toContain('c.json')
 
       const summary = parseSummary(result.stdout)
       expect(summary).toMatchObject({
         trigger: 'all',
-        total: 2,
-        validCount: 2,
+        total: 1,
+        validCount: 1,
         invalidCount: 0,
       })
     })
