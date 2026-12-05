@@ -240,6 +240,58 @@ describe('auditCatalog', () => {
     expect(r.tier).toBe('unknown')
     expect(r.reason).toContain('unreachable')
   })
+
+  it('sends the GITHUB_TOKEN as a Bearer header to the GitHub releases fallback', async () => {
+    writeFileSync(join(tmp, 'install-demo-token.json'), JSON.stringify({
+      metadata: { projectVersion: 'v1.4.0', sourceUrls: { repo: 'https://github.com/example/tokenized' } },
+      mission: { steps: [{ description: 'kubectl apply -f https://example.com/install.yaml' }] },
+    }))
+    const prevToken = process.env.GITHUB_TOKEN
+    process.env.GITHUB_TOKEN = 'ghp_test_token_value'
+    try {
+      let seenHeaders = null
+      const fetchImpl = async (url, opts) => {
+        if (url === 'https://api.github.com/repos/example/tokenized/releases/latest') {
+          seenHeaders = opts.headers
+          return { ok: true, json: async () => ({ tag_name: 'v1.4.0' }) }
+        }
+        return { ok: false }
+      }
+      const report = await auditCatalog(tmp, { fetchImpl })
+      const r = report.results.find((x) => x.file === 'install-demo-token.json')
+      expect(seenHeaders.Authorization).toBe('Bearer ghp_test_token_value')
+      expect(seenHeaders.Accept).toBe('application/vnd.github+json')
+      expect(r.tier).toBe('current')
+    } finally {
+      if (prevToken === undefined) delete process.env.GITHUB_TOKEN
+      else process.env.GITHUB_TOKEN = prevToken
+    }
+  })
+
+  it('omits the Authorization header when GITHUB_TOKEN is unset', async () => {
+    writeFileSync(join(tmp, 'install-demo-notoken.json'), JSON.stringify({
+      metadata: { projectVersion: 'v1.4.0', sourceUrls: { repo: 'https://github.com/example/anonymous' } },
+      mission: { steps: [{ description: 'kubectl apply -f https://example.com/install.yaml' }] },
+    }))
+    const prevToken = process.env.GITHUB_TOKEN
+    delete process.env.GITHUB_TOKEN
+    try {
+      let seenHeaders = null
+      const fetchImpl = async (url, opts) => {
+        if (url === 'https://api.github.com/repos/example/anonymous/releases/latest') {
+          seenHeaders = opts.headers
+          return { ok: true, json: async () => ({ tag_name: 'v1.4.0' }) }
+        }
+        return { ok: false }
+      }
+      const report = await auditCatalog(tmp, { fetchImpl })
+      expect(seenHeaders.Authorization).toBeUndefined()
+      expect(report.results.find((x) => x.file === 'install-demo-notoken.json').tier).toBe('current')
+    } finally {
+      if (prevToken !== undefined) process.env.GITHUB_TOKEN = prevToken
+    }
+  })
 })
+
 
 import { afterAll } from 'vitest'

@@ -18,6 +18,12 @@
  *   `extractHelmPin()` functions are pure and unit-tested against
  *   fixture indexes, following the split `mission-safety-scan.mjs`
  *   established.
+ * - The GitHub `releases/latest` fallback reads GITHUB_TOKEN from the
+ *   environment when present (60/hour anonymous vs 5,000/hour
+ *   authenticated; the catalog's ~100 non-Helm missions exhaust the
+ *   anonymous budget mid-run, which classifies real drift as
+ *   `unknown`). CI wiring that exports the token belongs to the
+ *   workflows lane.
  * - Version comparison is semver-shaped, v-prefix tolerant (helm
  *   constraints accept a leading `v`), and prerelease-suffixed latest
  *   versions (alpha/beta/rc) are reported but never counted as the
@@ -209,10 +215,20 @@ export async function auditCatalog(fixesDir, { fetchImpl = fetch, ghLatest = nul
   const results = []
   const indexCache = new Map()
 
+  const ghHeaders = { Accept: 'application/vnd.github+json' }
+  // Anonymous api.github.com allows 60 requests/hour per IP; the catalog
+  // has ~100 non-Helm missions, so an unauthenticated run exhausts the
+  // budget mid-catalog and classifies every remaining mission
+  // `unknown` with reason `no latest release` even when the repo has
+  // releases. CI and local callers that export GITHUB_TOKEN get the
+  // 5,000/hour authenticated budget and a truthful tier count.
+  if (process.env.GITHUB_TOKEN) {
+    ghHeaders.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`
+  }
   const defaultGhLatest = async (repo) => {
     try {
       const res = await fetchImpl(`https://api.github.com/repos/${repo}/releases/latest`, {
-        headers: { Accept: 'application/vnd.github+json' },
+        headers: ghHeaders,
       })
       if (!res.ok) return null
       const d = await res.json()
