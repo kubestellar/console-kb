@@ -53,6 +53,11 @@ const TARGET_PLATFORMS = process.env.TARGET_PLATFORMS
   : null
 import { DRY_RUN, BATCH_INDEX, BATCH_SIZE } from './lib/batch-env.mjs'
 import { createLogger } from './lib/logger.mjs'
+import {
+  buildPlatformGenerationSummaryRecord,
+  appendGenerationSummaryTable,
+  PLATFORM_GENERATION_SUMMARY_ROWS,
+} from './lib/generation-run-summary.mjs'
 const log = createLogger('generate-platform-missions')
 const FORCE_REGENERATE = process.env.FORCE_REGENERATE === 'true'
 const QUALITY_THRESHOLD = genQualityThreshold(60)
@@ -402,6 +407,21 @@ async function main() {
   const failed = results.filter(r => r.verdict === 'failed').length
   console.log(`\n=== Summary ===`)
   console.log(`Published: ${published} | Drafted: ${drafted} | Rejected: ${rejected} | Skipped: ${skipped} | Failed: ${failed}`)
+
+  // Structured record + step-summary table on every path, so a weekly
+  // run's counts are visible in the job summary and parseable from the
+  // log without reading the free-text report (same convention as
+  // generate-cncf-missions.mjs / build-index.mjs; record builder and
+  // table rows live in lib/generation-run-summary.mjs). The event name
+  // stays a literal so the registry-drift guard's static scan
+  // (render-ci-step-summary-registry-drift.test.mjs) keeps finding it.
+  const summaryRecord = buildPlatformGenerationSummaryRecord(results, BATCH_INDEX)
+  log.summary('platform-install-generation-summary', summaryRecord)
+  appendGenerationSummaryTable({
+    title: '🌱 Platform Install Generation Summary',
+    rows: PLATFORM_GENERATION_SUMMARY_ROWS,
+    record: summaryRecord,
+  })
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
@@ -419,3 +439,7 @@ export { buildPlatformPrompt, PLATFORM_SYSTEM_PROMPT } from './platform/synthesi
 // live in ./lib/mission-file.mjs (shared with generate-cncf-install-missions.mjs,
 // kubestellar/console-kb#3134, #3333); re-exported here for existing callers.
 export { slugify, assertSafeSlug, assertSafePath, serializeSanitizedMissionForFile, formatReport }
+// Summary-record builder for this generator's runs, re-exported from
+// lib/generation-run-summary.mjs so tests import it from the script the
+// CI workflow invokes (same re-export convention as the lines above).
+export { buildPlatformGenerationSummaryRecord }
