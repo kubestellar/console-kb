@@ -12,6 +12,8 @@ import {
   findExecSites,
   buildReport,
   parseArgs,
+  buildSummaryRecord,
+  summaryTableRows,
 } from '../check-exec-sites-ledger.mjs'
 
 // Behavior tests for scripts/check-exec-sites-ledger.mjs — the exec-site
@@ -384,4 +386,49 @@ describe('check-exec-sites-ledger structured summary (#4023)', () => {
       rmSync(dir, { recursive: true, force: true })
     }
   })
+
+describe('check-exec-sites-ledger structured summary helpers (#4023)', () => {
+  it('buildSummaryRecord reports level=info with zero drift counts on a clean report', () => {
+    const record = buildSummaryRecord({ total: 7, missing: [], stale: [] })
+    expect(record).toEqual({
+      event: 'exec-sites-ledger-summary',
+      level: 'info',
+      total: 7,
+      missing: 0,
+      stale: 0,
+    })
+  })
+
+  it('buildSummaryRecord reports level=error when sites are missing', () => {
+    const record = buildSummaryRecord({ total: 3, missing: [{ key: 'scripts/x.mjs:1', callName: 'execSync' }], stale: [] })
+    expect(record.level).toBe('error')
+    expect(record.missing).toBe(1)
+    expect(record.stale).toBe(0)
+  })
+
+  it('buildSummaryRecord reports level=error when entries are stale', () => {
+    const record = buildSummaryRecord({ total: 2, missing: [], stale: [{ entry: 'scripts/old.mjs:9' }] })
+    expect(record.level).toBe('error')
+    expect(record.missing).toBe(0)
+    expect(record.stale).toBe(1)
+  })
+
+  it('summaryTableRows flattens the report into ordered label/value pairs', () => {
+    const rows = summaryTableRows({ total: 7, missing: [], stale: [] })
+    expect(rows).toEqual([
+      ['Sites found', 7],
+      ['Missing from ledger', 0],
+      ['Stale entries', 0],
+    ])
+  })
+
+  it('the emitted record and table agree on the drift counts', () => {
+    const report = { total: 3, missing: [{ key: 'a' }], stale: [{ entry: 'b' }, { entry: 'c' }] }
+    const record = buildSummaryRecord(report)
+    const rows = summaryTableRows(report)
+    expect(rows.find(([label]) => label === 'Missing from ledger')[1]).toBe(record.missing)
+    expect(rows.find(([label]) => label === 'Stale entries')[1]).toBe(record.stale)
+    expect(rows.find(([label]) => label === 'Sites found')[1]).toBe(record.total)
+  })
+})
 })

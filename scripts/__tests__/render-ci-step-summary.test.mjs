@@ -358,4 +358,51 @@ describe('render-ci-step-summary.mjs renderSummary', () => {
 
     expect(out).toContain('No structured CI summary line found')
   })
+
+  it('renders a passing jscpd-ratchet-summary (at baseline) as a markdown table', () => {
+    const input = JSON.stringify({ event: 'jscpd-ratchet-summary', level: 'info', clones: 5, baseline: 5, status: 'pass' })
+
+    const out = renderSummary(input)
+
+    expect(out).toContain('| Clones found | 5 |')
+    expect(out).toContain('| Baseline | 5 |')
+    expect(out).toContain('| Result | ✅ pass |')
+  })
+
+  it('renders a jscpd-ratchet-summary regression with the regression icon', () => {
+    const input = JSON.stringify({ event: 'jscpd-ratchet-summary', level: 'error', clones: 8, baseline: 5, status: 'regression' })
+
+    const out = renderSummary(input)
+
+    expect(out).toContain('| Result | ❌ regression |')
+  })
+
+  it('renders a ratchet-down jscpd-ratchet-summary as a pass with the ratchet-down note', () => {
+    const input = JSON.stringify({ event: 'jscpd-ratchet-summary', level: 'info', clones: 2, baseline: 5, status: 'ratchet-down' })
+
+    const out = renderSummary(input)
+
+    expect(out).toContain('| Result | ✅ pass (ratchet down) |')
+  })
+
+  it('renders a clean exec-sites-ledger-summary as a markdown table', () => {
+    const input = JSON.stringify({ event: 'exec-sites-ledger-summary', level: 'info', total: 7, missing: 0, stale: 0 })
+
+    const out = renderSummary(input)
+
+    expect(out).toContain('| Sites found | 7 |')
+    expect(out).toContain('| Missing from ledger | 0 |')
+    expect(out).toContain('| Stale entries | 0 |')
+    expect(out).toContain('| Result | ✅ pass |')
+  })
+
+  it('renders a drifting exec-sites-ledger-summary with the drift icon', () => {
+    const input = JSON.stringify({ event: 'exec-sites-ledger-summary', level: 'error', total: 3, missing: 1, stale: 2 })
+
+    const out = renderSummary(input)
+
+    expect(out).toContain('| Missing from ledger | 1 |')
+    expect(out).toContain('| Stale entries | 2 |')
+    expect(out).toContain('| Result | ❌ drift |')
+  })
 })

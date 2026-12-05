@@ -27,6 +27,7 @@ import { tmpdir } from 'os'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const SCRIPT = resolve(__dirname, '..', 'jscpd-ratchet.mjs')
+import { classifyRatchet, summaryTableRows } from '../jscpd-ratchet.mjs'
 const JSCPD_CONFIG = resolve(__dirname, '..', '.jscpd.json')
 
 let fakeBinDir
@@ -210,4 +211,35 @@ describe('jscpd-ratchet.mjs structured summary (#4023)', () => {
       expect(parseSummaryLine(result.stdout).event).toBe('jscpd-ratchet-summary')
     })
   })
+
+describe('jscpd-ratchet.mjs classification helpers (#4023, in-process)', () => {
+  // The CLI body runs only as a spawned subprocess (v8 cannot instrument
+  // it), so the three-way ratchet classification and the summary-table rows
+  // are exported and driven directly here, mirroring the seam
+  // check-exec-sites-ledger.mjs exposes for its behavior tests.
+  it('classifyRatchet returns pass at the baseline', () => {
+    expect(classifyRatchet(5, 5)).toBe('pass')
+  })
+
+  it('classifyRatchet returns regression above the baseline', () => {
+    expect(classifyRatchet(8, 5)).toBe('regression')
+  })
+
+  it('classifyRatchet returns ratchet-down below the baseline', () => {
+    expect(classifyRatchet(2, 5)).toBe('ratchet-down')
+  })
+
+  it('classifyRatchet handles a zero-baseline (first ratchet after cleanup)', () => {
+    expect(classifyRatchet(0, 0)).toBe('pass')
+    expect(classifyRatchet(1, 0)).toBe('regression')
+  })
+
+  it('summaryTableRows flattens the run into ordered label/value pairs', () => {
+    expect(summaryTableRows(5, 5, 'pass')).toEqual([
+      ['Clones found', 5],
+      ['Baseline', 5],
+      ['Status', 'pass'],
+    ])
+  })
+})
 })
