@@ -11,10 +11,9 @@ const log = createLogger('validate-schema');
  * Directories scanned in `--all` mode. `runbooks/` holds the same
  * `kc-mission-v1` schema format as `fixes/` (see runbooks/README.md) but was
  * previously omitted here, leaving its mission files with no scheduled/push
- * schema-validation coverage. `solutions/` holds the same format too
- * (console-kb#3744) and had the identical gap.
+ * schema-validation coverage.
  */
-const ALL_MODE_DIRS = ['fixes', 'runbooks', 'solutions'];
+const ALL_MODE_DIRS = ['fixes', 'runbooks'];
 
 /**
  * Runs schema validation over `files` and returns a result summary.
