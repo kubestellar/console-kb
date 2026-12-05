@@ -277,7 +277,16 @@ same minute. Two bursts are on record: 2026-11-09 (three windows across
 02:55:46-02:56:24 UTC (all four workflows, all six adoption PRs
 #3954-#3959, 24 runs). Neither burst was visible to the alert as it
 stood then: its gate was `conclusion == 'failure'` only, and these runs
-conclude `startup_failure`. The workflow files themselves are provably not the
+conclude `startup_failure`. The 2026-12-04 window then **did not
+close**: at last verification (2026-12-05 06:50 UTC) it was still open
+past 72.8 hours with 250 `startup_failure` runs (PR Verifier 89,
+Greetings 51, AI Fix with Copilot 29, Copilot PR Automation 81), zero
+`pull_request_target` successes on any of the four since 2026-12-02
+06:02:28 UTC, and 46 PRs merged with no verify check - while the same
+workflows' files kept working on other events (`Greetings` succeeded on
+`issues` throughout) and a mid-outage change to `pr-verifier.yml`
+(commit `46c4ddfc`, 2026-12-04 04:02:54 UTC) changed nothing about the
+failures. The workflow files themselves are provably not the
 cause - `pr-verifier.yml` has been self-contained since #3441, and the
 four files' blobs are byte-identical between the last good run
 (2026-12-01, PR #3951) and the failing heads. Full evidence, detection
