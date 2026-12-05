@@ -91,7 +91,7 @@ describe('pull_request_target startup_failure burst runbook drift guards', () =>
     // found a 2.6x discrepancy. The pinned string now names both
     // clocks so the conflation cannot return.
     expect(runbook).toContain(
-      '2026-12-04 02:55:46 - **still open** at last verification (2026-12-05 17:20 UTC; window 38.4h, and 82.3h since the last `pull_request_target` success on any of the four',
+      '2026-12-04 02:55:46 - **still open** at last verification (2026-12-05 17:20 UTC; window 38.4h, and 83.3h since the last `pull_request_target` success on any of the four',
     )
     expect(runbook).toContain('two different clocks, do not conflate them')
     expect(runbook).toContain('282 `startup_failure` runs total (PR Verifier 94, Greetings 52, AI Fix with Copilot 52, Copilot PR Automation 84; 250 at the 06:50 UTC verification this row first recorded)')
@@ -208,7 +208,7 @@ describe('pull_request_target startup_failure burst runbook drift guards', () =>
     // mid-outage pr-verifier.yml change (46c4ddfc) that changed
     // nothing.
     expect(slo).toContain('at last verification (2026-12-05 17:20 UTC) it had been open\n38.4 hours with 282 `startup_failure` runs (PR Verifier 94,\nGreetings 52, AI Fix with Copilot 52, Copilot PR Automation 84)')
-    expect(slo).toContain('(82.3 hours before that verification)')
+    expect(slo).toContain('(83.3 hours before that verification)')
     expect(slo).toContain(
       'and 46 PRs merged\nwith no verify check - while the same\nworkflows\' files kept working on other events (`Greetings` succeeded on\n`issues` throughout)',
     )
