@@ -37,6 +37,7 @@ import { readFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { parse as parseYaml } from 'yaml'
 import { createLogger } from './lib/logger.mjs'
+import { isSafeFetchUrlLiteral } from './lib/url-fetch-guard.mjs'
 
 const log = createLogger('mission-content-validation')
 
@@ -148,11 +149,48 @@ export function extractUrls(mission) {
 }
 
 /**
+ * Validates a probe URL before it is passed to `curl` (SSRF guard,
+ * CWE-918). The URLs reaching `defaultCheckUrl` come from PR-supplied
+ * mission JSON (`metadata.helmRepoUrl` verbatim; `helm repo add` and
+ * bare-URL regex extractions), so a PR author fully controls the string.
+ * Without this gate the probe happily requests internal targets from the
+ * GitHub-hosted runner — the cloud metadata endpoint
+ * (`http://169.254.169.254/...`) among them — and the returned status
+ * code lands in the PR-visible finding text, giving a fork PR an internal
+ * reachability oracle.
+ *
+ * Reuses the single shared scheme/localhost/literal-IP implementation from
+ * `lib/url-fetch-guard.mjs` (`assertSafeFetchUrlLiteral`) so this site
+ * cannot drift from the generator-side guard. A hostname that only
+ * resolves to a private address at connect time is the tracked
+ * TOCTOU/DNS-rebinding class, out of scope for this literal check.
+ *
+ * An argv element beginning with `-` is also rejected: `curl` parses it as
+ * an option rather than a URL (same named-validator pattern as
+ * `validateContainerImageRef` for `crane`, #4007). A URL never begins
+ * with `-`.
+ *
+ * Exported so the default-probe tests can exercise the gate directly.
+ */
+export function validateProbeUrl(url) {
+  if (typeof url !== 'string' || url === '' || url.startsWith('-')) {
+    return false
+  }
+  return isSafeFetchUrlLiteral(url)
+}
+
+/**
  * Default HTTP HEAD-style check (via `curl`) matching the original bash's
  * connect/timeout options. Exported so the fallback `'000'` branch (curl
  * absent or non-zero exit) can be exercised without real network I/O.
+ * A URL rejected by `validateProbeUrl` returns `'000'` without invoking
+ * curl at all, so the finding reports the URL as unreachable rather than
+ * probing an internal target.
  */
 export function defaultCheckUrl(url) {
+  if (!validateProbeUrl(url)) {
+    return '000'
+  }
   try {
     // -L follows redirects, matching how `helm repo add` itself fetches
     // index.yaml: several chart repos (e.g. charts.external-secrets.io)
@@ -251,7 +289,10 @@ export function runContentValidation(
     }
 
     for (const repo of extractHelmRepos(mission)) {
-      const code = checkUrl(`${repo}/index.yaml`)
+      // A URL rejected by the named validator never reaches the (possibly
+      // injected) probe: it is reported as unreachable rather than letting
+      // the runner GET an internal target (#4008, SSRF).
+      const code = validateProbeUrl(`${repo}/index.yaml`) ? checkUrl(`${repo}/index.yaml`) : '000'
       if (code !== '200') {
         findings.push({ level: 'error', filePath, message: `Helm repo URL unreachable or invalid: ${repo} (HTTP ${code})` })
         errors += 1
@@ -269,7 +310,8 @@ export function runContentValidation(
     }
 
     for (const url of extractUrls(mission)) {
-      const code = checkUrl(url)
+      // Same SSRF gate as the helm-repo probe (#4008).
+      const code = validateProbeUrl(url) ? checkUrl(url) : '000'
       if (code === '000' || code === '404') {
         findings.push({ level: 'warning', filePath, message: `URL unreachable or 404: ${url}` })
         warnings += 1

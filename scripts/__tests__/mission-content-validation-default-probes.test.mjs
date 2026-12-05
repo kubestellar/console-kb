@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach } from 'vitest'
-import { mkdtempSync, writeFileSync, chmodSync, rmSync } from 'node:fs'
+import { mkdtempSync, writeFileSync, chmodSync, rmSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { readFileSync } from 'node:fs'
@@ -7,6 +7,7 @@ import {
   defaultCheckUrl,
   defaultCheckImage,
   validateContainerImageRef,
+  validateProbeUrl,
   runContentValidation,
 } from '../mission-content-validation.mjs'
 
@@ -49,6 +50,37 @@ describe("mission-content-validation defaultCheckUrl", () => {
       const argv = readFileSync(argvFile, 'utf8').trim().split('\n')
       expect(argv).toContain('-sfL')
       expect(argv).toContain('https://charts.example.com')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("returns '000' for internal targets without invoking curl (SSRF guard, #4008)", () => {
+    // The probe URL is PR-controlled (metadata.helmRepoUrl verbatim; the
+    // `helm repo add`/bare-URL regexes). Without the gate, a fork PR can
+    // make the GitHub-hosted runner GET the cloud metadata endpoint or any
+    // loopback/private service and read the status code back from the
+    // PR-visible finding text. A stub `curl` records its argv: the
+    // assertion is that the internal targets never reach it.
+    const dir = mkdtempSync(join(tmpdir(), 'curl-ssrf-'))
+    const argvFile = join(dir, 'argv.json')
+    const stub = join(dir, 'curl')
+    writeFileSync(stub, `#!/bin/sh\nprintf '%s\\n' "$@" > "${argvFile}"\necho 200\n`)
+    chmodSync(stub, 0o755)
+    process.env.PATH = dir
+    try {
+      for (const url of [
+        'http://169.254.169.254/latest/meta-data/iam/security-credentials/',
+        'http://127.0.0.1:8080/healthz',
+        'http://10.0.0.1/admin',
+        'http://[::ffff:127.0.0.1]/',
+        'http://localhost/',
+        'ftp://example.com/',
+      ]) {
+        expect(defaultCheckUrl(url)).toBe('000')
+      }
+      // No probe ran at all: the stub was never invoked for these URLs.
+      expect(existsSync(argvFile)).toBe(false)
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
@@ -139,6 +171,85 @@ describe("mission-content-validation validateContainerImageRef (#4007)", () => {
         'Container image not found in registry: --help',
         'Container image not found in registry: -v',
       ])
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('mission-content-validation validateProbeUrl (SSRF guard, #4008)', () => {
+  // The URLs reaching defaultCheckUrl are PR-controlled strings placed at
+  // the `curl <url>` argv position. The named validator must reject
+  // internal targets and flag-shaped strings before any exec, mirroring
+  // validateContainerImageRef for the crane site (#4007) and reusing the
+  // shared literal check from lib/url-fetch-guard.mjs so the two sites
+  // cannot drift.
+  it('rejects the cloud metadata endpoint', () => {
+    expect(validateProbeUrl('http://169.254.169.254/latest/meta-data/')).toBe(false)
+  })
+
+  it('rejects loopback, private and IPv4-mapped IPv6 literals', () => {
+    expect(validateProbeUrl('http://127.0.0.1:8080/healthz')).toBe(false)
+    expect(validateProbeUrl('http://10.0.0.1/admin')).toBe(false)
+    expect(validateProbeUrl('http://[::ffff:127.0.0.1]/')).toBe(false)
+  })
+
+  it('rejects localhost and non-http(s) schemes', () => {
+    expect(validateProbeUrl('http://localhost/')).toBe(false)
+    expect(validateProbeUrl('ftp://example.com/')).toBe(false)
+    expect(validateProbeUrl('file:///etc/passwd')).toBe(false)
+  })
+
+  it('rejects flag-shaped strings curl would parse as options', () => {
+    expect(validateProbeUrl('-o /etc/passwd')).toBe(false)
+    expect(validateProbeUrl('--config /home/runner/config')).toBe(false)
+  })
+
+  it('rejects non-strings and empty strings', () => {
+    expect(validateProbeUrl(null)).toBe(false)
+    expect(validateProbeUrl(undefined)).toBe(false)
+    expect(validateProbeUrl(123)).toBe(false)
+    expect(validateProbeUrl('')).toBe(false)
+  })
+
+  it('accepts public http(s) URLs, including public IP literals', () => {
+    expect(validateProbeUrl('https://charts.example.com/index.yaml')).toBe(true)
+    expect(validateProbeUrl('http://8.8.8.8/')).toBe(true)
+  })
+})
+
+describe('mission-content-validation runContentValidation SSRF reporting (#4008)', () => {
+  it('reports a metadata-endpoint helmRepoUrl as unreachable without probing it', () => {
+    // With the default (unguarded) checkUrl this mission would make the
+    // runner GET http://169.254.169.254/... and embed the response's
+    // status code in the PR-visible finding. The injectable checkUrl seam
+    // must never see the internal URL: with the gate in place the mission
+    // is classified unreachable at the validator, before the probe.
+    const seen = []
+    const dir = mkdtempSync(join(tmpdir(), 'mcv-ssrf-'))
+    try {
+      const mission = {
+        metadata: { helmRepoUrl: 'http://169.254.169.254/latest/meta-data/iam/security-credentials/' },
+      }
+      const filePath = join(dir, 'mission.json')
+      writeFileSync(filePath, JSON.stringify(mission))
+      const result = runContentValidation([filePath], [], {
+        checkUrl: url => {
+          seen.push(url)
+          return '200'
+        },
+        checkImage: () => true,
+      })
+      // The internal URL never reaches the probe seam.
+      expect(seen).toEqual([])
+      // ... and it is reported as an error finding, not a pass.
+      const helmErrors = result.findings.filter(f =>
+        f.message.startsWith('Helm repo URL unreachable or invalid')
+      )
+      expect(helmErrors.map(f => f.message)).toEqual([
+        'Helm repo URL unreachable or invalid: http://169.254.169.254/latest/meta-data/iam/security-credentials/ (HTTP 000)',
+      ])
+      expect(result.errors).toBe(1)
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

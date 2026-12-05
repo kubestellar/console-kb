@@ -117,6 +117,41 @@ function validateSchemeAndLiteralHost(urlString) {
 }
 
 /**
+ * Synchronous literal-only variant of `assertSafeFetchUrl`: http(s) only,
+ * no `localhost`, no loopback/private/link-local/metadata IP literal
+ * (brackets stripped, so IPv4-mapped IPv6 literals are checked too).
+ *
+ * For call sites that cannot await the DNS resolution of
+ * `assertSafeFetchUrl` (sync `execFileSync` probes such as
+ * mission-content-validation's `curl` check). A hostname that only
+ * resolves to a private address at connect time is the tracked
+ * TOCTOU/DNS-rebinding gap, out of scope for this literal check — same
+ * boundary `command-sandbox.mjs`'s curl guard draws.
+ *
+ * Reuses `validateSchemeAndLiteralHost` so there is exactly one copy of
+ * the scheme/localhost/literal-IP logic (a missed copy is a confirmed
+ * SSRF bypass; see the note above).
+ *
+ * @throws {Error} when the URL is not safe to probe.
+ */
+export function assertSafeFetchUrlLiteral(urlString) {
+  validateSchemeAndLiteralHost(urlString)
+}
+
+/**
+ * Boolean wrapper of `assertSafeFetchUrlLiteral` for reachability-style
+ * call sites. Does NOT do a DNS lookup; see that function for the scope.
+ */
+export function isSafeFetchUrlLiteral(urlString) {
+  try {
+    assertSafeFetchUrlLiteral(urlString)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
  * Asserts that `urlString` is safe to fetch: http(s) only, and neither the
  * hostname itself nor anything it resolves to is a loopback/private/
  * link-local/metadata address. Throws on an unsafe URL; otherwise resolves
