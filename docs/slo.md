@@ -347,7 +347,7 @@ A third alert blind spot was confirmed on 2026-12-04 (instances back to
 `master` raise no `workflow-failure` issue. The alert's gate fires on
 `conclusion == 'failure'` only for `event == 'schedule'` or the name-based
 `Build Mission Index` case, and both test workflows run `on: push` to
-`master` with no `paths:` filter. The dominant cause is the merge race:
+`master` with no `paths:` filter. The first cause is the merge race:
 a mission merge lands with the new `fixes/**/*.json` file but without the
 regenerated `fixes/index.json` (which `build-index.yml` pushes seconds
 later with `GITHUB_TOKEN`, which by design does not re-trigger push
@@ -360,14 +360,33 @@ Fuzzing run 47410367160 and Scripts Tests run 47410367167 on merge
 seconds later, next push run green); the same `Fuzzing` workflow failing
 on its daily schedule pages within minutes (#3905), which is the
 controlled contrast proving the gate, not the workflow, is the difference.
-The false-red half is now fixed in
+The false-red half of the race is now fixed in
 `scripts/__tests__/runbook-catalog-invariants.test.mjs`: when orphans
 exist on a push run, the invariant rebuilds the index in memory
 (`computeIndex()` exported read-only from `scripts/build-index.mjs`) and
 classifies "every orphan is a file the rebuild indexes, nothing else
 diverges" as the known race (logged, passed) while real staleness still
-fails. The alert-coverage half (no issue is filed for a push-triggered
-test-workflow failure that is NOT this race) is a `.github/workflows/**`
+fails. A second cause with no code-side fix was confirmed on 2026-12-05:
+the same two workflows fail the same `npm test` step at
+`scripts/vitest.config.mjs`'s global coverage threshold when a merge
+lowers the suite's aggregate branch ratio below its floor. PR
+[#4022](https://github.com/kubestellar/console-kb/pull/4022) (the
+`solutions/` catalog removal) dropped branch coverage from 84.11% to
+83.97%, and all four push runs on the next two master merges
+(Fuzzing 47478282436 + Scripts Tests 47478282443 on `0d5e70fc`, Fuzzing
+47478371665 + Scripts Tests 47478371686 on `3b1b9543`) failed with
+`ERROR: Coverage for branches (83.97%) does not meet global threshold
+(84%)` - all 2,467 tests passing, no orphan involved, the race
+discriminator irrelevant - while the alert workflow created 11 runs in
+the window and skipped every one. The PR's own checks never ran (its five
+`pull_request` runs sat 50 minutes with zero jobs pending first-time-fork
+workflow approval and concluded `failure` one second after the merge), so
+nothing caught the dip before `master`; the third merge lifted the ratio
+back to 84.07%, leaving a 0.07-point margin above the floor. This cause
+is not self-limited to mission merges: any PR that deletes tested code or
+tests can cross it, and the race fix does not address it. The
+alert-coverage half (no issue is filed for a push-triggered
+test-workflow failure of either cause) is a `.github/workflows/**`
 change specified in the scheduled-workflow-failure runbook's
 ["Prevention (specs tracked, not implemented)"](../runbooks/incident-response-scheduled-workflow-failure.md#prevention-specs-tracked-not-implemented-by-this-runbook)
 section, spec 2 (extended for the push-event shape; origin issues #3980

@@ -208,7 +208,9 @@ SHAs succeeded, you have this incident class, not a repository defect.
    404-on-logs, actor and timestamps) is exactly what this section
    documents how to collect.
 
-## Incident class: push-triggered `Fuzzing`/`Scripts Tests` failures raise no alert (the merge-race red flash)
+## Incident class: push-triggered `Fuzzing`/`Scripts Tests` failures raise no alert (two causes: the merge-race red flash and the coverage-threshold dip)
+
+### Cause A: the merge-race red flash
 
 A mission merge that adds a `fixes/**/*.json` file lands on `master`
 without a regenerated `fixes/index.json`: the merge commit itself does not
@@ -226,38 +228,74 @@ no later push run turns that SHA green: the merge commit's `Fuzzing` and
 `Scripts Tests` runs stay red forever while the very next push run (on a
 tree that includes the regenerated index) is green.
 
+### Cause B: a coverage-threshold dip (first seen 2026-12-05, NOT a race)
+
+The same two workflows fail the same `npm test` step for a second,
+unrelated reason: `scripts/vitest.config.mjs`'s global coverage
+thresholds. Any merge that lowers the suite's aggregate branch coverage
+below 84% reddens both workflows on the merge commit, deterministically,
+even though no mission file and no index is involved. The first verified
+instance is PR #4022 (the `solutions/` catalog removal): deleting eight
+`MALICIOUS_ALLOWLIST` entries and the 48-line
+`scan-pr-solutions-baseline.test.mjs` that exercised them dropped the
+branch ratio from 84.11% (merge `d202e47e`, green) to 83.97%, and all
+four push runs on the next two master merges failed the vitest gate with
+`ERROR: Coverage for branches (83.97%) does not meet global threshold
+(84%)`. The PR's own checks never ran (see the detection note below), so
+nothing caught the dip before it reached `master`. The third merge
+(`65f7b7a8`, PR #4024's in-process test additions) lifted the ratio back
+to 84.07% and the next push runs went green - a self-heal by luck of
+merge order, not by design, and one that leaves the master margin above
+the floor at 0.07 points.
+
 **The alert does not see any of this.** `scheduled-workflow-failure-issue.yml`'s
 gate fires on `conclusion == 'failure'` only when
 `event == 'schedule'` or the name-based `Build Mission Index` case applies;
-a push-triggered `Fuzzing`/`Scripts Tests` failure matches neither arm. The
-contrast is the same workflow failing on its daily schedule, which pages
-within minutes (#3905, 2026-11-06). Verified instances (all with
-`event: push` on the merge commit, all silent, all self-healed on the next
-push):
+a push-triggered `Fuzzing`/`Scripts Tests` failure matches either cause's
+runs identically. The contrast is the same workflow failing on its daily
+schedule, which pages within minutes (#3905, 2026-11-06). Verified instances
+(all with `event: push` on the merge commit, all silent, all self-healed on
+the next push):
 
 | Date (UTC) | Failed push runs | Failing invariant | Orphaned mission file(s) | Self-heal |
 |------------|------------------|-------------------|--------------------------|-----------|
-| 2026-11-08 01:50 | Fuzzing 42436009787 (run 20b538b0, PR #3906) | orphan-index | `openyurt-2559-...` | auto-index commit, next push green |
-| 2026-11-09 16:39 | Fuzzing 42657060621 (run b02923b5, PR #3912) | orphan-index | `falco-0-42-1-...` | same |
-| 2026-11-10 06:57 | Fuzzing 42771970250 (run d140fcd1, PR #3923) | orphan-index | `litellm-...-oauth-accounts-...` | same |
-| 2026-11-10 20:33 | Fuzzing 42896397569 (run e601c07f, PR #3926) | orphan-index | `open-policy-agent-opa-...-tls-...` | same |
-| 2026-11-11 06:54 | Fuzzing 42975653598 (run 51c7f397, PR #3931) | orphan-index | `headlamp-3979-...` | same |
-| 2026-12-04 03:39-03:40 | Fuzzing 47260819090 + 47260942071 (merges of #3956/#3957) | orphan-index | `argo-workflows-5037-ui-dark-mode.json`; `keycloak-55293-...` | auto-index commits 58594897..41aad602, next push green |
-| 2026-12-04 09:15-09:19 | Fuzzing 47304791351 + 47304958502 + 47305417340 (merges of #3955/#3974/#3954) | orphan-index (2 runs); slo generated-count split (1 run, pre-#3982 scoping) | `containerd-14485-...`; kyverno orphan; `1,702` vs `1,703` pin | same |
-| 2026-12-04 19:38 | Fuzzing 47410367160 + Scripts Tests 47410367167 (merge 9005acb, PR #3994) | orphan-index | `argo-14947-server-side-pagination-to-make-argocd-ui-a-rocket.json` | auto-index commit 0b33c82 at 19:38:24Z (13s after merge), next push run 47410703489 green |
+| 2026-11-08 01:50 | Fuzzing 42436009787 (run 20b538b0, PR #3906) | orphan-index (cause A) | `openyurt-2559-...` | auto-index commit, next push green |
+| 2026-11-09 16:39 | Fuzzing 42657060621 (run b02923b5, PR #3912) | orphan-index (cause A) | `falco-0-42-1-...` | same |
+| 2026-11-10 06:57 | Fuzzing 42771970250 (run d140fcd1, PR #3923) | orphan-index (cause A) | `litellm-...-oauth-accounts-...` | same |
+| 2026-11-10 20:33 | Fuzzing 42896397569 (run e601c07f, PR #3926) | orphan-index (cause A) | `open-policy-agent-opa-...-tls-...` | same |
+| 2026-11-11 06:54 | Fuzzing 42975653598 (run 51c7f397, PR #3931) | orphan-index (cause A) | `headlamp-3979-...` | same |
+| 2026-12-04 03:39-03:40 | Fuzzing 47260819090 + 47260942071 (merges of #3956/#3957) | orphan-index (cause A) | `argo-workflows-5037-ui-dark-mode.json`; `keycloak-55293-...` | auto-index commits 58594897..41aad602, next push green |
+| 2026-12-04 09:15-09:19 | Fuzzing 47304791351 + 47304958502 + 47305417340 (merges of #3955/#3974/#3954) | orphan-index (cause A, 2 runs); slo generated-count split (1 run, pre-#3982 scoping) | `containerd-14485-...`; kyverno orphan; `1,702` vs `1,703` pin | same |
+| 2026-12-04 19:38 | Fuzzing 47410367160 + Scripts Tests 47410367167 (merge 9005acb, PR #3994) | orphan-index (cause A) | `argo-14947-server-side-pagination-to-make-argocd-ui-a-rocket.json` | auto-index commit 0b33c82 at 19:38:24Z (13s after merge), next push run 47410703489 green |
+| 2026-12-05 04:22 | Fuzzing 47478282436 + Scripts Tests 47478282443 (merge 0d5e70fc, PR #4022) | coverage threshold: branches 83.97% vs 84% (cause B; no orphan, no index change) | none | next merge 65f7b7a8 lifted branches to 84.07%, next push runs green |
+| 2026-12-05 04:23 | Fuzzing 47478371665 + Scripts Tests 47478371686 (merge 3b1b9543, PR #4028) | same coverage-threshold failure, same 83.97% (cause B) | none | same |
 
-Every one of the `Fuzzing` runs above failed in its "Run scanner regression
+Every cause-A `Fuzzing` run above failed in its "Run scanner regression
 test suite" step (`npm test`), the `runbook-catalog-invariants` orphan
 assertion naming the just-merged mission file, and the corresponding
 `Scripts Tests` push run on the same SHA failed identically where one
-exists in the record.
+exists in the record. The two cause-B rows failed the same step at the
+vitest global coverage gate instead (`ERROR: Coverage for branches
+(83.97%) does not meet global threshold (84%)`), with all 2,467 tests
+passing and the full coverage table printed in the log - the suite is
+healthy, the aggregate ratio is not.
 
-**Why this is a race, not a content regression**: the auto-index commit
+**Why cause A is a race, not a content regression**: the auto-index commit
 lands seconds after the merge and contains exactly the missing index
 entries; the next push run on that tree is green. The red merge-commit run
 is the visible cost, the silent-alert part is the coverage gap.
 
-**Fixed (the false-red half)**: `runbook-catalog-invariants.test.mjs`'s
+**Why cause B is not cause A**: no mission file and no index change is
+involved; the merge itself (deleting tested code and its tests) moved the
+aggregate ratio below the floor. The race discriminator in
+`runbook-catalog-invariants.test.mjs` is irrelevant here - there are no
+orphans to classify. The fix is either restoring the lost coverage or
+deliberately re-baselining the threshold (`scripts/vitest.config.mjs`'s own
+"Ratchet upward in follow-up PRs" comment is the standing convention),
+carried by the same PR that lowers the ratio, so the PR's own `Scripts
+Tests` check fails before the merge instead of master's push run after it.
+
+**Fixed (the false-red half of cause A)**: `runbook-catalog-invariants.test.mjs`'s
 orphan invariant now distinguishes the race from real staleness before
 failing. When orphans exist on a push run, it rebuilds the index in memory
 from the same tree (`computeIndex()` exported by
@@ -269,7 +307,25 @@ dropped entries, an unparseable new file) still fails as before. This
 removes the guaranteed red flash on every mission merge without weakening
 the invariant's real coverage; the alert-gap half (the runs still being
 red on the merge commit is invisible either way) is the workflow-file
-spec below.
+spec below. Cause B has no code half to fix: it is a real gate doing its
+job at the wrong point in the pipeline (post-merge on master rather than
+pre-merge on the PR), which is what the alert-gap spec below exists to
+surface.
+
+**Why the PR's own checks did not catch cause B (the 2026-12-05
+instance)**: PR #4022's five `pull_request` runs (Scripts Tests 47473752679,
+Fuzzing 47473752744, Copilot DCO 47473753245, Lint Workflows 47473752642,
+CodeQL 47473752542) sat for 50 minutes with zero jobs created and no
+check runs, concluding `failure` at 04:22:12Z - one second after the
+merge. The PR was the author's first from a fork, where GitHub holds
+workflow runs pending maintainer approval; approving the PR is a separate
+action from approving its workflows. The PR merged on maintainer approval
+(whose body records "Approval requirements bypassed by maintainer") while
+the runs were still unapproved, so the branch never had a red
+`Scripts Tests` check visible to the reviewer. When triaging a cause-B
+recurrence, check whether the merging PR's own check state was real runs
+or a zero-job hold; the two need different fixes (coverage restoration
+vs. workflow-approval practice for first-time fork PRs).
 
 **Detection** (the only working signal today; the alert's gate cannot see
 push-event failures):
@@ -281,23 +337,41 @@ gh run list --repo kubestellar/console-kb --workflow scripts-tests.yml \
   --event push --limit 20 --json conclusion,headSha,createdAt,databaseId
 ```
 
-Treat any `failure` on a merge commit whose next-push successor is green,
-and whose log names an orphaned mission file, as this class (benign after
-the false-red fix above). A `failure` that persists on the successor run
-is a real regression in the suite, not this class.
+Triage any push `failure` by its log, not by its position in the table:
+
+- If the log names an orphaned mission file in the
+  `runbook-catalog-invariants` orphan assertion, it is cause A (benign
+  after the false-red fix above); confirm the next-push successor run is
+  green.
+- If the log ends with `ERROR: Coverage for <metric> (...) does not meet
+  global threshold`, it is cause B: read the `All files` row for the
+  failing metric, compare against `scripts/vitest.config.mjs`'s
+  thresholds, and either restore coverage or re-baseline the threshold in
+  the next PR. A `failure` that persists on the successor run is a real
+  regression in the suite, not either class.
 
 **Immediate mitigation**:
 
 1. Confirm the auto-index commit landed for the failing merge (it lands
    within seconds under normal conditions; `Build Mission Index` failures
    page via the name-based alert arm, so its absence has its own signal).
+   Cause A only.
 2. Confirm the next push run on the successor commit is green. Nothing
-   else to do for this class.
+   else to do for cause A. For cause B, a green successor means a later
+   merge re-lifted the ratio; the margin data below still applies.
 3. If a red merge-commit run blocks something downstream (a required
    check pinned to that SHA), re-run it after the auto-index commit lands
    (`gh run rerun <id>`); the tree the run checks out is the merge commit,
    so only the rerun-after-fix path applies. The invariants fix above
-   makes this unnecessary going forward.
+   makes this unnecessary going forward for cause A.
+4. Cause B: compute the current margin before merging any PR that deletes
+   tests or tested code (`cd scripts && npm test` prints the four
+   percentages; the thresholds are in `scripts/vitest.config.mjs`). At
+   2026-12-05 the master branch margin was 0.07 points (84.07% measured
+   against the 84% floor), so a PR removing a handful of covered branches
+   can silently cross it. If master is already red from cause B, the
+   fastest repair is a follow-up PR that either restores the deleted
+   coverage or re-baselines the threshold with the maintainer's consent.
 
 ## Symptoms
 
@@ -586,8 +660,13 @@ original #3980 finding observed this for `Scripts Tests` during the
 2026-12-04 morning red window; the 2026-12-04 19:38Z instance (Fuzzing
 run 47410367160 and Scripts Tests run 47410367167 on merge `9005acb`,
 both failing the orphan-index invariant, both silent) plus the
-incident-class section above confirm it for `Fuzzing` too, with eleven
-verified silent instances since 2026-11-08. Two edits in
+incident-class section above confirm it for `Fuzzing` too, with fifteen
+verified silent push failures since 2026-11-08 across both causes
+(eleven cause-A race runs through 2026-12-04, then the four cause-B
+coverage-threshold runs of 2026-12-05, which are NOT self-limited to the
+race class: the coverage-threshold cause recurs whenever a merge lowers
+the aggregate ratio below the floor, and the 2026-12-05 instance reached
+`master` precisely because the alert could not see it). Two edits in
 `.github/workflows/scheduled-workflow-failure-issue.yml`:
 
 Edit 1 - add `Scripts Tests` to the watch list (after `"Fuzzing"`;
@@ -620,13 +699,19 @@ below resolves it, and adds `Fuzzing`'s push arm alongside):
 Considerations for the applier:
 
 - The dominant historical noise source for this arm is the merge-race
-  red flash documented in the incident-class section above, and that
-  false-red is fixed by `runbook-catalog-invariants.test.mjs`'s race
+  red flash documented in the incident-class section above (cause A), and
+  that false-red is fixed by `runbook-catalog-invariants.test.mjs`'s race
   discriminator (see the incident section's "Fixed" paragraph). With
   that fix in, a push `Fuzzing`/`Scripts Tests` failure means a real
   suite regression, so alerting on it is the point. If this spec is
   applied BEFORE the invariants fix, expect one issue (or one commented
   issue, via the dedup-by-open-issue check) per mission merge.
+- Cause B (the 2026-12-05 coverage-threshold instances) is not noise and
+  is not fixed by the race discriminator: those failures are the gate
+  correctly detecting a coverage regression that reached master only
+  because nothing alerted. When this arm fires on a cause-B run, the
+  follow-up is coverage restoration or threshold re-baselining, per the
+  incident-class section's mitigation steps.
 - `workflow-failure-notify.mjs`'s dedup keys on
   `Workflow failure: <name>`, so a persistent red state comments on one
   issue rather than filing one per run, same as the schedule arm today.
