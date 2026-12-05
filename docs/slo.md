@@ -385,13 +385,19 @@ nothing caught the dip before `master`; the third merge lifted the ratio
 back to 84.07%, leaving a 0.07-point margin above the floor. This cause
 is not self-limited to mission merges: any PR that deletes tested code or
 tests can cross it, and the race fix does not address it. The
-alert-coverage half (no issue is filed for a push-triggered
-test-workflow failure of either cause) is a `.github/workflows/**`
+alert-coverage half (no issue was filed for a push-triggered
+test-workflow failure of either cause) was a `.github/workflows/**`
 change specified in the scheduled-workflow-failure runbook's
 ["Prevention (specs tracked, not implemented)"](../runbooks/incident-response-scheduled-workflow-failure.md#prevention-specs-tracked-not-implemented-by-this-runbook)
 section, spec 2 (extended for the push-event shape; origin issues #3980
-and the issue attached to the invariants fix); this lane's token cannot
-push workflow files.
+and the issue attached to the invariants fix); it landed on 2026-12-05
+from a workflows-capable lane: `scheduled-workflow-failure-issue.yml`
+now names `Scripts Tests` in its watch list and its failure arm carries
+the event-scoped push arm for both test workflows, so a red master push
+run of `Fuzzing` or `Scripts Tests` files (or comments on, via the
+dedup-by-open-issue check) a `workflow-failure` issue. Cause-A race
+flashes are still classified away by the invariants discriminator;
+cause-B coverage-threshold firings are signal, per the runbook.
 
 Separately, the section 2 "known exception" above (`cncf-mission-gen.yml`'s
 `--admin` auto-merge bypassing `Mission Safety Scan` and `Validate Mission Schema`)

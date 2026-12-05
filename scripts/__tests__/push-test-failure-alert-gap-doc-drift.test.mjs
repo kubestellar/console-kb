@@ -9,11 +9,13 @@
  * repository:
  *
  *   1. The alert (scheduled-workflow-failure-issue.yml) gates its
- *      failure arm on `event == 'schedule'` or the name-based
- *      `Build Mission Index` case, so a push-triggered failure of
- *      `Fuzzing` or `Scripts Tests` files no issue. Both test workflows
- *      run `on: push` to master with no `paths:` filter (fuzz.yml,
- *      scripts-tests.yml), which is what makes the gap reachable at all.
+ *      failure arm on `event == 'schedule'`, the name-based
+ *      `Build Mission Index` case, AND the event-scoped push arm for
+ *      `Fuzzing`/`Scripts Tests` (spec 2, landed): a push-triggered
+ *      failure of either test workflow files a `workflow-failure`
+ *      issue. Both test workflows run `on: push` to master with no
+ *      `paths:` filter (fuzz.yml, scripts-tests.yml), which is what
+ *      made the gap reachable before the arm landed.
  *   2. The false-red half of cause A (the merge race) is fixed in code:
  *      the orphan-index invariant in runbook-catalog-invariants.test.mjs
  *      classifies "every orphan is a file a fresh rebuild of the same
@@ -28,9 +30,10 @@
  *      below the floor. The runbook must keep it documented as a second
  *      cause (not the race), with the threshold value paired to the
  *      config, and docs/slo.md must carry the same instance.
- *   4. The alert-coverage half is a `.github/workflows/**` change whose
- *      spec lives in the runbook's "Prevention (specs tracked, not
- *      implemented)" section (spec 2), not in a closed issue.
+ *   4. The alert-coverage half landed as the `.github/workflows/**`
+ *      change the runbook's spec 2 specified; the runbook keeps the
+ *      spec as the record of the applied shape, and docs/slo.md
+ *      records the closure.
  *   5. docs/slo.md's follow-up section records the third blind spot with
  *      the same shape as the first two (finding, evidence, fixed half,
  *      spec-carrier pointer).
@@ -115,23 +118,29 @@ describe('push-triggered test-failure alert-gap runbook drift guards', () => {
     expect(slo).toContain('A second cause with no code-side fix was confirmed on 2026-12-05')
   })
 
-  it('keeps the "alert cannot see push failures" claim true: the gate and both workflows still have the shape the docs describe', () => {
-    // The incident class rests on a three-part shape: (a) the alert's
-    // failure arm is gated on schedule-or-Build-Mission-Index, (b) both
+  it('keeps the landed push arm and its doc claim paired: the alert gate covers both test workflows on master push runs', () => {
+    // The incident class rested on a three-part shape: (a) the alert's
+    // failure arm was gated on schedule-or-Build-Mission-Index, (b) both
     // test workflows run on push to master, (c) neither carries a
-    // `paths:` filter that would exclude mission merges. If any leg
-    // changes, the docs' "cannot see" claim is stale - either the gap
-    // closed (update the docs to claim coverage) or it moved shape.
+    // `paths:` filter that would exclude mission merges. Spec 2 landed
+    // (the event-scoped push arm below), so the coverage claim flipped:
+    // this now pins the LANDED state - the alert must keep the arm and
+    // docs/slo.md must keep claiming coverage, in the same change.
     const alert = readFileSync(ALERT_WORKFLOW, 'utf-8')
     expect(alert).toContain("github.event.workflow_run.conclusion == 'failure'")
     expect(alert).toContain("github.event.workflow_run.event == 'schedule'")
     expect(alert).toContain("github.event.workflow_run.name == 'Build Mission Index'")
-    // A push-arm for the test workflows would mean spec 2 landed; the
-    // docs must be updated in the same change, and this assertion is
-    // what forces that pairing.
-    expect(alert).not.toContain(
+    // Spec 2, landed: the event-scoped push arm for the two test
+    // workflows. Dropping either half (the arm or the docs claim) must
+    // fail here - that pairing is the whole point of this assertion.
+    expect(alert).toContain("github.event.workflow_run.event == 'push' &&")
+    expect(alert).toContain("github.event.workflow_run.name == 'Fuzzing'")
+    expect(alert).toContain(
       "github.event.workflow_run.name == 'Scripts Tests'",
     )
+    // The watch list must name both test workflows, or the workflow_run
+    // trigger never fires for them regardless of the gate.
+    expect(alert).toContain('      - "Scripts Tests"')
 
     for (const wf of [FUZZ_WORKFLOW, SCRIPTS_TESTS_WORKFLOW]) {
       const body = readFileSync(wf, 'utf-8')
@@ -187,6 +196,7 @@ describe('push-triggered test-failure alert-gap runbook drift guards', () => {
     // The fixed half and the spec-carrier pointer must both stay.
     expect(slo).toContain('Eleven such silent red')
     expect(slo).toContain('classifies "every orphan is a file the rebuild indexes')
-    expect(slo).toContain('this lane\'s token cannot\npush workflow files')
+    expect(slo).toContain('now names `Scripts Tests` in its watch list')
+    expect(slo).toContain('the event-scoped push arm for both test workflows')
   })
 })
