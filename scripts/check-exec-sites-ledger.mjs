@@ -35,6 +35,10 @@
 import { readFileSync, readdirSync, statSync, existsSync, appendFileSync } from 'node:fs'
 import { join, relative, isAbsolute, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { createLogger } from './lib/logger.mjs'
+import { appendStepSummaryTable } from './lib/step-summary-table.mjs'
+
+const log = createLogger('check-exec-sites-ledger')
 
 const SCRIPTS_DIR = fileURLToPath(new URL('.', import.meta.url))
 const REPO_ROOT = join(SCRIPTS_DIR, '..')
@@ -181,6 +185,24 @@ function main() {
   console.log(
     `Exec-site ledger: ${total} site(s) found, ${missing.length} missing, ${stale.length} stale.`
   )
+
+  // Structured record + step-summary table on every path, clean run included
+  // (#4023): previously a green --strict run left zero bytes in the job
+  // summary, so "the gate ran and cleared N sites" was indistinguishable
+  // from "the gate never ran". Same convention as validate-schema.mjs /
+  // build-index.mjs; the drift-only markdown block below stays as-is.
+  log.summary('exec-sites-ledger-summary', {
+    level: missing.length > 0 || stale.length > 0 ? 'error' : 'info',
+    total,
+    missing: missing.length,
+    stale: stale.length,
+  })
+  appendStepSummaryTable('Exec-site ledger', [
+    ['Sites found', total],
+    ['Missing from ledger', missing.length],
+    ['Stale entries', stale.length],
+  ], { appendFile: appendFileSync })
+
   if (missing.length === 0 && stale.length === 0) {
     console.log(`All exec sites under ${roots.map(r => relative(REPO_ROOT, r)).join(' ')} are listed in ${relative(REPO_ROOT, ledger)}.`)
     return 0

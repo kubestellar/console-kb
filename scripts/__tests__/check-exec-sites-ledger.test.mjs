@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
-import { join, dirname } from 'node:path'
+import { join, dirname, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
@@ -261,5 +262,126 @@ describe('check-exec-sites-ledger against the real tree', () => {
       e.rest.startsWith(`scripts/mission-content-validation.mjs:${craneLine} `)
     )
     expect(crane?.rest).toContain('validateContainerImageRef')
+  })
+})
+
+describe('check-exec-sites-ledger structured summary (#4023)', () => {
+  // The summary emission lives in main(), which only runs when the file is
+  // invoked as a script (the same seam jscpd-ratchet.cli.test.mjs uses), so
+  // these spawn the real CLI against a fixture tree.
+  const SCRIPT = join(__dirname, '..', 'check-exec-sites-ledger.mjs')
+
+  /**
+   * Builds a two-site fixture with a ledger whose entries match the keys the
+   * spawned CLI derives. Key base is the CHECKED-OUT scripts/'s repo root
+   * (REPO_ROOT inside the script), so a fixture under /tmp gets absolute
+   * "../..."-style keys relative to that root; findExecSites([root], dir) in
+   * the in-process tests uses the same keyBase seam, and this helper mirrors
+   * it for the spawned CLI (findExecSites is exported, so the ledger lines
+   * are derived, never hardcoded).
+   */
+  const buildCleanFixture = () => {
+    const dir = mkdtempSync(join(tmpdir(), 'exec-ledger-cli-'))
+    const root = buildFixture(dir)
+    // Keys exactly as the spawned CLI computes them: keyBase is the
+    // checked-out scripts/'s parent (the script's own REPO_ROOT).
+    const repoRoot = join(__dirname, '..', '..')
+    const sites = findExecSites([root], repoRoot)
+    expect(sites.length, 'fixture must contain the two production sites').toBe(2)
+    const ledger = join(dir, 'ledger.txt')
+    writeFileSync(ledger, sites.map(s => `${s.key} ${s.callName} validator`).join('\n') + '\n')
+    return { dir, ledger, root, sites }
+  }
+
+  /** Parses the single log.summary() JSON line out of stdout. */
+  const parseSummaryLine = stdout => {
+    const line = stdout.split('\n').find(l => l.startsWith('{"event"'))
+    expect(line, 'expected a log.summary() JSON line on stdout').toBeTruthy()
+    return JSON.parse(line)
+  }
+
+  const runScript = (cwd, args, { stepSummary } = {}) => {
+    const env = { ...process.env }
+    if (stepSummary) {
+      writeFileSync(stepSummary, '')
+      env.GITHUB_STEP_SUMMARY = stepSummary
+    }
+    return spawnSync(process.execPath, [SCRIPT, ...args], { cwd, encoding: 'utf8', env })
+  }
+
+  it('emits exec-sites-ledger-summary with zero drift on a clean --strict run', () => {
+    const { dir, ledger, root } = buildCleanFixture()
+    try {
+      const result = runScript(dir, [ledger, root, '--strict'])
+      expect(result.status).toBe(0)
+      expect(parseSummaryLine(result.stdout)).toEqual({
+        event: 'exec-sites-ledger-summary',
+        level: 'info',
+        total: 2,
+        missing: 0,
+        stale: 0,
+      })
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('appends the ledger table to $GITHUB_STEP_SUMMARY on a clean run (previously zero bytes)', () => {
+    const { dir, ledger, root } = buildCleanFixture()
+    try {
+      const summaryPath = join(dir, 'step-summary.md')
+      const result = runScript(dir, [ledger, root, '--strict'], { stepSummary: summaryPath })
+      expect(result.status).toBe(0)
+      const summary = readFileSync(summaryPath, 'utf8')
+      expect(summary).toContain('## Exec-site ledger')
+      expect(summary).toContain('| Sites found | 2 |')
+      expect(summary).toContain('| Missing from ledger | 0 |')
+      expect(summary).toContain('| Stale entries | 0 |')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('emits the summary with level=error and drift counts on a missing site', () => {
+    const { dir, ledger, root } = buildCleanFixture()
+    try {
+      writeFileSync(join(dir, 'scripts', 'extra.mjs'), "execSync('ls')\n")
+      const summaryPath = join(dir, 'step-summary.md')
+      const result = runScript(dir, [ledger, root, '--strict'], { stepSummary: summaryPath })
+      expect(result.status).toBe(1)
+      expect(parseSummaryLine(result.stdout)).toMatchObject({
+        event: 'exec-sites-ledger-summary',
+        level: 'error',
+        total: 3,
+        missing: 1,
+        stale: 0,
+      })
+      // The step-summary table is written on the failure path too, so the
+      // drift counts survive in the job summary even when the gate fails.
+      const summary = readFileSync(summaryPath, 'utf8')
+      expect(summary).toContain('| Missing from ledger | 1 |')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('keeps the existing drift-only markdown block alongside the new table on drift', () => {
+    const { dir, ledger, root } = buildCleanFixture()
+    try {
+      writeFileSync(join(dir, 'scripts', 'extra.mjs'), "execSync('ls')\n")
+      const summaryPath = join(dir, 'step-summary.md')
+      const result = runScript(dir, [ledger, root, '--strict'], { stepSummary: summaryPath })
+      expect(result.status).toBe(1)
+      const summary = readFileSync(summaryPath, 'utf8')
+      // The legacy drift block (missing-site bullet list) is unchanged and
+      // still names the fixture's unlisted site with the key the CLI
+      // derives (relative to the script's own repo root).
+      const repoRoot = join(__dirname, '..', '..')
+      const extraKey = `${relative(repoRoot, join(dir, 'scripts', 'extra.mjs'))}:1`
+      expect(summary).toContain('**1** missing')
+      expect(summary).toContain(`- missing \`${extraKey}\` (execSync)`)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })

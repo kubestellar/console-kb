@@ -13,8 +13,9 @@
  * `mission-content-validation-summary` from
  * mission-content-validation.mjs,
  * `mission-freshness-audit-summary` from mission-freshness-audit.mjs,
- * and `cncf-mission-generation-summary` from
- * generate-cncf-missions.mjs) from
+ * `cncf-mission-generation-summary` from generate-cncf-missions.mjs,
+ * `jscpd-ratchet-summary` from jscpd-ratchet.mjs, and
+ * `exec-sites-ledger-summary` from check-exec-sites-ledger.mjs) from
  * stdin, and renders that summary as a GitHub Actions job-summary
  * markdown table on stdout.
  *
@@ -171,6 +172,23 @@ export const KNOWN_EVENTS = {
     ],
     // Matches the script's own exit rule: >30% errors fails the batch.
     result: s => ((s.errors ?? 0) > 0 ? '❌ fail' : '✅ pass'),
+  },
+  'jscpd-ratchet-summary': {
+    fields: [
+      ['clones', 'Clones found'],
+      ['baseline', 'Baseline'],
+    ],
+    // 'ratchet-down' is a pass with a nudge to lower the baseline in the
+    // same PR; only 'regression' fails the gate.
+    result: s => (s.status === 'regression' ? '❌ regression' : s.status === 'ratchet-down' ? '✅ pass (ratchet down)' : '✅ pass'),
+  },
+  'exec-sites-ledger-summary': {
+    fields: [
+      ['total', 'Sites found'],
+      ['missing', 'Missing from ledger'],
+      ['stale', 'Stale entries'],
+    ],
+    result: s => ((s.missing ?? 0) > 0 || (s.stale ?? 0) > 0 ? '❌ drift' : '✅ pass'),
   },
 }
 
