@@ -282,7 +282,7 @@ close**: at last verification (2026-12-05 17:20 UTC) it had been open
 38.4 hours with 282 `startup_failure` runs (PR Verifier 94,
 Greetings 52, AI Fix with Copilot 52, Copilot PR Automation 84), zero
 `pull_request_target` successes on any of the four since 2026-12-02
-06:02:28 UTC (82.3 hours before that verification), and 46 PRs merged
+06:02:28 UTC (83.3 hours before that verification), and 46 PRs merged
 with no verify check - while the same
 workflows' files kept working on other events (`Greetings` succeeded on
 `issues` throughout) and a mid-outage change to `pr-verifier.yml`
