@@ -30,6 +30,7 @@ describe('buildSummary', () => {
       skipped_tests: 0,
       duration_ms: 500,
       exit_code: 0,
+      failure_kind: 'pass',
     });
   });
 
@@ -81,6 +82,7 @@ describe('buildSummary', () => {
       skipped_tests: 0,
       duration_ms: 0,
       exit_code: 1,
+      failure_kind: 'crash',
     });
   });
 

@@ -8,7 +8,64 @@
  * All fields here are bounded counts/durations sourced from vitest's own
  * JSON reporter output (`numTotalTests`, `numPassedTests`, etc.) — never
  * from unbounded user input.
+ *
+ * The optional `coverage` argument carries the four aggregate percentages
+ * from vitest's json-summary reporter (`coverage/coverage-summary.json`,
+ * written whenever the coverage collector ran) plus the thresholds from
+ * `vitest.config.mjs`, so a run that failed ONLY the global coverage gate
+ * — every test passing, the aggregate ratio below a floor — is
+ * distinguishable in the record from a run with real test failures or a
+ * crashed runner. That ambiguity was the actionable half of the 2026-12-05
+ * cause-B incident (four silent push failures at branches 83.97% vs an 84%
+ * floor, all 2,467 tests green; runbook "cause B" section): the record said
+ * `status: fail, failed_tests: 0, exit_code: 1` with nothing naming the
+ * gate, so triage meant opening the raw log.
  */
+
+/**
+ * The four metrics vitest.config.mjs sets global thresholds for, in the
+ * fixed order the record and step-summary table render them.
+ */
+export const COVERAGE_METRICS = ['lines', 'statements', 'functions', 'branches'];
+
+/**
+ * Picks the aggregate percentage for each thresholded metric out of a
+ * json-summary `total` block. Returns a flat `{lines: 85.17, ...}` object
+ * of bounded numbers; absent metrics are omitted (the caller treats an
+ * empty object as "no coverage data").
+ * @param {object|null} totals - the `total` block of
+ *   `coverage/coverage-summary.json`, or null/undefined.
+ * @returns {Record<string, number>}
+ */
+export function pickCoverageTotals(totals) {
+  const picked = {};
+  for (const metric of COVERAGE_METRICS) {
+    const pct = totals?.[metric]?.pct;
+    if (typeof pct === 'number' && Number.isFinite(pct)) {
+      picked[metric] = pct;
+    }
+  }
+  return picked;
+}
+
+/**
+ * Classifies a coverage block against thresholds: which metrics are below
+ * their floor. Bounded strings from a fixed vocabulary ('lines',
+ * 'statements', ...) — never free-form log text.
+ * @param {Record<string, number>} totals - output of pickCoverageTotals().
+ * @param {Record<string, number>} thresholds - `{lines: 85, ...}` floors.
+ * @returns {string[]} the metric names below their threshold, in
+ *   COVERAGE_METRICS order; empty when every metric passes (or when no
+ *   coverage data or thresholds exist — absence is not a failure).
+ */
+export function belowThresholdMetrics(totals, thresholds) {
+  return COVERAGE_METRICS.filter(
+    (metric) =>
+      typeof thresholds?.[metric] === 'number' &&
+      typeof totals?.[metric] === 'number' &&
+      totals[metric] < thresholds[metric],
+  );
+}
 
 /**
  * Builds the bounded summary record for one test run.
@@ -16,11 +73,19 @@
  *   null if the report file could not be read (e.g. vitest crashed before
  *   writing it).
  * @param {number} exitCode - vitest's process exit code.
+ * @param {{totals?: Record<string, number>, thresholds?: Record<string, number>}} [coverage]
+ *   aggregate coverage percentages (from `coverage-summary.json`'s `total`
+ *   block, via pickCoverageTotals) and the config's thresholds. Optional:
+ *   local runs without the collector produce no coverage block, and the
+ *   record then carries no coverage fields, exactly as before.
  * @returns {{status: 'pass'|'fail', total_tests: number, passed_tests: number,
  *   failed_tests: number, skipped_tests: number, duration_ms: number,
- *   exit_code: number}}
+ *   exit_code: number, failure_kind: 'pass'|'tests'|'coverage'|'crash',
+ *   coverage_lines?: number, coverage_statements?: number,
+ *   coverage_functions?: number, coverage_branches?: number,
+ *   coverage_below?: string[], coverage_thresholds?: Record<string, number>}}
  */
-export function buildSummary(report, exitCode) {
+export function buildSummary(report, exitCode, coverage) {
   const total = report?.numTotalTests ?? 0;
   const passed = report?.numPassedTests ?? 0;
   const failed = report?.numFailedTests ?? 0;
@@ -28,7 +93,29 @@ export function buildSummary(report, exitCode) {
   const durationMs = report?.startTime ? Date.now() - report.startTime : 0;
   const status = exitCode === 0 && failed === 0 ? 'pass' : 'fail';
 
-  return {
+  // Failure-kind discrimination (only meaningful when status is 'fail'):
+  //   'tests'    — at least one test failed (numFailedTests > 0)
+  //   'coverage' — zero failed tests AND a readable report (the run
+  //                completed), so a non-zero exit is the coverage gate
+  //                doing its job; coverage_below names which metrics
+  //   'crash'    — zero failed tests AND no readable report (vitest died
+  //                before writing the JSON reporter output)
+  // A 'coverage' classification requires the below-threshold list to be
+  // non-empty when coverage data exists; if the gate somehow failed with
+  // every metric above its floor, the record says 'crash' rather than
+  // mislabeling it, and triage falls back to the raw log.
+  let failureKind = 'pass';
+  if (status === 'fail') {
+    if (failed > 0) {
+      failureKind = 'tests';
+    } else if (report) {
+      failureKind = 'crash';
+    } else {
+      failureKind = 'crash';
+    }
+  }
+
+  const summary = {
     status,
     total_tests: total,
     passed_tests: passed,
@@ -36,7 +123,37 @@ export function buildSummary(report, exitCode) {
     skipped_tests: skipped,
     duration_ms: Math.max(0, Math.round(durationMs)),
     exit_code: exitCode,
+    failure_kind: failureKind,
   };
+
+  if (coverage) {
+    const below = belowThresholdMetrics(coverage.totals, coverage.thresholds);
+    // The only path where a completed run with zero failed tests exits
+    // non-zero is the coverage gate; confirm with the data before
+    // labeling, so the label is measured, not assumed.
+    if (
+      failureKind === 'crash' &&
+      exitCode !== 0 &&
+      failed === 0 &&
+      report &&
+      below.length > 0
+    ) {
+      summary.failure_kind = 'coverage';
+    }
+    for (const metric of COVERAGE_METRICS) {
+      if (typeof coverage.totals?.[metric] === 'number') {
+        summary[`coverage_${metric}`] = coverage.totals[metric];
+      }
+    }
+    if (below.length > 0) {
+      summary.coverage_below = below;
+    }
+    if (coverage.thresholds) {
+      summary.coverage_thresholds = coverage.thresholds;
+    }
+  }
+
+  return summary;
 }
 
 /**
@@ -46,17 +163,30 @@ export function buildSummary(report, exitCode) {
  * @returns {string}
  */
 export function buildStepSummaryMarkdown(summary) {
-  return [
-    '### scripts/ Test Summary',
-    '',
-    '| Field | Value |',
-    '|---|---|',
-    `| Status | ${summary.status} |`,
+  const rows = [
+    `| Status | ${summary.status}${summary.failure_kind && summary.failure_kind !== 'pass' ? ` (${summary.failure_kind})` : ''} |`,
     `| Total tests | ${summary.total_tests} |`,
     `| Passed | ${summary.passed_tests} |`,
     `| Failed | ${summary.failed_tests} |`,
     `| Skipped/todo | ${summary.skipped_tests} |`,
     `| Duration (ms) | ${summary.duration_ms} |`,
+  ];
+  for (const metric of COVERAGE_METRICS) {
+    const pct = summary[`coverage_${metric}`];
+    if (typeof pct !== 'number') continue;
+    const threshold = summary.coverage_thresholds?.[metric];
+    const below =
+      Array.isArray(summary.coverage_below) && summary.coverage_below.includes(metric);
+    rows.push(
+      `| Coverage ${metric} | ${pct}%${typeof threshold === 'number' ? ` (floor ${threshold}%)` : ''}${below ? ' — below floor' : ''} |`,
+    );
+  }
+  return [
+    '### scripts/ Test Summary',
+    '',
+    '| Field | Value |',
+    '|---|---|',
+    ...rows,
     '',
   ].join('\n');
 }
