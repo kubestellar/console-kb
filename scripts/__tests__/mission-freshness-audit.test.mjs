@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, afterAll } from 'vitest'
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -294,4 +294,106 @@ describe('auditCatalog', () => {
 })
 
 
-import { afterAll } from 'vitest'
+
+describe('auditCatalog remaining tier branches (issue #4025)', () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'freshness-audit-branches-'))
+  afterAll(() => rmSync(tmp, { recursive: true, force: true }))
+
+  const helmMission = (repoUrl, version) => ({
+    mission: { steps: [
+      ...(repoUrl ? [{ description: '```bash\nhelm repo add demo ' + repoUrl + '\n```' }] : []),
+      { description: '```bash\nhelm install d demo/demo --version ' + version + '\n```' },
+    ] },
+  })
+
+  it('classifies an unparseable mission file unknown with a reason', async () => {
+    writeFileSync(join(tmp, 'install-corrupt.json'), '{not json')
+    const report = await auditCatalog(tmp, { fetchImpl: async () => ({ ok: false }) })
+    const r = report.results.find((x) => x.file === 'install-corrupt.json')
+    expect(r.tier).toBe('unknown')
+    expect(r.reason).toBe('unparseable json')
+  })
+
+  it('classifies a helm install without a repo add url unknown, never probing the network', async () => {
+    writeFileSync(join(tmp, 'install-norepourl.json'), JSON.stringify(helmMission(null, '1.0.0')))
+    let probed = false
+    const fetchImpl = async () => { probed = true; return { ok: false } }
+    const report = await auditCatalog(tmp, { fetchImpl })
+    const r = report.results.find((x) => x.file === 'install-norepourl.json')
+    expect(r.tier).toBe('unknown')
+    expect(r.reason).toBe('helm install without helm repo add url')
+    expect(probed).toBe(false)
+  })
+
+  it('classifies a chart missing from its own index unknown, not broken', async () => {
+    writeFileSync(join(tmp, 'install-absentchart.json'), JSON.stringify(helmMission('https://charts.example.com', '1.0.0')))
+    const indexBody = ['apiVersion: v1', 'entries:', '  other-chart:', '  - version: 1.0.0', ''].join('\n')
+    const fetchImpl = async (url) => url === 'https://charts.example.com/index.yaml'
+      ? { ok: true, text: async () => indexBody }
+      : { ok: false }
+    const report = await auditCatalog(tmp, { fetchImpl })
+    const r = report.results.find((x) => x.file === 'install-absentchart.json')
+    expect(r.tier).toBe('unknown')
+    expect(r.reason).toBe('chart not in index: demo')
+  })
+
+  it('classifies a helm pin behind a prerelease-only chart line behind-prerelease', async () => {
+    // latestStable skips prereleases; when every published entry is a
+    // prerelease it falls back to the prerelease itself (versions[0]),
+    // and compareVersions then reports behind-prerelease for an older pin.
+    // An all-prerelease chart line: latestStable falls back to versions[0]
+    // (3.0.0-rc.1), the older pin still resolves, and compareVersions
+    // reports the pin behind the prerelease latest.
+    writeFileSync(join(tmp, 'install-behindpre-chart.json'), JSON.stringify(helmMission('https://charts.example.com', '2.0.0-rc.1')))
+    const indexBody = ['apiVersion: v1', 'entries:', '  demo:', '  - version: 3.0.0-rc.1', '  - version: 2.0.0-rc.1', ''].join('\n')
+    const fetchImpl = async (url) => url === 'https://charts.example.com/index.yaml'
+      ? { ok: true, text: async () => indexBody }
+      : { ok: false }
+    const report = await auditCatalog(tmp, { fetchImpl })
+    const r = report.results.find((x) => x.file === 'install-behindpre-chart.json')
+    expect(r.tier).toBe('behind-prerelease')
+    expect(r.pinned).toBe('2.0.0-rc.1')
+    expect(r.latest).toBe('3.0.0-rc.1')
+  })
+
+  it('classifies a helm mission unknown when the chart latest is not version-shaped', async () => {
+    // The pin resolves (1.0.0 is published) but the only other entry is a
+    // non-version token that becomes latestStable's fallback, so
+    // compareVersions cannot parse the latest side and returns unknown.
+    writeFileSync(join(tmp, 'install-flagpin.json'), JSON.stringify(helmMission('https://charts.example.com', '1.0.0')))
+    const indexBody = ['apiVersion: v1', 'entries:', '  demo:', '  - version: flag', '  - version: 1.0.0', ''].join('\n')
+    const fetchImpl = async (url) => url === 'https://charts.example.com/index.yaml'
+      ? { ok: true, text: async () => indexBody }
+      : { ok: false }
+    const report = await auditCatalog(tmp, { fetchImpl })
+    const r = report.results.find((x) => x.file === 'install-flagpin.json')
+    expect(r.tier).toBe('unknown')
+    expect(r.chart).toBe('demo')
+    expect(r.pinned).toBe('1.0.0')
+  })
+
+  it('classifies a non-Helm mission with no repo/projectVersion unknown', async () => {
+    writeFileSync(join(tmp, 'install-nometa.json'), JSON.stringify({
+      mission: { steps: [{ description: 'kubectl apply -f https://example.com/install.yaml' }] },
+    }))
+    const report = await auditCatalog(tmp, { fetchImpl: async () => ({ ok: false }) })
+    const r = report.results.find((x) => x.file === 'install-nometa.json')
+    expect(r.tier).toBe('unknown')
+    expect(r.reason).toBe('no helm pin and no repo/projectVersion')
+  })
+
+  it('classifies an app pin behind a prerelease latest release behind-prerelease', async () => {
+    writeFileSync(join(tmp, 'install-behindpre-app.json'), JSON.stringify({
+      metadata: { projectVersion: 'v1.0.0', sourceUrls: { repo: 'https://github.com/example/pre' } },
+      mission: { steps: [{ description: 'kubectl apply -f https://example.com/install.yaml' }] },
+    }))
+    const report = await auditCatalog(tmp, {
+      fetchImpl: async () => ({ ok: false }),
+      ghLatest: async () => 'v2.0.0-rc.1',
+    })
+    const r = report.results.find((x) => x.file === 'install-behindpre-app.json')
+    expect(r.tier).toBe('behind-prerelease')
+    expect(r.pinned).toBe('v1.0.0')
+    expect(r.latest).toBe('v2.0.0-rc.1')
+  })
+})

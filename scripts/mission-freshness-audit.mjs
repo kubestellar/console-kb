@@ -315,27 +315,53 @@ export async function auditCatalog(fixesDir, { fetchImpl = fetch, ghLatest = nul
   return { generatedAt: now().toISOString(), counts, results }
 }
 
-async function main() {
-  const args = process.argv.slice(2)
-  const fixesDir = argValue(args, '--fixes-dir') || 'fixes/cncf-install'
-  const reportOut = argValue(args, '--report-out')
-  const report = await auditCatalog(fixesDir)
+/**
+ * CLI entry, exported for in-process testing. Matches the runCli convention
+ * of the sibling scripts rolled out under #3398 (fuzz-mission-scanner
+ * #3399, fuzz-json-fixtures #3400, render-step-summary #3401,
+ * render-ci-step-summary #3402, mission-content-validation #3406): v8 does
+ * not attribute subprocess coverage back to the parent, so main() has to be
+ * importable and injectable before its lines can be measured.
+ *
+ * Behavior is identical to the previous inline main(): argv parsing
+ * (--fixes-dir, --report-out), the broken/stale log loop, the
+ * mission-freshness-audit-summary structured event (what
+ * .github/workflows/mission-freshness-audit.yml pipes into
+ * render-ci-step-summary.mjs), and the --report-out JSON write. Returns a
+ * POSIX exit code (always 0: reporting tool, never fails the pipeline).
+ *
+ * `argv`, `logger`, `writeFile`, `now` and `fetchImpl`/`ghLatest` (passed
+ * through to auditCatalog) are injectable so tests can drive the CLI path
+ * without spawning a process or touching the network.
+ */
+export async function runCli({
+  argv = process.argv.slice(2),
+  logger = log,
+  writeFile = writeFileSync,
+  now = () => new Date(),
+  fetchImpl = fetch,
+  ghLatest = null,
+} = {}) {
+  const fixesDir = argValue(argv, '--fixes-dir') || 'fixes/cncf-install'
+  const reportOut = argValue(argv, '--report-out')
+  const report = await auditCatalog(fixesDir, { fetchImpl, ghLatest, now })
   for (const r of report.results) {
     if (r.tier === 'broken') {
-      log.warn('broken pin', { file: r.file, chart: r.chart, pinned: r.pinned, latest: r.latest })
+      logger.warn('broken pin', { file: r.file, chart: r.chart, pinned: r.pinned, latest: r.latest })
     } else if (r.tier === 'stale-chart' || r.tier === 'stale-app') {
-      log.info('stale pin', { file: r.file, pinned: r.pinned, latest: r.latest })
+      logger.info('stale pin', { file: r.file, pinned: r.pinned, latest: r.latest })
     }
   }
-  log.summary('mission-freshness-audit-summary', {
+  logger.summary('mission-freshness-audit-summary', {
     fixesDir,
     total: report.results.length,
     ...report.counts,
   })
   if (reportOut) {
-    writeFileSync(reportOut, JSON.stringify(report, null, 2) + '\n')
-    log.info('report written', { path: reportOut })
+    writeFile(reportOut, JSON.stringify(report, null, 2) + '\n')
+    logger.info('report written', { path: reportOut })
   }
+  return 0
 }
 
 function argValue(args, name) {
@@ -344,7 +370,7 @@ function argValue(args, name) {
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  main().catch((err) => {
+  runCli().catch((err) => {
     log.error('audit failed', { error: String(err && err.message ? err.message : err) })
     process.exit(0) // reporting tool: never fail the pipeline
   })
