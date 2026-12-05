@@ -1,0 +1,70 @@
+# Runs the catalog freshness audit (scripts/mission-freshness-audit.mjs,
+# landed with issue #3975's step 2) on a weekly schedule, implementing the
+# issue's step 3: "a weekly workflow running the audit and filing one issue
+# per tier when the counts grow". The script compares every
+# fixes/cncf-install mission's pinned install version against the Helm
+# chart index it names (or, for non-Helm missions, the GitHub repo's
+# releases/latest) and reports per-tier counts; it always exits 0 — it
+# reports, it does not gate (see the script header).
+#
+# GITHUB_TOKEN is exported to the audit so its GitHub releases/latest
+# fallback runs authenticated: anonymous api.github.com allows 60
+# requests/hour per IP and the catalog's ~100 non-Helm missions exhaust
+# that budget mid-run, which misclassifies real drift as `unknown` (the
+# failure mode PR #4020 fixed in the script; this workflow is the CI wiring
+# that PR's body deferred to a workflows-capable lane).
+#
+# The tier counts land in the run's step summary via
+# scripts/render-ci-step-summary.mjs, which knows the
+# `mission-freshness-audit-summary` event the script emits.
+name: Mission Freshness Audit
+
+on:
+  schedule:
+    - cron: '30 7 * * 1'  # Weekly Monday 7:30am UTC (after the 6:00am batch)
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: scripts/package-lock.json
+      - name: Install dependencies
+        run: cd scripts && npm ci
+      - name: Run freshness audit
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -o pipefail
+          node scripts/mission-freshness-audit.mjs \
+            --fixes-dir fixes/cncf-install \
+            --report-out /tmp/freshness.json | tee mission-freshness-audit-output.log
+      - name: Upload audit report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: mission-freshness-report
+          path: /tmp/freshness.json
+          if-no-files-found: ignore
+      - name: Write freshness audit summary
+        if: always()
+        run: |
+          if [ -f mission-freshness-audit-output.log ]; then
+            node scripts/render-ci-step-summary.mjs \
+              --event mission-freshness-audit-summary \
+              --title 'Mission Freshness Audit Summary' \
+              < mission-freshness-audit-output.log >> "$GITHUB_STEP_SUMMARY"
+          fi

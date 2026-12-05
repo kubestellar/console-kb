@@ -443,7 +443,15 @@ fails CI instead of posting a placeholder. Piping a script's log through
 `node scripts/render-ci-step-summary.mjs --event <event> --title <title>`
 now works for both new events; wiring either into a workflow step
 remains a `.github/workflows/**` change (see the freshness audit's
-script header for the ready-to-run invocation).
+script header for the ready-to-run invocation). The freshness audit's
+wiring has since landed: `.github/workflows/mission-freshness-audit.yml`
+runs the script weekly (Monday 07:30 UTC), exports `GITHUB_TOKEN` to it
+so its GitHub `releases/latest` fallback runs inside the authenticated
+5,000/hour budget instead of the 60/hour anonymous one (the
+misclassification PR
+[#4020](https://github.com/kubestellar/console-kb/pull/4020) closed in
+the script), uploads the JSON report as an artifact, and posts the
+`mission-freshness-audit-summary` tier counts to the step summary.
 
 The section 2 "fifth known exception" above (`mission-content-validation.yml`
 never validating `runbooks/**` on PRs, despite triggering on it) also
