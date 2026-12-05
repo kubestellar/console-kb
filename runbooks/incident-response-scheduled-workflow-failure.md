@@ -12,14 +12,15 @@ failure mode in event-triggered reusable-workflow callers like
 |----------|----------|------|
 | `Build Mission Index` (`.github/workflows/build-index.yml`) | on push to `master` touching `fixes/**`/`runbooks/**` | Rebuilds and publishes `fixes/index.json` |
 | `Validate Mission Schema` (`.github/workflows/validate-schema.yml`) | weekly, Monday 05:30 UTC | Re-validates all mission files on a cadence |
-| `CNCF Mission Generation` (`.github/workflows/cncf-mission-gen.yml`) | daily, 06:00 UTC | Generates and auto-merges new missions |
-| `CNCF Install Mission Generation` (`.github/workflows/cncf-install-gen.yml`) | weekly, Wednesday 06:00 UTC | Generates install/configure missions |
+| `Generate CNCF Missions` (`.github/workflows/cncf-mission-gen.yml`) | daily, 06:00 UTC | Generates and auto-merges new missions |
+| `Generate CNCF Install Missions` (`.github/workflows/cncf-install-gen.yml`) | weekly, Wednesday 06:00 UTC | Generates install/configure missions |
 | `Scan Mission Files` (`.github/workflows/scan-missions.yml`) | weekly, Monday 06:00 UTC | Re-scans all mission files for safety issues |
-| `Platform Install Mission Generation` (`.github/workflows/platform-install-gen.yml`) | 4x daily, 00:00/06:00/12:00/18:00 UTC | Generates install missions, writes `fixes/platform-install/**` and `fixes/index.json` directly to `master` |
+| `Generate Platform Install Missions` (`.github/workflows/platform-install-gen.yml`) | 4x daily, 00:00/06:00/12:00/18:00 UTC | Generates install missions, writes `fixes/platform-install/**` and `fixes/index.json` directly to `master` |
 | `Fuzzing` (`.github/workflows/fuzz.yml`) | daily, 06:00 UTC | Fuzzes the JSON parsers/schema/scanner that gate mission content safety |
 | `CodeQL Security Analysis` (`.github/workflows/codeql.yml`) | nightly, 05:30 UTC | Recurring JavaScript/TypeScript security scan of `master` |
 | `OpenSSF Scorecard` (`.github/workflows/scorecard.yml`) | weekly, Monday 06:00 UTC | Recurring supply-chain security posture scan of `master` |
 | `Stale Issues` (`.github/workflows/stale.yml`) | daily, midnight UTC | Sweeps and labels/closes stale issues repo-wide |
+| `Mission Freshness Audit` (`.github/workflows/mission-freshness-audit.yml`) | weekly, Monday 07:30 UTC | Compares every `fixes/cncf-install` mission's pinned install version against its upstream chart index or latest GitHub release and reports per-tier drift counts (#3975, #4021); always exits 0 — it reports, it does not gate |
 
 The same silent-failure gap applies to the two security-scan workflows above,
 even though they don't publish or gate mission content — a broken CodeQL or
@@ -29,7 +30,7 @@ failure in this repo (`startup_failure` due to an invalid `secrets:` token
 passed to `reusable-stale.yml`, see #3057/#3071) — a repeat of that failure
 mode today would again go unnoticed beyond the Actions tab.
 
-**Fixed**: all ten workflows in the table above now page a maintainer
+**Fixed**: all eleven workflows in the table above now page a maintainer
 automatically. `.github/workflows/scheduled-workflow-failure-issue.yml`
 ("Open Issue on Scheduled Workflow Failure", added in
 [#3719](https://github.com/kubestellar/console-kb/pull/3719) and extended
@@ -38,7 +39,9 @@ and [#3754](https://github.com/kubestellar/console-kb/pull/3754)/[#3762](https:/
 listens for `workflow_run` completion on every workflow name in this table
 and files (or comments on) a `kind/bug` + `lifecycle/frozen` tracking issue
 whenever `conclusion == 'failure'` — confirmed on current `master`: its
-`on.workflow_run.workflows` list contains all ten workflow names above.
+`on.workflow_run.workflows` list contains every workflow name in this
+table plus `Mission Freshness Audit` (added by
+[#4021](https://github.com/kubestellar/console-kb/pull/4021)).
 A red run is therefore no longer visible only via the Actions tab; it
 produces a tracked GitHub issue within minutes. This runbook's manual
 detection steps below remain useful as a fallback (e.g. to corroborate an
@@ -326,7 +329,7 @@ access, run from a checkout or via `gh`):
 ```bash
 for wf in build-index.yml validate-schema.yml cncf-mission-gen.yml \
           cncf-install-gen.yml scan-missions.yml platform-install-gen.yml fuzz.yml \
-          codeql.yml scorecard.yml stale.yml; do
+          codeql.yml scorecard.yml stale.yml mission-freshness-audit.yml; do
   echo "== $wf =="
   gh run list --repo kubestellar/console-kb --workflow "$wf" --limit 3 \
     --json status,conclusion,createdAt,url
@@ -341,7 +344,8 @@ past its expected cadence (e.g. no `cncf-mission-gen.yml` run in the last
 ~30 hours, no `stale.yml` run in the last ~30 hours, no
 `cncf-install-gen.yml` run in the last ~8 days, or no
 `validate-schema.yml`/`scan-missions.yml`/`scorecard.yml` run in the last
-~8 days), which indicates the schedule trigger itself stopped firing. A
+~8 days, or no `mission-freshness-audit.yml` run in the last ~8 days),
+which indicates the schedule trigger itself stopped firing. A
 `startup_failure` conclusion (not just `failure`) is also a confirmed
 incident — this is exactly how `stale.yml` failed previously (#3057).
 
@@ -381,7 +385,7 @@ incident — this is exactly how `stale.yml` failed previously (#3057).
 ## Prevention (fixed for every workflow in the table above; one workflow outside it remains tracked separately)
 
 An `if: failure()`-equivalent alert (`workflow_run` completion watching for
-`conclusion == 'failure'`) now exists for all ten scheduled/publish
+`conclusion == 'failure'`) now exists for all eleven scheduled/publish
 workflows in the table above — see "Fixed" in the Scope section. The one
 workflow in this repo that still has no automated alert, `mission-safety-scan.yml`,
 is not in that table at all — it runs `on: pull_request` only, with no

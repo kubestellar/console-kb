@@ -222,7 +222,10 @@ extended to the mission-generation workflows in
 `event == 'schedule'` completes with `conclusion == 'failure'` for
 `codeql.yml`, `scorecard.yml`, `stale.yml`, `cncf-mission-gen.yml`,
 `cncf-install-gen.yml`, `platform-install-gen.yml`, `scan-missions.yml`,
-`validate-schema.yml`, and `fuzz.yml` — plus, as a special case keyed on
+`validate-schema.yml`, `fuzz.yml`, and `mission-freshness-audit.yml`
+(added by
+[#4021](https://github.com/kubestellar/console-kb/pull/4021)) — plus, as
+a special case keyed on
 workflow name rather than `event == 'schedule'`, any failure (regardless of
 triggering event) of `build-index.yml` ("Build Mission Index"), since that
 workflow runs `on: push`/`workflow_dispatch` rather than a schedule.
@@ -517,6 +520,6 @@ exceptions above.
 - [`runbooks/incident-response-index-publish-failure.md`](../runbooks/incident-response-index-publish-failure.md)
 - [`runbooks/incident-response-search-state-corruption.md`](../runbooks/incident-response-search-state-corruption.md) — covers the `CNCF Mission Generation` workflow's separate direct-to-`master` push of `search-state.json`, which (unlike `fixes/index.json`) has no content-validation gate at all
 - [`runbooks/incident-response-unsafe-mission-merge.md`](../runbooks/incident-response-unsafe-mission-merge.md) — covers the `CNCF Mission Generation` workflow's `--admin` auto-merge bypassing `Mission Safety Scan` and `Validate Mission Schema`, and separately, `Mission Safety Scan`'s own false-green on `runbooks/**`-only PRs
-- [`runbooks/incident-response-scheduled-workflow-failure.md`](../runbooks/incident-response-scheduled-workflow-failure.md) — manual detection for a silent job failure (or missing run) in any of the ten scheduled/publish/security-scan workflows now covered by `scheduled-workflow-failure-issue.yml` (see "Follow-up not covered by this document" above), kept for the one remaining uncovered workflow (`mission-safety-scan.yml`) and for a passing-but-corrupt publish that the alert's job-failure check cannot see; also now covers event-triggered reusable-workflow callers, since the same silent-failure risk applies there too (worked example: `pr-verifier.yml`'s #3336 incident, fixed by #3441)
+- [`runbooks/incident-response-scheduled-workflow-failure.md`](../runbooks/incident-response-scheduled-workflow-failure.md) — manual detection for a silent job failure (or missing run) in any of the scheduled/publish/security-scan workflows now covered by `scheduled-workflow-failure-issue.yml` (see "Follow-up not covered by this document" above), kept for the one remaining uncovered workflow (`mission-safety-scan.yml`) and for a passing-but-corrupt publish that the alert's job-failure check cannot see; also now covers event-triggered reusable-workflow callers, since the same silent-failure risk applies there too (worked example: `pr-verifier.yml`'s #3336 incident, fixed by #3441)
 - [`runbooks/POSTMORTEM_TEMPLATE.md`](../runbooks/POSTMORTEM_TEMPLATE.md)
 - [`docs/BRANCH_PROTECTION.md`](./BRANCH_PROTECTION.md)
