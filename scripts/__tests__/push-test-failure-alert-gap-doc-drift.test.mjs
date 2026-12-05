@@ -5,7 +5,7 @@
  * "push-triggered `Fuzzing`/`Scripts Tests` failures raise no alert"
  * incident class.
  *
- * The incident class makes four verifiable claims about files in this
+ * The incident class makes five verifiable claims about files in this
  * repository:
  *
  *   1. The alert (scheduled-workflow-failure-issue.yml) gates its
@@ -14,21 +14,30 @@
  *      `Fuzzing` or `Scripts Tests` files no issue. Both test workflows
  *      run `on: push` to master with no `paths:` filter (fuzz.yml,
  *      scripts-tests.yml), which is what makes the gap reachable at all.
- *   2. The false-red half is fixed in code: the orphan-index invariant in
- *      runbook-catalog-invariants.test.mjs classifies "every orphan is a
- *      file a fresh rebuild of the same tree indexes" as the known
- *      merge-race (logged, passed) instead of failing. The runbook must
- *      keep describing this discriminator while the code keeps providing
- *      it - if either half changes, this test forces the pairing.
- *   3. The alert-coverage half is a `.github/workflows/**` change whose
+ *   2. The false-red half of cause A (the merge race) is fixed in code:
+ *      the orphan-index invariant in runbook-catalog-invariants.test.mjs
+ *      classifies "every orphan is a file a fresh rebuild of the same
+ *      tree indexes" as the known merge-race (logged, passed) instead of
+ *      failing. The runbook must keep describing this discriminator
+ *      while the code keeps providing it - if either half changes, this
+ *      test forces the pairing.
+ *   3. Cause B (a coverage-threshold dip, first seen 2026-12-05) is a
+ *      distinct failure path through the same blind spot: the same
+ *      `npm test` step fails at scripts/vitest.config.mjs's global
+ *      branch threshold when a merge lowers the suite's aggregate ratio
+ *      below the floor. The runbook must keep it documented as a second
+ *      cause (not the race), with the threshold value paired to the
+ *      config, and docs/slo.md must carry the same instance.
+ *   4. The alert-coverage half is a `.github/workflows/**` change whose
  *      spec lives in the runbook's "Prevention (specs tracked, not
  *      implemented)" section (spec 2), not in a closed issue.
- *   4. docs/slo.md's follow-up section records the third blind spot with
+ *   5. docs/slo.md's follow-up section records the third blind spot with
  *      the same shape as the first two (finding, evidence, fixed half,
  *      spec-carrier pointer).
  *
- * The eleven verified silent instances (2026-11-08 through 2026-12-04)
- * were diagnosed from GitHub's Actions API; the facts about this
+ * The fifteen verified silent push failures (2026-11-08 through
+ * 2026-12-05: eleven cause-A race runs, four cause-B coverage-threshold
+ * runs) were diagnosed from GitHub's Actions API; the facts about this
  * repository's own files are the part that can silently rot, so they are
  * pinned here. Pure filesystem reads: no network, no GitHub API calls.
  */
@@ -54,7 +63,7 @@ describe('push-triggered test-failure alert-gap runbook drift guards', () => {
 
   it('documents the incident class with its evidence table', () => {
     expect(runbook).toContain(
-      '## Incident class: push-triggered `Fuzzing`/`Scripts Tests` failures raise no alert (the merge-race red flash)',
+      '## Incident class: push-triggered `Fuzzing`/`Scripts Tests` failures raise no alert (two causes: the merge-race red flash and the coverage-threshold dip)',
     )
     // Worked examples from the verified instances: the 2026-12-04 19:38Z
     // instance (run + merge SHA) and the November recurrence that bounds
@@ -62,6 +71,48 @@ describe('push-triggered test-failure alert-gap runbook drift guards', () => {
     expect(runbook).toContain('47410367160')
     expect(runbook).toContain('9005acb')
     expect(runbook).toContain('2026-11-08 01:50')
+    // The 2026-12-05 coverage-threshold instance (cause B): both merge
+    // SHAs and the exact failing metric, so the second cause cannot
+    // silently vanish from the evidence table.
+    expect(runbook).toContain('0d5e70fc')
+    expect(runbook).toContain('3b1b9543')
+    expect(runbook).toContain('83.97%')
+    expect(runbook).toContain('### Cause B: a coverage-threshold dip (first seen 2026-12-05, NOT a race)')
+  })
+
+  it('documents cause B with the PR-side mechanism that let it reach master', () => {
+    // The 2026-12-05 instance reached master because the merging PR's own
+    // checks never ran: first-time-fork workflow approval held the five
+    // pull_request runs with zero jobs until the merge finalized them.
+    // The runbook's triage guidance depends on this being recorded.
+    expect(runbook).toContain('first from a fork')
+    expect(runbook).toContain('zero jobs')
+    // Cause B is distinguished from cause A precisely because the race
+    // discriminator is irrelevant to it: the docs must keep saying so.
+    expect(runbook).toContain('Cause B has no code half to fix')
+    expect(runbook).toContain('coverage restoration or threshold re-baselining')
+  })
+
+  it('keeps the vitest coverage threshold the runbook blames for cause B at the value the docs quote', () => {
+    // The runbook's cause-B section quotes a 84% branch floor and the
+    // measured 83.97% / 84.07% numbers around it. If the threshold moves,
+    // the numbers (and the margin guidance) go stale: this pairs the
+    // config to the prose the way the race pairs the discriminator.
+    const vitestConfig = readFileSync(
+      join(REPO_ROOT, 'scripts', 'vitest.config.mjs'), 'utf-8',
+    )
+    const branchFloor = /branches:\s*(\d+)/.exec(vitestConfig)
+    expect(branchFloor, 'scripts/vitest.config.mjs no longer sets a numeric branches threshold').not.toBeNull()
+    // The runbook quotes the floor inline in the error-message text and
+    // in the evidence table row; both must track the real threshold.
+    expect(runbook).toContain(`global threshold (${branchFloor[1]}%)`)
+    expect(runbook).toContain(`branches 83.97% vs ${branchFloor[1]}%`)
+    expect(runbook).toContain('84.07%')
+    // slo.md's follow-up must carry the same cause-B instance with the
+    // same run IDs, so the blind-spot record stays complete there too.
+    const slo = readFileSync(SLO, 'utf-8')
+    expect(slo).toContain('47478282443')
+    expect(slo).toContain('A second cause with no code-side fix was confirmed on 2026-12-05')
   })
 
   it('keeps the "alert cannot see push failures" claim true: the gate and both workflows still have the shape the docs describe', () => {
