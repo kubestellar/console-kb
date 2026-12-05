@@ -4,9 +4,38 @@
 // Existing debt never fails the gate; a PR that lowers duplication should
 // lower the baseline in the same PR.
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, appendFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createLogger } from './lib/logger.mjs';
+import { appendStepSummaryTable } from './lib/step-summary-table.mjs';
+
+const log = createLogger('jscpd-ratchet');
+
+/**
+ * Classifies a measured clone count against the committed baseline. Pure and
+ * exported so the behavior tests can drive the three-way classification
+ * in-process: this script's body runs only as a spawned CLI (the same v8
+ * limitation jscpd-ratchet.cli.test.mjs already documents), and the exported
+ * seam keeps the classification under direct coverage (#4023).
+ */
+export function classifyRatchet(clones, baselineClones) {
+  if (clones > baselineClones) return 'regression';
+  if (clones < baselineClones) return 'ratchet-down';
+  return 'pass';
+}
+
+/**
+ * The ordered (label, value) rows for the step-summary table. Exported for
+ * the same reason as classifyRatchet.
+ */
+export function summaryTableRows(clones, baselineClones, status) {
+  return [
+    ['Clones found', clones],
+    ['Baseline', baselineClones],
+    ['Status', status],
+  ];
+}
 
 const baselinePath = 'jscpd-baseline.json';
 const baseline = JSON.parse(readFileSync(baselinePath, 'utf8'));
@@ -24,6 +53,15 @@ try {
   const clones = report.statistics.total.clones;
 
   console.log(`\njscpd ratchet: ${clones} clone(s) found, baseline ${baseline.clones}`);
+
+  // Structured record + step-summary table on every path (fail included), so
+  // a green run shows "at baseline N" in the job summary and a silently
+  // skipped run is distinguishable from a passing one (#4023). Same
+  // convention as validate-schema.mjs / build-index.mjs.
+  const status = classifyRatchet(clones, baseline.clones);
+  log.summary('jscpd-ratchet-summary', { level: status === 'regression' ? 'error' : 'info', clones, baseline: baseline.clones, status });
+  appendStepSummaryTable('jscpd Ratchet', summaryTableRows(clones, baseline.clones, status), { appendFile: appendFileSync });
+
   if (clones > baseline.clones) {
     console.error(`::error::Duplication increased: ${clones} clones > baseline ${baseline.clones}. Remove the new duplication (see clones above).`);
     process.exit(1);

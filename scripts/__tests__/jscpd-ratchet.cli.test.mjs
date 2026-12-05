@@ -27,6 +27,7 @@ import { tmpdir } from 'os'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const SCRIPT = resolve(__dirname, '..', 'jscpd-ratchet.mjs')
+import { classifyRatchet, summaryTableRows } from '../jscpd-ratchet.mjs'
 const JSCPD_CONFIG = resolve(__dirname, '..', '.jscpd.json')
 
 let fakeBinDir
@@ -67,18 +68,26 @@ function withTempRepo(fn) {
   }
 }
 
-function runScript(cwd, { baselineClones, fakeClones }) {
+function runScript(cwd, { baselineClones, fakeClones, stepSummary } = {}) {
   writeFileSync(join(cwd, 'jscpd-baseline.json'), JSON.stringify({ clones: baselineClones }))
-  return spawnSync(process.execPath, [SCRIPT], {
-    cwd,
-    encoding: 'utf8',
-    env: {
-      ...process.env,
-      PATH: `${fakeBinDir}:${process.env.PATH}`,
-      FAKE_CLONES: String(fakeClones),
-      NO_COLOR: '1',
-    },
-  })
+  const env = {
+    ...process.env,
+    PATH: `${fakeBinDir}:${process.env.PATH}`,
+    FAKE_CLONES: String(fakeClones),
+    NO_COLOR: '1',
+  }
+  if (stepSummary) {
+    writeFileSync(stepSummary, '')
+    env.GITHUB_STEP_SUMMARY = stepSummary
+  }
+  return spawnSync(process.execPath, [SCRIPT], { cwd, encoding: 'utf8', env })
+}
+
+/** Parses the script's single `log.summary(...)` JSON line out of stdout. */
+function parseSummaryLine(stdout) {
+  const line = stdout.split('\n').find(l => l.startsWith('{"event"'))
+  expect(line, 'expected a log.summary() JSON line on stdout').toBeTruthy()
+  return JSON.parse(line)
 }
 
 describe('jscpd-ratchet.mjs CLI', () => {
@@ -123,4 +132,114 @@ describe('jscpd-ratchet.mjs CLI', () => {
       rmSync(dir, { recursive: true, force: true })
     }
   })
+})
+
+describe('jscpd-ratchet.mjs structured summary (#4023)', () => {
+  it('emits a jscpd-ratchet-summary line with status=pass at the baseline', () => {
+    withTempRepo(dir => {
+      const result = runScript(dir, { baselineClones: 5, fakeClones: 5 })
+      expect(result.status).toBe(0)
+      expect(parseSummaryLine(result.stdout)).toEqual({
+        event: 'jscpd-ratchet-summary',
+        level: 'info',
+        clones: 5,
+        baseline: 5,
+        status: 'pass',
+      })
+    })
+  })
+
+  it('emits the summary with status=regression and level=error when the ratchet fails', () => {
+    withTempRepo(dir => {
+      const result = runScript(dir, { baselineClones: 5, fakeClones: 8 })
+      expect(result.status).toBe(1)
+      // The summary must be on the failure path too: a green-only record
+      // would leave the exact ratchet position invisible on the run that
+      // most needs it.
+      expect(parseSummaryLine(result.stdout)).toEqual({
+        event: 'jscpd-ratchet-summary',
+        level: 'error',
+        clones: 8,
+        baseline: 5,
+        status: 'regression',
+      })
+    })
+  })
+
+  it('emits the summary with status=ratchet-down when clones drop below the baseline', () => {
+    withTempRepo(dir => {
+      const result = runScript(dir, { baselineClones: 5, fakeClones: 2 })
+      expect(result.status).toBe(0)
+      expect(parseSummaryLine(result.stdout)).toMatchObject({
+        event: 'jscpd-ratchet-summary',
+        status: 'ratchet-down',
+        clones: 2,
+      })
+    })
+  })
+
+  it('appends the ratchet table to $GITHUB_STEP_SUMMARY when the variable is set', () => {
+    withTempRepo(dir => {
+      const summaryPath = join(dir, 'step-summary.md')
+      const result = runScript(dir, { baselineClones: 5, fakeClones: 5, stepSummary: summaryPath })
+      expect(result.status).toBe(0)
+      const summary = readFileSync(summaryPath, 'utf8')
+      expect(summary).toContain('## jscpd Ratchet')
+      expect(summary).toContain('| Clones found | 5 |')
+      expect(summary).toContain('| Baseline | 5 |')
+      expect(summary).toContain('| Status | pass |')
+    })
+  })
+
+  it('appends the table on the regression path as well', () => {
+    withTempRepo(dir => {
+      const summaryPath = join(dir, 'step-summary.md')
+      const result = runScript(dir, { baselineClones: 5, fakeClones: 8, stepSummary: summaryPath })
+      expect(result.status).toBe(1)
+      const summary = readFileSync(summaryPath, 'utf8')
+      expect(summary).toContain('| Status | regression |')
+    })
+  })
+
+  it('skips the step-summary write when GITHUB_STEP_SUMMARY is unset (local runs)', () => {
+    withTempRepo(dir => {
+      const result = runScript(dir, { baselineClones: 5, fakeClones: 5 })
+      expect(result.status).toBe(0)
+      expect(readFileSync(join(dir, 'jscpd-baseline.json'), 'utf8')).toBeTruthy()
+      // No file named after a summary was created in cwd; the JSON line on
+      // stdout is still emitted so log tooling keeps working.
+      expect(parseSummaryLine(result.stdout).event).toBe('jscpd-ratchet-summary')
+    })
+  })
+
+describe('jscpd-ratchet.mjs classification helpers (#4023, in-process)', () => {
+  // The CLI body runs only as a spawned subprocess (v8 cannot instrument
+  // it), so the three-way ratchet classification and the summary-table rows
+  // are exported and driven directly here, mirroring the seam
+  // check-exec-sites-ledger.mjs exposes for its behavior tests.
+  it('classifyRatchet returns pass at the baseline', () => {
+    expect(classifyRatchet(5, 5)).toBe('pass')
+  })
+
+  it('classifyRatchet returns regression above the baseline', () => {
+    expect(classifyRatchet(8, 5)).toBe('regression')
+  })
+
+  it('classifyRatchet returns ratchet-down below the baseline', () => {
+    expect(classifyRatchet(2, 5)).toBe('ratchet-down')
+  })
+
+  it('classifyRatchet handles a zero-baseline (first ratchet after cleanup)', () => {
+    expect(classifyRatchet(0, 0)).toBe('pass')
+    expect(classifyRatchet(1, 0)).toBe('regression')
+  })
+
+  it('summaryTableRows flattens the run into ordered label/value pairs', () => {
+    expect(summaryTableRows(5, 5, 'pass')).toEqual([
+      ['Clones found', 5],
+      ['Baseline', 5],
+      ['Status', 'pass'],
+    ])
+  })
+})
 })

@@ -35,6 +35,10 @@
 import { readFileSync, readdirSync, statSync, existsSync, appendFileSync } from 'node:fs'
 import { join, relative, isAbsolute, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { createLogger } from './lib/logger.mjs'
+import { appendStepSummaryTable } from './lib/step-summary-table.mjs'
+
+const log = createLogger('check-exec-sites-ledger')
 
 const SCRIPTS_DIR = fileURLToPath(new URL('.', import.meta.url))
 const REPO_ROOT = join(SCRIPTS_DIR, '..')
@@ -168,6 +172,34 @@ export function buildReport({ ledgerEntries, sites }) {
   }
 }
 
+/**
+ * Derives the structured summary record for a report (#4023): one bounded
+ * object for the log.summary() JSON line and the step-summary table. A
+ * separate exported pure function so behavior tests can drive it in-process
+ * (the same seam parseLedger/findExecSites/buildReport use) instead of only
+ * through the spawned CLI, which v8 coverage cannot instrument.
+ */
+export function buildSummaryRecord({ total, missing, stale }) {
+  const missingCount = missing.length
+  const staleCount = stale.length
+  return {
+    event: 'exec-sites-ledger-summary',
+    level: missingCount > 0 || staleCount > 0 ? 'error' : 'info',
+    total,
+    missing: missingCount,
+    stale: staleCount,
+  }
+}
+
+/** The ordered (label, value) rows for the step-summary table of a report. */
+export function summaryTableRows({ total, missing, stale }) {
+  return [
+    ['Sites found', total],
+    ['Missing from ledger', missing.length],
+    ['Stale entries', stale.length],
+  ]
+}
+
 function main() {
   const { ledger, roots, strict } = parseArgs(process.argv.slice(2))
   if (!existsSync(ledger)) {
@@ -176,11 +208,29 @@ function main() {
   }
   const ledgerEntries = parseLedger(readFileSync(ledger, 'utf8'))
   const sites = findExecSites(roots)
-  const { total, missing, stale } = buildReport({ ledgerEntries, sites })
+  const report = buildReport({ ledgerEntries, sites })
+  const { total, missing, stale } = report
 
   console.log(
     `Exec-site ledger: ${total} site(s) found, ${missing.length} missing, ${stale.length} stale.`
   )
+
+  // Structured record + step-summary table on every path, clean run included
+  // (#4023): previously a green --strict run left zero bytes in the job
+  // summary, so "the gate ran and cleared N sites" was indistinguishable
+  // from "the gate never ran". Same convention as validate-schema.mjs /
+  // build-index.mjs; the drift-only markdown block below stays as-is. The
+  // event name stays a literal below so the registry-drift guard's static
+  // scan (render-ci-step-summary-registry-drift.test.mjs) keeps finding it.
+  const record = buildSummaryRecord(report)
+  log.summary('exec-sites-ledger-summary', {
+    level: record.level,
+    total: record.total,
+    missing: record.missing,
+    stale: record.stale,
+  })
+  appendStepSummaryTable('Exec-site ledger', summaryTableRows(report), { appendFile: appendFileSync })
+
   if (missing.length === 0 && stale.length === 0) {
     console.log(`All exec sites under ${roots.map(r => relative(REPO_ROOT, r)).join(' ')} are listed in ${relative(REPO_ROOT, ledger)}.`)
     return 0
