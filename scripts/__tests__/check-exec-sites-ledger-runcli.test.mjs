@@ -73,6 +73,14 @@ function makeStd() {
   }
 }
 
+function makeLogger() {
+  const summaries = []
+  return {
+    logger: { summary: (event, payload) => summaries.push({ event, payload }) },
+    summaries,
+  }
+}
+
 function makeAppender() {
   const writes = []
   return { writes, fn: (path, data) => writes.push({ path, data }) }
@@ -102,11 +110,19 @@ describe('check-exec-sites-ledger.mjs runCli (in-process)', () => {
       const ledgerPath = join(dir, 'ledger.txt')
       writeFileSync(ledgerPath, COMPLETE_LEDGER)
       const { stdout, stderr, out, err } = makeStd()
-      const code = runCli({ argv: [ledgerPath, root], stdout, stderr, findSites: sitesRelativeTo(dir) })
+      const { logger, summaries } = makeLogger()
+      const code = runCli({ argv: [ledgerPath, root], stdout, stderr, findSites: sitesRelativeTo(dir), logger })
       expect(code).toBe(0)
       expect(out.some(l => l.includes('Exec-site ledger: 2 site(s) found, 0 missing, 0 stale.'))).toBe(true)
       expect(out.some(l => l.includes('are listed in'))).toBe(true)
       expect(err).toEqual([])
+      // #4023: the structured record is emitted on the clean path too, so a
+      // green --strict run is distinguishable from a gate that never ran.
+      expect(summaries).toHaveLength(1)
+      expect(summaries[0]).toMatchObject({
+        event: 'exec-sites-ledger-summary',
+        payload: { level: 'info', total: 2, missing: 0, stale: 0 },
+      })
     })
   })
 
@@ -187,9 +203,16 @@ describe('check-exec-sites-ledger.mjs runCli (in-process)', () => {
         findSites: sitesRelativeTo(dir),
       })
       expect(code).toBe(0)
-      expect(appender.writes).toHaveLength(1)
-      expect(appender.writes[0].path).toBe(summaryPath)
-      const markdown = appender.writes[0].data
+      // Two appends to $GITHUB_STEP_SUMMARY: the #4023 metrics table first,
+      // then the drift-only markdown block.
+      expect(appender.writes).toHaveLength(2)
+      expect(appender.writes.every(w => w.path === summaryPath)).toBe(true)
+      const table = appender.writes[0].data
+      expect(table).toContain('## Exec-site ledger')
+      expect(table).toContain('| Sites found | 2 |')
+      expect(table).toContain('| Missing from ledger | 1 |')
+      expect(table).toContain('| Stale entries | 1 |')
+      const markdown = appender.writes[1].data
       expect(markdown).toContain('## Exec-site ledger')
       expect(markdown).toContain('**1** missing, **1** stale entries')
       expect(markdown).toContain('- missing `scripts/lib/probe.mjs:3` (execFileSync)')
@@ -203,6 +226,7 @@ describe('check-exec-sites-ledger.mjs runCli (in-process)', () => {
       writeFileSync(ledgerPath, INCOMPLETE_LEDGER)
       const { stdout, stderr } = makeStd()
       const appender = makeAppender()
+      const { logger } = makeLogger()
       const code = runCli({
         argv: [ledgerPath, root],
         env: {},
@@ -210,6 +234,7 @@ describe('check-exec-sites-ledger.mjs runCli (in-process)', () => {
         stderr,
         appendFile: appender.fn,
         findSites: sitesRelativeTo(dir),
+        logger,
       })
       expect(code).toBe(0)
       expect(appender.writes).toHaveLength(0)
