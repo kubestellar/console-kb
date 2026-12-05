@@ -200,18 +200,42 @@ export function summaryTableRows({ total, missing, stale }) {
   ]
 }
 
-function main() {
-  const { ledger, roots, strict } = parseArgs(process.argv.slice(2))
+/**
+ * CLI entry, exported for in-process testing. Matches the runCli convention
+ * of the sibling scripts rolled out under #3398 (see
+ * mission-content-validation.mjs's runCli for the most recent instance):
+ * v8 does not attribute subprocess coverage back to the parent, so the
+ * exit-code wiring this CI gate depends on (the --strict nonzero exit, the
+ * ::error::/::warning:: annotations, the $GITHUB_STEP_SUMMARY mirror and
+ * the #4023 summary record) could not be measured by a spawnSync test.
+ *
+ * Behavior is identical to the previous inline main(). `argv`, `env`,
+ * `stdout`, `stderr`, `appendFile`, `logger` and `findSites` are injectable
+ * so tests drive the wiring without spawning a process; `findSites`
+ * defaults to findExecSites (whose own keyBase default is the repository
+ * root, so production keys stay repo-relative). Returns a POSIX exit code
+ * instead of calling process.exit.
+ */
+export function runCli({
+  argv = process.argv.slice(2),
+  env = process.env,
+  stdout = console.log,
+  stderr = console.error,
+  appendFile = appendFileSync,
+  logger = log,
+  findSites = findExecSites,
+} = {}) {
+  const { ledger, roots, strict } = parseArgs(argv)
   if (!existsSync(ledger)) {
-    console.error(`Exec-site ledger file not found: ${ledger}`)
-    process.exit(2)
+    stderr(`Exec-site ledger file not found: ${ledger}`)
+    return 2
   }
   const ledgerEntries = parseLedger(readFileSync(ledger, 'utf8'))
-  const sites = findExecSites(roots)
+  const sites = findSites(roots)
   const report = buildReport({ ledgerEntries, sites })
   const { total, missing, stale } = report
 
-  console.log(
+  stdout(
     `Exec-site ledger: ${total} site(s) found, ${missing.length} missing, ${stale.length} stale.`
   )
 
@@ -223,29 +247,29 @@ function main() {
   // event name stays a literal below so the registry-drift guard's static
   // scan (render-ci-step-summary-registry-drift.test.mjs) keeps finding it.
   const record = buildSummaryRecord(report)
-  log.summary('exec-sites-ledger-summary', {
+  logger.summary('exec-sites-ledger-summary', {
     level: record.level,
     total: record.total,
     missing: record.missing,
     stale: record.stale,
   })
-  appendStepSummaryTable('Exec-site ledger', summaryTableRows(report), { appendFile: appendFileSync })
+  appendStepSummaryTable('Exec-site ledger', summaryTableRows(report), { env, appendFile })
 
   if (missing.length === 0 && stale.length === 0) {
-    console.log(`All exec sites under ${roots.map(r => relative(REPO_ROOT, r)).join(' ')} are listed in ${relative(REPO_ROOT, ledger)}.`)
+    stdout(`All exec sites under ${roots.map(r => relative(REPO_ROOT, r)).join(' ')} are listed in ${relative(REPO_ROOT, ledger)}.`)
     return 0
   }
   if (missing.length > 0) {
-    console.error(`::error::${missing.length} exec site(s) missing from ${relative(REPO_ROOT, ledger)}:`)
-    for (const s of missing) console.error(`  - ${s.key} (${s.callName})`)
+    stderr(`::error::${missing.length} exec site(s) missing from ${relative(REPO_ROOT, ledger)}:`)
+    for (const s of missing) stderr(`  - ${s.key} (${s.callName})`)
   }
   if (stale.length > 0) {
-    console.error(`::warning::${stale.length} ledger entr(y/ies) no longer match an exec site (moved or deleted):`)
-    for (const e of stale) console.error(`  - ${e.entry}`)
+    stderr(`::warning::${stale.length} ledger entr(y/ies) no longer match an exec site (moved or deleted):`)
+    for (const e of stale) stderr(`  - ${e.entry}`)
   }
-  if (process.env.GITHUB_STEP_SUMMARY) {
-    appendFileSync(
-      process.env.GITHUB_STEP_SUMMARY,
+  if (env.GITHUB_STEP_SUMMARY) {
+    appendFile(
+      env.GITHUB_STEP_SUMMARY,
       [
         '## Exec-site ledger',
         '',
@@ -257,7 +281,7 @@ function main() {
     )
   }
   if (strict && (missing.length > 0 || stale.length > 0)) {
-    console.error(
+    stderr(
       `::error::Exec-site ledger is incomplete (${missing.length} missing, ${stale.length} stale); review the new exec site and its validators, then list it in ${relative(REPO_ROOT, ledger)}.`
     )
     return 1
@@ -265,9 +289,10 @@ function main() {
   return 0
 }
 
-// Run main() only when invoked as a script; skip on import so the
-// behavior tests can exercise parseLedger/findExecSites/buildReport
-// without spawning a process (mirrors ci-test-summary.mjs's seam).
+// Run runCli() only when invoked as a script; skip on import so the
+// behavior tests can exercise parseLedger/findExecSites/buildReport and
+// the runCli wiring without spawning a process (mirrors
+// ci-test-summary.mjs's seam, per #3398).
 if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
-  process.exit(main())
+  process.exit(runCli())
 }
