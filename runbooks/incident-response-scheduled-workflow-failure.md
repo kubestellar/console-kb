@@ -327,8 +327,12 @@ recurrence, check whether the merging PR's own check state was real runs
 or a zero-job hold; the two need different fixes (coverage restoration
 vs. workflow-approval practice for first-time fork PRs).
 
-**Detection** (the only working signal today; the alert's gate cannot see
-push-event failures):
+**Detection** (the manual fallback; the alert's gate could not see
+push-event failures until spec 2 landed 2026-12-05 - a red master push
+run of either test workflow now files a `workflow-failure` issue, with
+cause-A race flashes classified away by the discriminator below and
+cause-B firings treated as signal. The command remains the way to audit
+a window the alert missed, or to triage a firing):
 
 ```bash
 gh run list --repo kubestellar/console-kb --workflow fuzz.yml \
@@ -651,9 +655,18 @@ Notes on the shape (from #3980's folded finding):
 
 ### Spec 2: `Fuzzing`/`Scripts Tests` push-failure watch (from #3980, extended by #4001)
 
-`Fuzzing` and `Scripts Tests` failures on `master` push runs raise no
-`workflow-failure` issue: `Scripts Tests` is missing from the alert's
-watch list entirely, and the gate fires only on
+**Landed 2026-12-05** (the workflow-file half of #4030, applied by a
+workflows-capable lane): `scheduled-workflow-failure-issue.yml` now names
+`Scripts Tests` in its watch list and its failure arm carries the
+event-scoped push arm below, verbatim. The prose that follows describes
+the pre-landing gap and is kept as the record of what this spec closed
+and why the arm is shaped the way it is; the applier notes remain the
+triage guidance for a firing.
+
+Before the arm landed, `Fuzzing` and `Scripts Tests` failures on
+`master` push runs raised no
+`workflow-failure` issue: `Scripts Tests` was missing from the alert's
+watch list entirely, and the gate fired only on
 `event == 'schedule'` or the name-based `Build Mission Index` case, while
 both workflows run `on: push` to `master` with no `paths:` filter. The
 original #3980 finding observed this for `Scripts Tests` during the
