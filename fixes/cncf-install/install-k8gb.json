@@ -16,7 +16,7 @@
       },
       {
         "title": "Install K8GB using Helm",
-        "description": "Install K8GB in a new namespace called 'k8gb' with the specified version.\n```bash\nhelm install k8gb k8gb/k8gb --namespace k8gb --create-namespace --version v0.18.1\n```"
+        "description": "Install K8GB in a new namespace called 'k8gb' with the specified version.\n```bash\nhelm install k8gb k8gb/k8gb --namespace k8gb --create-namespace --version v1.1.0\n```"
       },
       {
         "title": "Verify the installation",
@@ -24,16 +24,16 @@
       },
       {
         "title": "Set up a Global Load Balancer",
-        "description": "Create a sample GSLB resource to manage your services globally. Note: K8gb requires a custom values.yaml with your DNS zone, edge DNS servers, and cluster geo tags configured.\n```bash\nkubectl apply -f - <<EOF\napiVersion: k8gb.absa.oss/v1beta1\nkind: Gslb\nmetadata:\n  name: hello-world-gslb\n  namespace: default\n  annotations:\n    k8gb.io/hostname: \"hello.lb.mycompany.com\"\nspec:\n  resourceRef:\n    apiVersion: v1\n    kind: Service\n    matchLabels:\n      app: hello-world\n  strategy:\n    type: failover\n    primaryGeoTag: \"eu\"\n    dnsTtlSeconds: 30\nEOF\n```"
+        "description": "Create a sample GSLB resource to manage your services globally. Note: K8gb requires a custom values.yaml with your DNS zone, edge DNS servers, and cluster geo tags configured. Chart 1.x serves the Gslb CRD under the 'k8gb.io' API group (it still installs the legacy 'k8gb.absa.oss' group by default via 'k8gb.installLegacyCrds' for existing resources).\n```bash\nkubectl apply -f - <<EOF\napiVersion: k8gb.io/v1beta1\nkind: Gslb\nmetadata:\n  name: hello-world-gslb\n  namespace: default\n  annotations:\n    k8gb.io/hostname: \"hello.lb.mycompany.com\"\nspec:\n  resourceRef:\n    apiVersion: v1\n    kind: Service\n    matchLabels:\n      app: hello-world\n  strategy:\n    type: failover\n    primaryGeoTag: \"eu\"\n    dnsTtlSeconds: 30\nEOF\n```"
       }
     ],
     "resolution": {
       "summary": "A successful installation of K8GB will show the K8GB pods running in the 'k8gb' namespace. You can also verify the GSLB resource is created and configured correctly by checking the status of your services.",
       "codeSnippets": [
         "helm repo add k8gb https://www.k8gb.io\nhelm repo update",
-        "helm install k8gb k8gb/k8gb --namespace k8gb --create-namespace --version v0.18.1",
+        "helm install k8gb k8gb/k8gb --namespace k8gb --create-namespace --version v1.1.0",
         "kubectl get pods -n k8gb",
-        "kubectl apply -f - <<EOF\napiVersion: k8gb.absa.oss/v1beta1\nkind: Gslb\nmetadata:\n  name: hello-world-gslb\n  namespace: default\n  annotations:\n    k8gb.io/hostname: \"hello.lb.mycompany.com\"\nspec:\n  resourceRef:\n    apiVersion: v1\n    kind: Service\n    matchLabels:\n      app: hello-world\n  strategy:\n    type: failover\n    primaryGeoTag: \"eu\"\n    dnsTtlSeconds: 30\n  splitBrainThresholdSeconds: 300\nEOF"
+        "kubectl apply -f - <<EOF\napiVersion: k8gb.io/v1beta1\nkind: Gslb\nmetadata:\n  name: hello-world-gslb\n  namespace: default\n  annotations:\n    k8gb.io/hostname: \"hello.lb.mycompany.com\"\nspec:\n  resourceRef:\n    apiVersion: v1\n    kind: Service\n    matchLabels:\n      app: hello-world\n  strategy:\n    type: failover\n    primaryGeoTag: \"eu\"\n    dnsTtlSeconds: 30\n  splitBrainThresholdSeconds: 300\nEOF"
       ]
     },
     "uninstall": [
@@ -43,13 +43,13 @@
       },
       {
         "title": "Clean up CRDs and namespace",
-        "description": "Delete the CRDs and namespace:\n```bash\nkubectl delete crd gslbs.k8gb.absa.oss dnsendpoints.externaldns.k8s.io\nkubectl delete namespace k8gb\n```"
+        "description": "Delete the CRDs and namespace:\n```bash\nkubectl delete crd gslbs.k8gb.io gslbs.k8gb.absa.oss dnsendpoints.externaldns.k8s.io\nkubectl delete namespace k8gb\n```"
       }
     ],
     "upgrade": [
       {
         "title": "Backup and upgrade",
-        "description": "Back up current values and upgrade:\n```bash\nhelm get values k8gb -n k8gb > k8gb-backup.yaml\nhelm repo update\nhelm upgrade k8gb k8gb/k8gb -n k8gb -f k8gb-backup.yaml\nkubectl get pods -n k8gb\n```"
+        "description": "Check https://github.com/AbsaOSS/k8gb/releases for the latest chart version and substitute it for `<NEW_VERSION>`. Back up current values and upgrade (crossing to 1.x from 0.x moves the Gslb CRD to the 'k8gb.io' group; the chart installs the legacy 'k8gb.absa.oss' group by default, so existing resources keep working while you migrate them):\n```bash\nhelm get values k8gb -n k8gb > k8gb-backup.yaml\nhelm repo update\nhelm upgrade k8gb k8gb/k8gb -n k8gb -f k8gb-backup.yaml --version <NEW_VERSION>\nkubectl get pods -n k8gb\n```"
       }
     ],
     "troubleshooting": [
@@ -96,9 +96,9 @@
       "helm"
     ],
     "maturity": "sandbox",
-    "projectVersion": "v0.18.1",
+    "projectVersion": "v1.1.0",
     "containerImages": [
-      "absaoss/k8gb:v0.18.1"
+      "registry.k8gb.io/k8gb-io/k8gb:v1.1.0"
     ],
     "sourceUrls": {
       "docs": "https://www.k8gb.io",
