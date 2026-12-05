@@ -117,6 +117,7 @@ and run logs returning 404 because no job ever started):
 | 2026-11-09 17:42:57-17:43:00 | `quality/fix-mission-index-falco-3733` (PR #3917) | same four | every `pull_request`-triggered workflow on the same head |
 | 2026-12-04 02:55:46-02:56:24 | `hive/adopt-3936`/`3941`/`3942`/`3943`/`3944`/`3947` (PRs #3954-#3959) | same four, on all six PRs, 24 runs total | every `pull_request`-triggered workflow on all six heads |
 | 2026-12-04 02:55-10:49 (sustained, not a short burst) | every `pull_request_target`-triggered branch pushed in the window: `hive/adopt-3936`-`3947`, `quality/test-llm-env-isolation`, `ops/pr-target-startup-failure-alert`, `scanner/fix-3963`, `scanner/fix-3967-startup-failure-alert`, `outreach/*`, `telemetry/*` | all four, at a sustained elevated rate all morning: 31 PR Verifier, 18 Greetings, 18 AI Fix with Copilot, 28 Copilot PR Automation runs | every `pull_request`-triggered workflow on the same heads, throughout |
+| 2026-12-04 02:55:46 - **still open** at last verification (2026-12-05 06:50 UTC; >72.8h) | the window above never closed: every `pull_request_target`-triggered branch pushed since, including `quality/freshness-audit-runcli-seam`, `ci/4023-gate-summaries`, `architect/scheduled-fleet-inventory-4024`, `chore/4001-remove-dead-solutions-catalog`, `scanner/audit-workflow`, `ops/push-coverage-threshold-gap`, `cncf-mission/cilium-39843-*` | all four, at a 100% failure rate for every `pull_request_target` run of any of them: 250 `startup_failure` runs total (PR Verifier 89, Greetings 51, AI Fix with Copilot 29, Copilot PR Automation 81); the last `pull_request_target` **success** on any of the four was 2026-12-02 06:02:28 (PR Verifier 46821558284, Greetings 46821558811); 46 PRs merged in the window with zero verify feedback | every `pull_request`-triggered workflow on the same heads, throughout; `Greetings` also still succeeds on the `issues` event (29 successes since the window opened, e.g. 2026-12-05 05:06:22, one minute before its next `pull_request_target` failure) |
 
 **Why this is not the #3336 pin-drift class:**
 
@@ -128,19 +129,31 @@ and run logs returning 404 because no job ever started):
   known-good run (2026-12-01 12:32 UTC, hive-opened PR #3951: Greetings
   and PR Verifier both `success` with real jobs) and the failing heads
   of 2026-12-04 (verified per-file blob SHA via the contents API). No
-  repository change is implicated.
-- The same four workflows succeed on `pull_request_target` runs
-  triggered by other actors outside the burst windows (e.g. the
-  2026-12-02 `cncf-mission/argo-14947-*` PR), and `Greetings` succeeds
-  on the `issues` event to this day. The failure tracks the burst
-  window, not the workflow definition.
+  repository change is implicated. **Stronger evidence from the open
+  window**: master's `pr-verifier.yml` itself changed mid-outage
+  (commit `46c4ddfc`, 2026-12-04 04:02:54 UTC, adding
+  `timeout-minutes: 5` to the verify job) and the failures continued
+  identically on both sides of that change (02:55:48-03:59:55 before
+  it, 04:09:24 onward after it). A workflow-file change landing inside
+  the window and changing nothing is direct evidence that the cause is
+  not in this repository's files - it supersedes the Dec-1 blob
+  identity anchor for the current window.
+- During the short 2026-11-09/2026-12-04 burst windows the same four
+  workflows succeeded on `pull_request_target` runs triggered outside
+  those windows (e.g. the 2026-12-02 `cncf-mission/argo-14947-*` PR).
+  **That no longer holds for the open window**: there have been zero
+  `pull_request_target` successes on any of the four since 2026-12-02
+  06:02:28 UTC, while `Greetings` succeeds on the `issues` event to
+  this day (29 successes since the window opened). The failure tracks
+  the event, not the workflow definition - and in the open window it
+  tracks the event totally, not intermittently.
 - Every failed run has `triggering_actor` set, a completed status, zero
   jobs and zero check runs, and no downloadable logs - the workflow was
   rejected before any job was queued, with no error surface other than
   the run's `conclusion`.
 
-**What the bursts have in common** is that each was a short window in
-which multiple PRs were opened or synchronized nearly simultaneously by
+**What the bursts have in common** is that each began as a short window
+in which multiple PRs were opened or synchronized nearly simultaneously by
 automation (the 2026-12-04 window spans six adoption PRs opened within
 40 seconds; the 2026-11-09 windows each follow a rapid branch push plus
 PR open or sync). GitHub Actions rejected the `pull_request_target`
@@ -150,6 +163,13 @@ differs in which token and ref the run uses, so a transient
 control-plane rejection on the privileged side is consistent with all
 observations; nothing in this repository's own files reproduces or
 explains it. Treat the root cause as an external transient until
+evidence narrows it. **But the window does not have to be short**: the
+2026-12-04 window did not close after minutes or hours - it was still
+open past 72 hours (>250 `startup_failure` runs, zero
+`pull_request_target` successes since 2026-12-02, 46 PRs merged with no
+verify check), which this class's original "short window" framing did
+not anticipate. A window this long stops being a transient to wait out
+and becomes an outage to escalate (see the mitigation bound below).
 evidence narrows it.
 
 **Detection** (the `scheduled-workflow-failure-issue.yml` alert's
@@ -175,9 +195,10 @@ SHAs succeeded, you have this incident class, not a repository defect.
 **Impact assessment** - what is actually lost while these runs fail:
 
 - `PR Verifier`: the PR title/body presence check does not run; affected
-  PRs show no `verify` check for that head SHA. Tolerable for the burst
-  duration, but if the window persists, PR hygiene enforcement is
-  silently off.
+  PRs show no `verify` check for that head SHA. Tolerable for a short
+  burst, but if the window persists, PR hygiene enforcement is silently
+  off - and it did persist: the open 2026-12-04 window ran past 72
+  hours with 46 PRs merged and no verify check on any of them.
 - `Greetings`: first-time contributors get no greeting comment. Cosmetic.
 - `AI Fix with Copilot` / `Copilot PR Automation`: both carry `if:`
   gates restricting them to PRs authored by the `Copilot` login, so on
@@ -196,17 +217,30 @@ SHAs succeeded, you have this incident class, not a repository defect.
    the workflow definitions are provably not the cause (see above), and
    an unneeded diff to `.github/workflows/**` carries its own risk.
 2. Confirm the burst is over by checking the next `pull_request_target`
-   run of any of the four workflows after the window ends; in both
-   recorded incidents, runs immediately after the window (and re-runs
+   run of any of the four workflows after the window ends; in the
+   recorded short bursts, runs immediately after the window (and re-runs
    on unaffected branches during the window) succeeded with no change.
+   **Bound this check**: if the window is still open more than a few
+   hours after it starts (the open 2026-12-04 window passed 72h), stop
+   treating it as a transient to wait out - it will not close on its
+   own schedule, and step 4's escalation applies with the window's full
+   run list as evidence.
 3. If a PR's `verify` check is missing on its current head SHA and the
    PR needs it, push any trivial update (or re-run the failed run via
-   `gh run rerun <id>`) once the window has closed.
+   `gh run rerun <id>`) once the window has closed. While the window is
+   open, `gh run rerun` will re-create the same rejection - do not
+   spend attempts on it until a run of any of the four has succeeded
+   again.
 4. If bursts recur at a frequency that materially disrupts PR hygiene,
    record the window in this table and escalate to GitHub support with
    the run IDs - the evidence needed (zero jobs, zero check runs,
    404-on-logs, actor and timestamps) is exactly what this section
-   documents how to collect.
+   documents how to collect. A window that stays open for days meets
+   this bar on its own: the open 2026-12-04 window had 46 PRs merged
+   with no verify feedback, which is a material disruption even though
+   no required check blocks on it (branch protection's required status
+   checks are off; the loss is silent hygiene enforcement, not merge
+   blocking).
 
 ## Incident class: push-triggered `Fuzzing`/`Scripts Tests` failures raise no alert (two causes: the merge-race red flash and the coverage-threshold dip)
 
