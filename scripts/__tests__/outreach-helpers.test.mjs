@@ -69,6 +69,16 @@ describe('generateIssueBody', () => {
     expect(improveUrl).toContain(encodeURIComponent('Improve AI Mission: Istio'))
   })
 
+  it('points the improve-CTA at labels that exist in this repository', () => {
+    const body = generateIssueBody({ name: 'istio' })
+    const match = body.match(/\[📝 Suggest an Improvement →\]\((.*?)\)/)
+    expect(match).not.toBeNull()
+    const improveUrl = match[1]
+    expect(improveUrl).toContain('labels=community,install-missions')
+    expect(improveUrl).not.toContain('ai-mission')
+    expect(improveUrl).not.toContain('community-improvement')
+  })
+
   it('produces a body of substantial minimum length', () => {
     const body = generateIssueBody({ name: 'istio' })
     expect(body.length).toBeGreaterThan(500)
@@ -77,7 +87,14 @@ describe('generateIssueBody', () => {
 
 describe('generateIssueLabels', () => {
   it('returns the expected labels', () => {
-    expect(generateIssueLabels()).toEqual(['ai-mission', 'community', 'installation'])
+    expect(generateIssueLabels()).toEqual(['community', 'install-missions'])
+  })
+
+  it('returns only labels that exist in the console-kb repository', () => {
+    // The improve-CTA and the generated upstream issues pass labels GitHub
+    // silently drops when they do not exist in the target repository; the
+    // pinned set must stay within the repository's real label list.
+    expect(generateIssueLabels()).toEqual(['community', 'install-missions'])
   })
 
   it('returns a fresh array each call (no shared reference)', () => {
@@ -85,6 +102,6 @@ describe('generateIssueLabels', () => {
     const b = generateIssueLabels()
     expect(a).not.toBe(b)
     a.push('mutated')
-    expect(b).toEqual(['ai-mission', 'community', 'installation'])
+    expect(b).toEqual(['community', 'install-missions'])
   })
 })

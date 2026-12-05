@@ -44,7 +44,7 @@ describe('runOutreachGenerator', () => {
     // Logs contain dry-run banner and preview
     expect(logs.some(l => l.includes('Project: argo (argoproj/argo-cd)'))).toBe(true)
     expect(logs.some(l => l.includes('Title: 🤖 AI-Powered Install Mission for Argo'))).toBe(true)
-    expect(logs.some(l => l.includes('Labels: ai-mission, community, installation'))).toBe(true)
+    expect(logs.some(l => l.includes('Labels: community, install-missions'))).toBe(true)
     expect(logs.some(l => l.includes('📊 Summary: 2/2 outreach issues generated'))).toBe(true)
   })
 
@@ -201,7 +201,7 @@ describe('runOutreachGenerator', () => {
     expect(file).toContain('<!-- OUTREACH ISSUE for argo -->')
     expect(file).toContain('<!-- Repo: argoproj/argo-cd -->')
     expect(file).toContain('<!-- Title: 🤖 AI-Powered Install Mission for Argo — Community Feedback Welcome -->')
-    expect(file).toContain('<!-- Labels: ai-mission, community, installation -->')
+    expect(file).toContain('<!-- Labels: community, install-missions -->')
     expect(file).toContain('<!-- To file: gh issue create --repo argoproj/argo-cd')
     expect(file).toContain('## 🚀 AI-Generated Install Mission for Argo')
   })
