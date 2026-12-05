@@ -30,10 +30,9 @@
  * membership), so this file covers only the builder side.
  */
 import { describe, it, expect } from 'vitest'
-import { writeFileSync, readFileSync } from 'node:fs'
+import { writeFileSync, readFileSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { randomUUID } from 'node:crypto'
+import { join, dirname } from 'node:path'
 import {
   buildInstallGenerationSummaryRecord,
   appendGenerationSummaryTable,
@@ -186,9 +185,18 @@ describe('buildPlatformGenerationSummaryRecord', () => {
 })
 
 describe('appendGenerationSummaryTable', () => {
-  function runInstallAppend(record) {
-    const stepSummaryPath = join(tmpdir(), `gen-summary-${randomUUID()}.md`)
+  // Files live inside a private mkdtempSync() directory that is removed
+  // in the finally block — never written directly into os.tmpdir(),
+  // where a predictable name could collide with another process's file.
+  function makeStepSummaryPath() {
+    const dir = mkdtempSync(join(tmpdir(), 'gen-summary-'))
+    const stepSummaryPath = join(dir, 'step-summary.md')
     writeFileSync(stepSummaryPath, '')
+    return stepSummaryPath
+  }
+
+  function runInstallAppend(record) {
+    const stepSummaryPath = makeStepSummaryPath()
     const prev = process.env.GITHUB_STEP_SUMMARY
     process.env.GITHUB_STEP_SUMMARY = stepSummaryPath
     try {
@@ -197,11 +205,12 @@ describe('appendGenerationSummaryTable', () => {
         rows: INSTALL_GENERATION_SUMMARY_ROWS,
         record,
       })
+      return readFileSync(stepSummaryPath, 'utf8')
     } finally {
       if (prev === undefined) delete process.env.GITHUB_STEP_SUMMARY
       else process.env.GITHUB_STEP_SUMMARY = prev
+      rmSync(dirname(stepSummaryPath), { recursive: true, force: true })
     }
-    return readFileSync(stepSummaryPath, 'utf8')
   }
 
   it('appends the two-column markdown table for the install record', () => {
@@ -233,8 +242,7 @@ describe('appendGenerationSummaryTable', () => {
       ],
       1,
     )
-    const stepSummaryPath = join(tmpdir(), `gen-summary-${randomUUID()}.md`)
-    writeFileSync(stepSummaryPath, '')
+    const stepSummaryPath = makeStepSummaryPath()
     const prev = process.env.GITHUB_STEP_SUMMARY
     process.env.GITHUB_STEP_SUMMARY = stepSummaryPath
     try {
@@ -243,14 +251,15 @@ describe('appendGenerationSummaryTable', () => {
         rows: PLATFORM_GENERATION_SUMMARY_ROWS,
         record,
       })
+      const table = readFileSync(stepSummaryPath, 'utf8')
+      expect(table).toContain('| Batch | 1 |')
+      expect(table).toContain('| Platforms processed | 2 |')
+      expect(table).toContain('| Failed | 1 |')
     } finally {
       if (prev === undefined) delete process.env.GITHUB_STEP_SUMMARY
       else process.env.GITHUB_STEP_SUMMARY = prev
+      rmSync(dirname(stepSummaryPath), { recursive: true, force: true })
     }
-    const table = readFileSync(stepSummaryPath, 'utf8')
-    expect(table).toContain('| Batch | 1 |')
-    expect(table).toContain('| Platforms processed | 2 |')
-    expect(table).toContain('| Failed | 1 |')
   })
 
   it('is a no-op when GITHUB_STEP_SUMMARY is unset (local runs)', () => {
