@@ -16,7 +16,7 @@
       },
       {
         "title": "Install the Trivy Operator",
-        "description": "Install the Trivy Operator into a dedicated 'trivy-system' namespace. The chart installs the Operator Deployment plus the CRDs for VulnerabilityReport, ConfigAuditReport, ExposedSecretReport, RbacAssessmentReport, ClusterRbacAssessmentReport, ClusterComplianceReport, ClusterInfraAssessmentReport, ClusterSbomReport, and SbomReport.\n```bash\nhelm install trivy-operator aqua/trivy-operator --version 0.32.1 \\\n  --namespace trivy-system --create-namespace\n```"
+        "description": "Install the Trivy Operator into a dedicated 'trivy-system' namespace. The chart installs the Operator Deployment plus the CRDs for VulnerabilityReport, ConfigAuditReport, ExposedSecretReport, RbacAssessmentReport, ClusterRbacAssessmentReport, ClusterComplianceReport, ClusterInfraAssessmentReport, ClusterSbomReport, and SbomReport.\n```bash\nhelm install trivy-operator aqua/trivy-operator --version 0.38.1 \\\n  --namespace trivy-system --create-namespace\n```"
       },
       {
         "title": "Verify the installation",
@@ -32,15 +32,15 @@
       },
       {
         "title": "Restrict scan scope (recommended for production)",
-        "description": "By default the Operator scans every namespace. On large clusters this can be expensive. Set 'targetNamespaces' to a comma-separated list to scope scanning to specific namespaces, or 'excludeNamespaces' to skip noisy ones (such as kube-system).\n```bash\nhelm upgrade trivy-operator aqua/trivy-operator --version 0.32.1 \\\n  --namespace trivy-system \\\n  --reuse-values \\\n  --set 'trivy.targetNamespaces=default\\,production\\,staging' \\\n  --set 'trivyOperator.excludeNamespaces=kube-system\\,trivy-system'\n```"
+        "description": "By default the Operator scans every namespace. On large clusters this can be expensive. Set 'targetNamespaces' to a comma-separated list to scope scanning to specific namespaces, or 'excludeNamespaces' to skip noisy ones (such as kube-system).\n```bash\nhelm upgrade trivy-operator aqua/trivy-operator --version 0.38.1 \\\n  --namespace trivy-system \\\n  --reuse-values \\\n  --set 'trivy.targetNamespaces=default\\,production\\,staging' \\\n  --set 'trivyOperator.excludeNamespaces=kube-system\\,trivy-system'\n```"
       },
       {
         "title": "Enable the Prometheus metrics endpoint",
-        "description": "The Operator exposes Prometheus metrics on port 8080 of the Operator pod. Enable a ServiceMonitor (Prometheus Operator) or scrape the endpoint directly to track findings count, scan duration, and report freshness.\n```bash\nhelm upgrade trivy-operator aqua/trivy-operator --version 0.32.1 \\\n  --namespace trivy-system \\\n  --reuse-values \\\n  --set 'serviceMonitor.enabled=true'\n```\nFor a quick check via port-forward:\n```bash\nkubectl port-forward -n trivy-system deploy/trivy-operator 8080:8080\ncurl -sS http://127.0.0.1:8080/metrics | grep trivy_image_vulnerabilities | head -5\n```"
+        "description": "The Operator exposes Prometheus metrics on port 8080 of the Operator pod. Enable a ServiceMonitor (Prometheus Operator) or scrape the endpoint directly to track findings count, scan duration, and report freshness.\n```bash\nhelm upgrade trivy-operator aqua/trivy-operator --version 0.38.1 \\\n  --namespace trivy-system \\\n  --reuse-values \\\n  --set 'serviceMonitor.enabled=true'\n```\nFor a quick check via port-forward:\n```bash\nkubectl port-forward -n trivy-system deploy/trivy-operator 8080:8080\ncurl -sS http://127.0.0.1:8080/metrics | grep trivy_image_vulnerabilities | head -5\n```"
       },
       {
         "title": "Configure resource limits",
-        "description": "Set resource limits on the Operator pod and on the scanner job pods that the Operator launches. Scan jobs run downloads-and-runs, so they need ephemeral storage and CPU bursts.\n```bash\nhelm upgrade trivy-operator aqua/trivy-operator --version 0.32.1 \\\n  --namespace trivy-system \\\n  --reuse-values \\\n  --set 'operator.replicas=1' \\\n  --set 'operator.resources.requests.cpu=100m' \\\n  --set 'operator.resources.requests.memory=128Mi' \\\n  --set 'operator.resources.limits.cpu=500m' \\\n  --set 'operator.resources.limits.memory=512Mi' \\\n  --set 'trivy.resources.requests.cpu=100m' \\\n  --set 'trivy.resources.requests.memory=256Mi' \\\n  --set 'trivy.resources.limits.cpu=1' \\\n  --set 'trivy.resources.limits.memory=1Gi'\n```"
+        "description": "Set resource limits on the Operator pod and on the scanner job pods that the Operator launches. Scan jobs run downloads-and-runs, so they need ephemeral storage and CPU bursts.\n```bash\nhelm upgrade trivy-operator aqua/trivy-operator --version 0.38.1 \\\n  --namespace trivy-system \\\n  --reuse-values \\\n  --set 'operator.replicas=1' \\\n  --set 'operator.resources.requests.cpu=100m' \\\n  --set 'operator.resources.requests.memory=128Mi' \\\n  --set 'operator.resources.limits.cpu=500m' \\\n  --set 'operator.resources.limits.memory=512Mi' \\\n  --set 'trivy.resources.requests.cpu=100m' \\\n  --set 'trivy.resources.requests.memory=256Mi' \\\n  --set 'trivy.resources.limits.cpu=1' \\\n  --set 'trivy.resources.limits.memory=1Gi'\n```"
       }
     ],
     "uninstall": [
@@ -68,7 +68,7 @@
       },
       {
         "title": "Upgrade Trivy Operator",
-        "description": "Upgrade the release. Always read the chart CHANGELOG for breaking changes between versions, especially around CRD schema changes that may require a re-scan to populate.\n```bash\nhelm upgrade trivy-operator aqua/trivy-operator --namespace trivy-system --version 0.32.1 --reuse-values\n```"
+        "description": "Check https://github.com/aquasecurity/trivy-operator/releases for the latest chart version and substitute it for `<NEW_VERSION>`. Upgrade the release. Always read the chart CHANGELOG for breaking changes between versions, especially around CRD schema changes that may require a re-scan to populate.\n```bash\nhelm upgrade trivy-operator aqua/trivy-operator --namespace trivy-system --version <NEW_VERSION> --reuse-values\n```"
       },
       {
         "title": "Verify the upgrade",
@@ -102,7 +102,7 @@
       "codeSnippets": [
         "helm repo add aqua https://aquasecurity.github.io/helm-charts/",
         "helm repo update",
-        "helm install trivy-operator aqua/trivy-operator --version 0.32.1 --namespace trivy-system --create-namespace",
+        "helm install trivy-operator aqua/trivy-operator --version 0.38.1 --namespace trivy-system --create-namespace",
         "kubectl get pods --namespace trivy-system",
         "kubectl create namespace trivy-demo",
         "kubectl create deployment vulnerable-nginx --image=nginx:1.18 --namespace trivy-demo",
@@ -137,10 +137,10 @@
     "installMethods": [
       "helm"
     ],
-    "projectVersion": "v0.30.1",
+    "projectVersion": "0.36.1",
     "containerImages": [
-      "ghcr.io/aquasecurity/trivy-operator:0.30.1",
-      "ghcr.io/aquasecurity/trivy:0.59.0"
+      "aquasec/trivy-operator:0.36.1",
+      "aquasec/trivy:0.76.1"
     ],
     "sourceUrls": {
       "docs": "https://aquasecurity.github.io/trivy-operator/",
