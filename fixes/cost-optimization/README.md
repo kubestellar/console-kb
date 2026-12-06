@@ -1,1 +1,5 @@
-# cost optimization Solutions\n\nCommunity-contributed AI mission solutions for cost-optimization scenarios.\n\nSee the [root README](../../README.md) for how to import solutions into KubeStellar Console.
+# cost-optimization Fixes
+
+Community-contributed `kc-mission-v1` fixes for cost-optimization scenarios.
+
+See the [root README](../../README.md) for how to import a fix into KubeStellar Console, and [CONTRIBUTING.md](../../CONTRIBUTING.md) for the submission flow.
