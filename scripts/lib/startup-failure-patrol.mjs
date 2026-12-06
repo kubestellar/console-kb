@@ -46,6 +46,49 @@ export const DEFAULT_LOOKBACK_HOURS = 26
 export const PATROL_EVENT = 'pull_request_target'
 
 /**
+ * The server-side `gh api --jq` projection for one runs page (the tap
+ * #846 shape, #4049).
+ *
+ * Why project at all: the raw page for the 2026-12-04/05 burst was
+ * 1,085,760 bytes for 74 runs, past `execFileSync`'s 1 MiB default
+ * `maxBuffer`, which killed `list-runs` with `spawnSync gh ENOBUFS` on
+ * page 1, before any pagination logic ran, on exactly the burst day the
+ * patrol exists for. Projecting to the four TSV fields the CLI actually
+ * consumes (plus the pagination marker line) keeps the child's stdout
+ * in kilobytes regardless of window size.
+ *
+ * Output contract, one value per line:
+ *   - the pagination marker `# page_runs <n>`, where <n> is the page's
+ *     RAW run count (all `startup_failure` runs the API returned,
+ *     BEFORE the event filter; see hasMorePages);
+ *   - one `@tsv` line per `pull_request_target` run:
+ *     `id\tname\tcreated_at\thead_branch` (the same four fields
+ *     renderRunTsv emits; null names/branches render as empty fields).
+ *
+ * The burst-class event filter lives HERE, server-side, because the
+ * runs-list endpoint has no server-side event filter of its own and the
+ * projected page no longer carries the `event` field client-side; the
+ * lookback window stays client-side (filterRunsToWindow) for the
+ * defense-in-depth reasons documented there.
+ */
+export const RUNS_JQ = `.workflow_runs
+  | (. | length | "# page_runs " + tostring),
+    (map(select(.event == "${PATROL_EVENT}"))
+    | map([(.id | tostring), .name, .created_at, .head_branch // ""] | @tsv)
+    | .[])`
+
+/**
+ * `maxBuffer` for the `gh api` child call, in bytes (#4049).
+ *
+ * 16 MiB: the projection keeps a real page in kilobytes, so this bound
+ * only matters for the degenerate case (a window so large that even the
+ * projected TSV passes the 1 MiB default, tens of thousands of runs),
+ * and it must stay well under the runner's memory budget while leaving
+ * headroom above the ~1 MB raw-page size that broke the 1 MiB default.
+ */
+export const MAX_BUFFER_BYTES = 16 * 1024 * 1024
+
+/**
  * Builds the Actions API runs URL for one page of `startup_failure`
  * runs created after `sinceIso`.
  *
@@ -78,7 +121,7 @@ export function lookbackCutoff(lookbackHours, now = new Date()) {
 }
 
 /**
- * Filters API runs to the burst class and the lookback window.
+ * Filters TSV run lines to the lookback window.
  *
  * Defense in depth: the server-side `created=` window already bounds the
  * pages this sees, but the client-side window re-filter keeps
@@ -86,20 +129,36 @@ export function lookbackCutoff(lookbackHours, now = new Date()) {
  * the runner and the API's created timestamps. Malformed created_at
  * values are skipped, not fatal (a run with no parseable timestamp
  * cannot be shown to be in or out of the window).
- * @param {Array<object>} runs - workflow_run objects from the API
+ *
+ * Takes and returns TSV lines (the RUNS_JQ projection's run lines, or
+ * renderRunTsv output): the burst-class event filter moved server-side
+ * into RUNS_JQ (#4049), so the client-side half of the old filterRuns
+ * is the window check alone. The pagination marker lines a page carries
+ * (`# page_runs <n>`) are passed through untouched so the CLI can strip
+ * them from the stream while this filters the run lines around them.
+ * @param {string} tsv - run lines (and optionally marker lines)
  * @param {number} lookbackHours
  * @param {Date} [now] - overridable for unit tests
- * @returns {Array<object>}
+ * @returns {string} the surviving lines, newline-terminated when
+ *   non-empty; the empty string when no run is in the window
  */
-export function filterRuns(runs, lookbackHours, now = new Date()) {
-  if (!Array.isArray(runs)) return []
+export function filterRunsToWindow(tsv, lookbackHours, now = new Date()) {
+  if (typeof tsv !== 'string' || tsv === '') return ''
   const cutoffMs = now.getTime() - lookbackHours * 3600 * 1000
-  return runs.filter((run) => {
-    if (!run || run.event !== PATROL_EVENT) return false
-    const createdMs = Date.parse(run.created_at)
-    if (!Number.isFinite(createdMs)) return false
-    return createdMs >= cutoffMs
-  })
+  const kept = []
+  for (const line of tsv.split('\n')) {
+    if (line === '') continue
+    if (line.startsWith(PAGE_RUNS_PREFIX)) {
+      kept.push(line)
+      continue
+    }
+    const created_at = line.split('\t')[2] ?? ''
+    const createdMs = Date.parse(created_at)
+    // A run with no parseable timestamp cannot be shown to be in or out
+    // of the window; skipping it is the conservative non-fatal read.
+    if (Number.isFinite(createdMs) && createdMs >= cutoffMs) kept.push(line)
+  }
+  return kept.length === 0 ? '' : kept.join('\n') + '\n'
 }
 
 /**
@@ -246,6 +305,9 @@ export function renderPatrolBody({
   return `${lines.join('\n')}\n`
 }
 
+/** Prefix of the pagination marker line RUNS_JQ emits first per page. */
+export const PAGE_RUNS_PREFIX = '# page_runs '
+
 /**
  * Decides whether pagination should continue after a page.
  *
@@ -265,11 +327,34 @@ export function hasMorePages(pageRawCount) {
 }
 
 /**
- * Extracts the raw run count from one page's API response body.
- * @param {object} pageJson - parsed `{ workflow_runs: [...] }` response
- * @returns {number}
+ * Extracts the raw run count from one page's projected output, whose
+ * first line is RUNS_JQ's `# page_runs <n>` marker (#4049: the page is
+ * no longer a JSON body the CLI parses, so the count travels as the
+ * marker line, the tap #846 contract).
+ * @param {string} pageTsv - the projected page (marker + run lines)
+ * @returns {number} 0 when no marker line is present (a malformed page
+ *   reads as partial, so pagination stops rather than loops)
  */
-export function pageRunCount(pageJson) {
-  if (!pageJson || !Array.isArray(pageJson.workflow_runs)) return 0
-  return pageJson.workflow_runs.length
+export function pageRunCount(pageTsv) {
+  if (typeof pageTsv !== 'string') return 0
+  const firstLine = pageTsv.split('\n')[0] ?? ''
+  if (!firstLine.startsWith(PAGE_RUNS_PREFIX)) return 0
+  const n = Number(firstLine.slice(PAGE_RUNS_PREFIX.length))
+  return Number.isFinite(n) ? n : 0
+}
+
+/**
+ * Strips the pagination marker lines from projected page output,
+ * leaving only the run TSV lines (#4049: markers are pagination
+ * bookkeeping between fetchPage and the window filter, never part of
+ * the list-runs contract or the patrol-body pipe).
+ * @param {string} pageTsv
+ * @returns {string}
+ */
+export function stripPageMarkers(pageTsv) {
+  if (typeof pageTsv !== 'string' || pageTsv === '') return ''
+  return pageTsv
+    .split('\n')
+    .filter((line) => line !== '' && !line.startsWith(PAGE_RUNS_PREFIX))
+    .join('\n')
 }
