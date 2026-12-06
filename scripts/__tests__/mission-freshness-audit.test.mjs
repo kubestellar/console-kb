@@ -54,6 +54,19 @@ describe('compareVersions', () => {
   it('reports behind-prerelease when latest is a prerelease', () => {
     expect(compareVersions('1.19.1', '1.21.0-pre.5')).toBe('behind-prerelease')
   })
+  it('reports behind-prerelease when the prerelease minor is two digits (tuple compare, not string)', () => {
+    // Regression: `p >= l` on the [major, minor, patch] arrays coerced them
+    // to comma-joined strings, so '1,2,0' >= '1,10,0' was true and a pin
+    // behind a two-digit-minor prerelease read as current (#4042).
+    expect(compareVersions('1.2.0', '1.10.0-beta')).toBe('behind-prerelease')
+    expect(compareVersions('2.0.0', '10.0.0-rc1')).toBe('behind-prerelease')
+    expect(compareVersions('1.2', '1.2.10-rc.1')).toBe('behind-prerelease')
+  })
+  it('still reports current for an equal or newer pin against a prerelease latest', () => {
+    expect(compareVersions('1.10.0', '1.10.0-beta')).toBe('current')
+    expect(compareVersions('1.2.0', '1.2.0-alpha')).toBe('current')
+    expect(compareVersions('1.2.1', '1.2.0-beta')).toBe('current')
+  })
   it('returns unknown for unparseable inputs', () => {
     expect(compareVersions('flag', '1.0.0')).toBe('unknown')
   })
