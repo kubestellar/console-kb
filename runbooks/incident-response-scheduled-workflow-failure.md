@@ -117,6 +117,7 @@ and run logs returning 404 because no job ever started):
 | 2026-11-09 17:42:57-17:43:00 | `quality/fix-mission-index-falco-3733` (PR #3917) | same four | every `pull_request`-triggered workflow on the same head |
 | 2026-12-04 02:55:46-02:56:24 | `hive/adopt-3936`/`3941`/`3942`/`3943`/`3944`/`3947` (PRs #3954-#3959) | same four, on all six PRs, 24 runs total | every `pull_request`-triggered workflow on all six heads |
 | 2026-12-04 02:55-10:49 (sustained, not a short burst) | every `pull_request_target`-triggered branch pushed in the window: `hive/adopt-3936`-`3947`, `quality/test-llm-env-isolation`, `ops/pr-target-startup-failure-alert`, `scanner/fix-3963`, `scanner/fix-3967-startup-failure-alert`, `outreach/*`, `telemetry/*` | all four, at a sustained elevated rate all morning: 31 PR Verifier, 18 Greetings, 18 AI Fix with Copilot, 28 Copilot PR Automation runs | every `pull_request`-triggered workflow on the same heads, throughout |
+| 2026-12-04 02:55:46 - **still open** at last verification (2026-12-06 06:53 UTC; window 52.0h, and 96.9h since the last `pull_request_target` success on any of the four - two different clocks, do not conflate them: the 72.8h this row first recorded was the second, not the first) | the window above never closed: every `pull_request_target`-triggered branch pushed since, including `quality/freshness-audit-runcli-seam`, `ci/4023-gate-summaries`, `architect/scheduled-fleet-inventory-4024`, `chore/4001-remove-dead-solutions-catalog`, `scanner/audit-workflow`, `ops/push-coverage-threshold-gap`, `telemetry/coverage-record-cause-b`, `telemetry/generator-run-summaries`, `cncf-mission/cilium-39843-*`, `cncf-mission/karmada-4969-*`, `guide/docs-contributing-generation-report-4003`, `sec/*`, `quality/cover-reexport-shims`, `outreach/readme-fix-format` | all four, at a 100% failure rate for every `pull_request_target` run of any of them: 327 `startup_failure` runs total (PR Verifier 115, Greetings 57, AI Fix with Copilot 57, Copilot PR Automation 98; 250 at the 06:50 UTC verification this row first recorded, 282 at the 17:20 UTC one, 299 at the 01:48 UTC one, 313 at the 05:31 UTC one); the last `pull_request_target` **success** on any of the four was 2026-12-02 06:02:28 (PR Verifier 46821558284, Greetings 46821558811); 48 PRs merged in the window with zero verify feedback | every `pull_request`-triggered workflow on the same heads, throughout; `Greetings` also still succeeds on the `issues` event (31 successes since the window opened, e.g. 2026-12-06 02:42:03, one minute before the window's newest `pull_request_target` failure on that workflow at 02:43:26; newest failure overall: PR Verifier 47619736238 at 2026-12-06 06:48:19, same zero-jobs/404-logs signature) |
 
 **Why this is not the #3336 pin-drift class:**
 
@@ -128,19 +129,31 @@ and run logs returning 404 because no job ever started):
   known-good run (2026-12-01 12:32 UTC, hive-opened PR #3951: Greetings
   and PR Verifier both `success` with real jobs) and the failing heads
   of 2026-12-04 (verified per-file blob SHA via the contents API). No
-  repository change is implicated.
-- The same four workflows succeed on `pull_request_target` runs
-  triggered by other actors outside the burst windows (e.g. the
-  2026-12-02 `cncf-mission/argo-14947-*` PR), and `Greetings` succeeds
-  on the `issues` event to this day. The failure tracks the burst
-  window, not the workflow definition.
+  repository change is implicated. **Stronger evidence from the open
+  window**: master's `pr-verifier.yml` itself changed mid-outage
+  (commit `46c4ddfc`, 2026-12-04 04:02:54 UTC, adding
+  `timeout-minutes: 5` to the verify job) and the failures continued
+  identically on both sides of that change (02:55:48-03:59:55 before
+  it, 04:09:24 onward after it). A workflow-file change landing inside
+  the window and changing nothing is direct evidence that the cause is
+  not in this repository's files - it supersedes the Dec-1 blob
+  identity anchor for the current window.
+- During the short 2026-11-09/2026-12-04 burst windows the same four
+  workflows succeeded on `pull_request_target` runs triggered outside
+  those windows (e.g. the 2026-12-02 `cncf-mission/argo-14947-*` PR).
+  **That no longer holds for the open window**: there have been zero
+  `pull_request_target` successes on any of the four since 2026-12-02
+  06:02:28 UTC, while `Greetings` succeeds on the `issues` event to
+  this day (29 successes since the window opened). The failure tracks
+  the event, not the workflow definition - and in the open window it
+  tracks the event totally, not intermittently.
 - Every failed run has `triggering_actor` set, a completed status, zero
   jobs and zero check runs, and no downloadable logs - the workflow was
   rejected before any job was queued, with no error surface other than
   the run's `conclusion`.
 
-**What the bursts have in common** is that each was a short window in
-which multiple PRs were opened or synchronized nearly simultaneously by
+**What the bursts have in common** is that each began as a short window
+in which multiple PRs were opened or synchronized nearly simultaneously by
 automation (the 2026-12-04 window spans six adoption PRs opened within
 40 seconds; the 2026-11-09 windows each follow a rapid branch push plus
 PR open or sync). GitHub Actions rejected the `pull_request_target`
@@ -150,7 +163,14 @@ differs in which token and ref the run uses, so a transient
 control-plane rejection on the privileged side is consistent with all
 observations; nothing in this repository's own files reproduces or
 explains it. Treat the root cause as an external transient until
-evidence narrows it.
+evidence narrows it. **But the window does not have to be short**: the
+2026-12-04 window did not close after minutes or hours - at its last
+verification (2026-12-06 06:53 UTC) it had been open 52.0 hours with
+327 `startup_failure` runs, zero `pull_request_target` successes since
+2026-12-02, and 48 PRs merged with no verify check, which this class's
+original "short window" framing did not anticipate. A window this long
+stops being a transient to wait out and becomes an outage to escalate
+(see the mitigation bound below).
 
 **Detection** (the `scheduled-workflow-failure-issue.yml` alert's
 `startup_failure` arm cannot see these runs - GitHub does not start a
@@ -175,9 +195,10 @@ SHAs succeeded, you have this incident class, not a repository defect.
 **Impact assessment** - what is actually lost while these runs fail:
 
 - `PR Verifier`: the PR title/body presence check does not run; affected
-  PRs show no `verify` check for that head SHA. Tolerable for the burst
-  duration, but if the window persists, PR hygiene enforcement is
-  silently off.
+  PRs show no `verify` check for that head SHA. Tolerable for a short
+  burst, but if the window persists, PR hygiene enforcement is silently
+  off - and it did persist: the open 2026-12-04 window ran past 52
+  hours with 48 PRs merged and no verify check on any of them.
 - `Greetings`: first-time contributors get no greeting comment. Cosmetic.
 - `AI Fix with Copilot` / `Copilot PR Automation`: both carry `if:`
   gates restricting them to PRs authored by the `Copilot` login, so on
@@ -196,19 +217,34 @@ SHAs succeeded, you have this incident class, not a repository defect.
    the workflow definitions are provably not the cause (see above), and
    an unneeded diff to `.github/workflows/**` carries its own risk.
 2. Confirm the burst is over by checking the next `pull_request_target`
-   run of any of the four workflows after the window ends; in both
-   recorded incidents, runs immediately after the window (and re-runs
+   run of any of the four workflows after the window ends; in the
+   recorded short bursts, runs immediately after the window (and re-runs
    on unaffected branches during the window) succeeded with no change.
+   **Bound this check**: if the window is still open more than a few
+   hours after it starts (the open 2026-12-04 window passed 52h), stop
+   treating it as a transient to wait out - it will not close on its
+   own schedule, and step 4's escalation applies with the window's full
+   run list as evidence.
 3. If a PR's `verify` check is missing on its current head SHA and the
    PR needs it, push any trivial update (or re-run the failed run via
-   `gh run rerun <id>`) once the window has closed.
+   `gh run rerun <id>`) once the window has closed. While the window is
+   open, `gh run rerun` will re-create the same rejection - do not
+   spend attempts on it until a run of any of the four has succeeded
+   again.
 4. If bursts recur at a frequency that materially disrupts PR hygiene,
    record the window in this table and escalate to GitHub support with
    the run IDs - the evidence needed (zero jobs, zero check runs,
    404-on-logs, actor and timestamps) is exactly what this section
-   documents how to collect.
+   documents how to collect. A window that stays open for days meets
+   this bar on its own: the open 2026-12-04 window had 48 PRs merged
+   with no verify feedback, which is a material disruption even though
+   no required check blocks on it (branch protection's required status
+   checks are off; the loss is silent hygiene enforcement, not merge
+   blocking).
 
-## Incident class: push-triggered `Fuzzing`/`Scripts Tests` failures raise no alert (the merge-race red flash)
+## Incident class: push-triggered `Fuzzing`/`Scripts Tests` failures raise no alert (three causes: the merge-race red flash, the coverage-threshold dip, and the exec-site ledger line drift)
+
+### Cause A: the merge-race red flash
 
 A mission merge that adds a `fixes/**/*.json` file lands on `master`
 without a regenerated `fixes/index.json`: the merge commit itself does not
@@ -226,38 +262,128 @@ no later push run turns that SHA green: the merge commit's `Fuzzing` and
 `Scripts Tests` runs stay red forever while the very next push run (on a
 tree that includes the regenerated index) is green.
 
+### Cause B: a coverage-threshold dip (first seen 2026-12-05, NOT a race)
+
+The same two workflows fail the same `npm test` step for a second,
+unrelated reason: `scripts/vitest.config.mjs`'s global coverage
+thresholds. Any merge that lowers the suite's aggregate branch coverage
+below 84% reddens both workflows on the merge commit, deterministically,
+even though no mission file and no index is involved. The first verified
+instance is PR #4022 (the `solutions/` catalog removal): deleting eight
+`MALICIOUS_ALLOWLIST` entries and the 48-line
+`scan-pr-solutions-baseline.test.mjs` that exercised them dropped the
+branch ratio from 84.11% (merge `d202e47e`, green) to 83.97%, and all
+four push runs on the next two master merges failed the vitest gate with
+`ERROR: Coverage for branches (83.97%) does not meet global threshold
+(84%)`. The PR's own checks never ran (see the detection note below), so
+nothing caught the dip before it reached `master`. The third merge
+(`65f7b7a8`, PR #4024's in-process test additions) lifted the ratio back
+to 84.07% and the next push runs went green - a self-heal by luck of
+merge order, not by design, and one that leaves the master margin above
+the floor at 0.07 points.
+
+### Cause C: exec-site ledger line drift racing a gate's own landing (first seen 2026-12-05, NOT a race, NOT a coverage issue)
+
+The same two workflows can fail for a third reason with a different
+signature: `.github/exec-sites.txt` pins every reviewed subprocess call
+site to an exact `file:line` position, and any merge that inserts lines
+above a ledgered site moves it without touching the site itself. The
+`check-exec-sites-ledger` ratchet (unit tests plus the
+`scripts/ exec-site ledger` job) then reports the moved site as missing
+and the old line as stale, reddening both test workflows on the merge
+commit. The first verified instance raced the gate's own introduction:
+PR [#4011](https://github.com/kubestellar/console-kb/pull/4011) (the
+ledger gate) merged at 2026-12-05T00:40:13Z, and PR
+[#4016](https://github.com/kubestellar/console-kb/pull/4016) merged two
+minutes later at 00:42:11Z with `validateProbeUrl` inserted above both
+`execFileSync` sites in `scripts/mission-content-validation.mjs`, moving
+them from lines 162/206 to 200/244. #4016's branch predated #4011, so
+its PR CI ran at 00:15:28Z against a base with no ledger gate and was
+green; the drift surfaced only on the post-merge push run
+(`Scripts Tests` 47456284809 and `Fuzzing` 47456284840 on merge
+`f57bec50`, both failing at 00:42:56Z, alongside the
+`scripts/ exec-site ledger` job's own failure). Master stayed red for 44
+minutes until the 01:26:16Z push on `821f07a` (PR #4015 carrying the
+re-pin) went green; #4017 carried the same fix. Recorded at the time
+only in closed issue #4018 and the fix PR bodies - not in this runbook's
+incident class, which is why this row exists now.
+
+**Why cause C is neither cause A nor cause B**: no mission file and no
+index change is involved (not A), the aggregate coverage ratios are
+healthy (not B), and every test passes except the two ledger ratchets
+(2,466 of 2,469 in the first instance, the one expected fail aside). The
+race discriminator is irrelevant (no orphans) and the coverage floor is
+irrelevant (no `ERROR: Coverage` line). The distinguishing log lines are
+the ledger assertions: `expected [ { …(2) }, { …(2) } ] to deeply equal []`
+naming `scripts/<file>:<line>` keys, or the job-level
+`scripts/ exec-site ledger` reporting `N missing, N stale`.
+
+**Why cause C can bypass PR CI entirely**: a PR is only tested against
+the workflows its branch contains. When a gate lands on master after a
+branch's checks ran (two minutes, in the first instance), the branch's
+green state says nothing about the merged tree, and nothing re-runs the
+PR's checks against the new base before the merge. The same shape as
+cause B's first-time-fork hold, with the opposite mechanism: there the
+checks never ran at all, here they ran against a base that lacked the
+gate that would have caught the change. Any PR that moves lines above a
+ledgered exec site after a rebase gap carries this risk; the
+`--strict` ledger run (`cd scripts && node check-exec-sites-ledger.mjs
+--strict`) is the pre-push check that catches it in seconds.
+
 **The alert does not see any of this.** `scheduled-workflow-failure-issue.yml`'s
 gate fires on `conclusion == 'failure'` only when
 `event == 'schedule'` or the name-based `Build Mission Index` case applies;
-a push-triggered `Fuzzing`/`Scripts Tests` failure matches neither arm. The
-contrast is the same workflow failing on its daily schedule, which pages
-within minutes (#3905, 2026-11-06). Verified instances (all with
-`event: push` on the merge commit, all silent, all self-healed on the next
-push):
+a push-triggered `Fuzzing`/`Scripts Tests` failure matches any cause's
+runs identically. The contrast is the same workflow failing on its daily
+schedule, which pages within minutes (#3905, 2026-11-06). Verified instances
+(all with `event: push` on the merge commit, all silent, all self-healed on
+the next push):
 
 | Date (UTC) | Failed push runs | Failing invariant | Orphaned mission file(s) | Self-heal |
 |------------|------------------|-------------------|--------------------------|-----------|
-| 2026-11-08 01:50 | Fuzzing 42436009787 (run 20b538b0, PR #3906) | orphan-index | `openyurt-2559-...` | auto-index commit, next push green |
-| 2026-11-09 16:39 | Fuzzing 42657060621 (run b02923b5, PR #3912) | orphan-index | `falco-0-42-1-...` | same |
-| 2026-11-10 06:57 | Fuzzing 42771970250 (run d140fcd1, PR #3923) | orphan-index | `litellm-...-oauth-accounts-...` | same |
-| 2026-11-10 20:33 | Fuzzing 42896397569 (run e601c07f, PR #3926) | orphan-index | `open-policy-agent-opa-...-tls-...` | same |
-| 2026-11-11 06:54 | Fuzzing 42975653598 (run 51c7f397, PR #3931) | orphan-index | `headlamp-3979-...` | same |
-| 2026-12-04 03:39-03:40 | Fuzzing 47260819090 + 47260942071 (merges of #3956/#3957) | orphan-index | `argo-workflows-5037-ui-dark-mode.json`; `keycloak-55293-...` | auto-index commits 58594897..41aad602, next push green |
-| 2026-12-04 09:15-09:19 | Fuzzing 47304791351 + 47304958502 + 47305417340 (merges of #3955/#3974/#3954) | orphan-index (2 runs); slo generated-count split (1 run, pre-#3982 scoping) | `containerd-14485-...`; kyverno orphan; `1,702` vs `1,703` pin | same |
-| 2026-12-04 19:38 | Fuzzing 47410367160 + Scripts Tests 47410367167 (merge 9005acb, PR #3994) | orphan-index | `argo-14947-server-side-pagination-to-make-argocd-ui-a-rocket.json` | auto-index commit 0b33c82 at 19:38:24Z (13s after merge), next push run 47410703489 green |
+| 2026-11-08 01:50 | Fuzzing 42436009787 (run 20b538b0, PR #3906) | orphan-index (cause A) | `openyurt-2559-...` | auto-index commit, next push green |
+| 2026-11-09 16:39 | Fuzzing 42657060621 (run b02923b5, PR #3912) | orphan-index (cause A) | `falco-0-42-1-...` | same |
+| 2026-11-10 06:57 | Fuzzing 42771970250 (run d140fcd1, PR #3923) | orphan-index (cause A) | `litellm-...-oauth-accounts-...` | same |
+| 2026-11-10 20:33 | Fuzzing 42896397569 (run e601c07f, PR #3926) | orphan-index (cause A) | `open-policy-agent-opa-...-tls-...` | same |
+| 2026-11-11 06:54 | Fuzzing 42975653598 (run 51c7f397, PR #3931) | orphan-index (cause A) | `headlamp-3979-...` | same |
+| 2026-12-04 03:39-03:40 | Fuzzing 47260819090 + 47260942071 (merges of #3956/#3957) | orphan-index (cause A) | `argo-workflows-5037-ui-dark-mode.json`; `keycloak-55293-...` | auto-index commits 58594897..41aad602, next push green |
+| 2026-12-04 09:15-09:19 | Fuzzing 47304791351 + 47304958502 + 47305417340 (merges of #3955/#3974/#3954) | orphan-index (cause A, 2 runs); slo generated-count split (1 run, pre-#3982 scoping) | `containerd-14485-...`; kyverno orphan; `1,702` vs `1,703` pin | same |
+| 2026-12-04 19:38 | Fuzzing 47410367160 + Scripts Tests 47410367167 (merge 9005acb, PR #3994) | orphan-index (cause A) | `argo-14947-server-side-pagination-to-make-argocd-ui-a-rocket.json` | auto-index commit 0b33c82 at 19:38:24Z (13s after merge), next push run 47410703489 green |
+| 2026-12-05 04:22 | Fuzzing 47478282436 + Scripts Tests 47478282443 (merge 0d5e70fc, PR #4022) | coverage threshold: branches 83.97% vs 84% (cause B; no orphan, no index change) | none | next merge 65f7b7a8 lifted branches to 84.07%, next push runs green |
+| 2026-12-05 04:23 | Fuzzing 47478371665 + Scripts Tests 47478371686 (merge 3b1b9543, PR #4028) | same coverage-threshold failure, same 83.97% (cause B) | none | same |
+| 2026-12-05 00:42 | Fuzzing 47456284840 + Scripts Tests 47456284809 (merge f57bec50, PR #4016; `scripts/ exec-site ledger` job also failed) | exec-site ledger line drift: mission-content-validation.mjs 162/206 -> 200/244 (cause C; no orphan, no index change, coverage healthy, 2,466 of 2,469 tests passing) | none | PRs #4017/#4015 re-pinned the ledger lines; next green push 47461331044 on 821f07a at 01:26:16Z (44 minutes red) |
 
-Every one of the `Fuzzing` runs above failed in its "Run scanner regression
+Every cause-A `Fuzzing` run above failed in its "Run scanner regression
 test suite" step (`npm test`), the `runbook-catalog-invariants` orphan
 assertion naming the just-merged mission file, and the corresponding
 `Scripts Tests` push run on the same SHA failed identically where one
-exists in the record.
+exists in the record. The two cause-B rows failed the same step at the
+vitest global coverage gate instead (`ERROR: Coverage for branches
+(83.97%) does not meet global threshold (84%)`), with all 2,467 tests
+passing and the full coverage table printed in the log - the suite is
+healthy, the aggregate ratio is not. The cause-C row failed the two
+ledger ratchet tests (`check-exec-sites-ledger.test.mjs`'s real-tree
+assertions) plus the `scripts/ exec-site ledger` job, with the ledger's
+own `2 missing, 2 stale` report as the discriminator - the suite is
+healthy and the ledger was never wrong about what runs at the sites,
+only the pinned line numbers went stale.
 
-**Why this is a race, not a content regression**: the auto-index commit
+**Why cause A is a race, not a content regression**: the auto-index commit
 lands seconds after the merge and contains exactly the missing index
 entries; the next push run on that tree is green. The red merge-commit run
 is the visible cost, the silent-alert part is the coverage gap.
 
-**Fixed (the false-red half)**: `runbook-catalog-invariants.test.mjs`'s
+**Why cause B is not cause A**: no mission file and no index change is
+involved; the merge itself (deleting tested code and its tests) moved the
+aggregate ratio below the floor. The race discriminator in
+`runbook-catalog-invariants.test.mjs` is irrelevant here - there are no
+orphans to classify. The fix is either restoring the lost coverage or
+deliberately re-baselining the threshold (`scripts/vitest.config.mjs`'s own
+"Ratchet upward in follow-up PRs" comment is the standing convention),
+carried by the same PR that lowers the ratio, so the PR's own `Scripts
+Tests` check fails before the merge instead of master's push run after it.
+
+**Fixed (the false-red half of cause A)**: `runbook-catalog-invariants.test.mjs`'s
 orphan invariant now distinguishes the race from real staleness before
 failing. When orphans exist on a push run, it rebuilds the index in memory
 from the same tree (`computeIndex()` exported by
@@ -269,10 +395,53 @@ dropped entries, an unparseable new file) still fails as before. This
 removes the guaranteed red flash on every mission merge without weakening
 the invariant's real coverage; the alert-gap half (the runs still being
 red on the merge commit is invisible either way) is the workflow-file
-spec below.
+spec below. Cause B has no code half to fix: it is a real gate doing its
+job at the wrong point in the pipeline (post-merge on master rather than
+pre-merge on the PR), which is what the alert-gap spec below exists to
+surface. Cause C has no code half either, for the same reason: the
+ledger's line pinning is the enforcement working as designed (a moved
+site SHOULD fail CI until a maintainer re-reviews it); the defect is that
+a branch can go green against a base that lacks the gate, so the
+enforcement first runs post-merge on the merge commit. The alert-gap spec
+below is what turns that first firing into a signal instead of 44 silent
+minutes.
 
-**Detection** (the only working signal today; the alert's gate cannot see
-push-event failures):
+**Why the PR's own checks did not catch cause B (the 2026-12-05
+instance)**: PR #4022's five `pull_request` runs (Scripts Tests 47473752679,
+Fuzzing 47473752744, Copilot DCO 47473753245, Lint Workflows 47473752642,
+CodeQL 47473752542) sat for 50 minutes with zero jobs created and no
+check runs, concluding `failure` at 04:22:12Z - one second after the
+merge. The PR was the author's first from a fork, where GitHub holds
+workflow runs pending maintainer approval; approving the PR is a separate
+action from approving its workflows. The PR merged on maintainer approval
+(whose body records "Approval requirements bypassed by maintainer") while
+the runs were still unapproved, so the branch never had a red
+`Scripts Tests` check visible to the reviewer. When triaging a cause-B
+recurrence, check whether the merging PR's own check state was real runs
+or a zero-job hold; the two need different fixes (coverage restoration
+vs. workflow-approval practice for first-time fork PRs).
+
+**Why the PR's own checks did not catch cause C (the 2026-12-05
+instance)**: PR #4016's `pull_request` runs were genuinely green - they
+ran at 00:15:28Z against the branch's base `1b516b9`, which predated the
+ledger gate by 25 minutes (#4011 merged at 00:40:13Z), so its
+`Scripts Tests` run had no `exec-sites-ledger` job and its vitest suite
+had no `check-exec-sites-ledger.test.mjs` (180 test files on the branch
+vs 181 after the gate landed). Nothing re-ran the PR's checks against the
+post-gate base before the merge at 00:42:11Z. The mechanism is the
+mirror image of cause B's: there the checks never ran at all, here they
+ran against a base that lacked the gate that would have caught the
+change. When triaging a cause-C recurrence, compare the merging PR's
+green check timestamps against the gate's merge time on master; a green
+run that predates the gate it needed is this mechanism, and the fix is
+the ledger re-pin, not the PR.
+
+**Detection** (the manual fallback; the alert's gate could not see
+push-event failures until spec 2 landed 2026-12-05 - a red master push
+run of either test workflow now files a `workflow-failure` issue, with
+cause-A race flashes classified away by the discriminator below and
+cause-B firings treated as signal. The command remains the way to audit
+a window the alert missed, or to triage a firing):
 
 ```bash
 gh run list --repo kubestellar/console-kb --workflow fuzz.yml \
@@ -281,23 +450,60 @@ gh run list --repo kubestellar/console-kb --workflow scripts-tests.yml \
   --event push --limit 20 --json conclusion,headSha,createdAt,databaseId
 ```
 
-Treat any `failure` on a merge commit whose next-push successor is green,
-and whose log names an orphaned mission file, as this class (benign after
-the false-red fix above). A `failure` that persists on the successor run
-is a real regression in the suite, not this class.
+Triage any push `failure` by its log, not by its position in the table:
+
+- If the log names an orphaned mission file in the
+  `runbook-catalog-invariants` orphan assertion, it is cause A (benign
+  after the false-red fix above); confirm the next-push successor run is
+  green.
+- If the log ends with `ERROR: Coverage for <metric> (...) does not meet
+  global threshold`, it is cause B: read the `All files` row for the
+  failing metric, compare against `scripts/vitest.config.mjs`'s
+  thresholds, and either restore coverage or re-baseline the threshold in
+  the next PR. A `failure` that persists on the successor run is a real
+  regression in the suite, not this class.
+- If the log shows the `check-exec-sites-ledger` assertions failing (an
+  `expected [ ... ] to deeply equal []` naming `scripts/<file>:<line>`
+  keys, or the `scripts/ exec-site ledger` job reporting `N missing, N
+  stale`), it is cause C: a merge moved a ledgered exec site's line.
+  Re-pin the entry in `.github/exec-sites.txt` to the site's current line
+  (run `cd scripts && node check-exec-sites-ledger.mjs --strict` to list
+  every drift) and keep or strengthen the `validator-refs` annotation -
+  the site's guards did not change, only its position.
 
 **Immediate mitigation**:
 
 1. Confirm the auto-index commit landed for the failing merge (it lands
    within seconds under normal conditions; `Build Mission Index` failures
    page via the name-based alert arm, so its absence has its own signal).
+   Cause A only.
 2. Confirm the next push run on the successor commit is green. Nothing
-   else to do for this class.
+   else to do for cause A. For cause B, a green successor means a later
+   merge re-lifted the ratio; the margin data below still applies.
 3. If a red merge-commit run blocks something downstream (a required
    check pinned to that SHA), re-run it after the auto-index commit lands
    (`gh run rerun <id>`); the tree the run checks out is the merge commit,
    so only the rerun-after-fix path applies. The invariants fix above
-   makes this unnecessary going forward.
+   makes this unnecessary going forward for cause A.
+4. Cause B: compute the current margin before merging any PR that deletes
+   tests or tested code (`cd scripts && npm test` prints the four
+   percentages; the thresholds are in `scripts/vitest.config.mjs`). At
+   2026-12-05 the master branch margin was 0.07 points (84.07% measured
+   against the 84% floor), so a PR removing a handful of covered branches
+   can silently cross it. If master is already red from cause B, the
+   fastest repair is a follow-up PR that either restores the deleted
+   coverage or re-baselines the threshold with the maintainer's consent.
+5. Cause C: before merging any PR that edits a file listed in
+   `.github/exec-sites.txt` (or that inserts lines above a listed site),
+   run `cd scripts && node check-exec-sites-ledger.mjs --strict` on the
+   rebased tree - it is seconds and reports every moved site. When a
+   branch has sat open while master moved (especially after a gate landed
+   or a large refactor merged), the rebase gap is exactly what the first
+   instance exploited: the gate can be two minutes old and still miss the
+   PR that needed it. If master is already red from cause C, the repair
+   is the two-line re-pin (see the cause-C row's self-heal column; both
+   #4017 and #4015 carried the identical fix, and whichever merges first
+   wins the race).
 
 ## Symptoms
 
@@ -577,17 +783,34 @@ Notes on the shape (from #3980's folded finding):
 
 ### Spec 2: `Fuzzing`/`Scripts Tests` push-failure watch (from #3980, extended by #4001)
 
-`Fuzzing` and `Scripts Tests` failures on `master` push runs raise no
-`workflow-failure` issue: `Scripts Tests` is missing from the alert's
-watch list entirely, and the gate fires only on
+**Landed 2026-12-05** (the workflow-file half of #4030, applied by a
+workflows-capable lane): `scheduled-workflow-failure-issue.yml` now names
+`Scripts Tests` in its watch list and its failure arm carries the
+event-scoped push arm below, verbatim. The prose that follows describes
+the pre-landing gap and is kept as the record of what this spec closed
+and why the arm is shaped the way it is; the applier notes remain the
+triage guidance for a firing.
+
+Before the arm landed, `Fuzzing` and `Scripts Tests` failures on
+`master` push runs raised no
+`workflow-failure` issue: `Scripts Tests` was missing from the alert's
+watch list entirely, and the gate fired only on
 `event == 'schedule'` or the name-based `Build Mission Index` case, while
 both workflows run `on: push` to `master` with no `paths:` filter. The
 original #3980 finding observed this for `Scripts Tests` during the
 2026-12-04 morning red window; the 2026-12-04 19:38Z instance (Fuzzing
 run 47410367160 and Scripts Tests run 47410367167 on merge `9005acb`,
 both failing the orphan-index invariant, both silent) plus the
-incident-class section above confirm it for `Fuzzing` too, with eleven
-verified silent instances since 2026-11-08. Two edits in
+incident-class section above confirm it for `Fuzzing` too, with
+seventeen verified silent push failures since 2026-11-08 across three
+causes (eleven cause-A race runs through 2026-12-04, then the four
+cause-B coverage-threshold runs of 2026-12-05, which are NOT
+self-limited to the race class: the coverage-threshold cause recurs
+whenever a merge lowers the aggregate ratio below the floor, and the
+2026-12-05 instance reached `master` precisely because the alert could
+not see it; plus the two cause-C ledger-drift runs at 2026-12-05T00:42Z,
+which likewise recur whenever a merge moves a ledgered exec site that the
+merging branch's checks predated). Two edits in
 `.github/workflows/scheduled-workflow-failure-issue.yml`:
 
 Edit 1 - add `Scripts Tests` to the watch list (after `"Fuzzing"`;
@@ -620,13 +843,19 @@ below resolves it, and adds `Fuzzing`'s push arm alongside):
 Considerations for the applier:
 
 - The dominant historical noise source for this arm is the merge-race
-  red flash documented in the incident-class section above, and that
-  false-red is fixed by `runbook-catalog-invariants.test.mjs`'s race
+  red flash documented in the incident-class section above (cause A), and
+  that false-red is fixed by `runbook-catalog-invariants.test.mjs`'s race
   discriminator (see the incident section's "Fixed" paragraph). With
   that fix in, a push `Fuzzing`/`Scripts Tests` failure means a real
   suite regression, so alerting on it is the point. If this spec is
   applied BEFORE the invariants fix, expect one issue (or one commented
   issue, via the dedup-by-open-issue check) per mission merge.
+- Cause B (the 2026-12-05 coverage-threshold instances) is not noise and
+  is not fixed by the race discriminator: those failures are the gate
+  correctly detecting a coverage regression that reached master only
+  because nothing alerted. When this arm fires on a cause-B run, the
+  follow-up is coverage restoration or threshold re-baselining, per the
+  incident-class section's mitigation steps.
 - `workflow-failure-notify.mjs`'s dedup keys on
   `Workflow failure: <name>`, so a persistent red state comments on one
   issue rather than filing one per run, same as the schedule arm today.
