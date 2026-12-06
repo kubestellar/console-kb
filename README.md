@@ -126,7 +126,7 @@ Add new fixes under the category whose scope best matches the problem you solved
 
 ## Contributing
 
-We welcome contributions! Whether you're sharing a fix that saved you hours of debugging or improving an existing fix, every contribution helps the community.
+We welcome contributions! Whether you're sharing a fix that saved you hours of debugging or improving an existing fix, every contribution helps the community. The direction the catalog is heading - the community-contribution flywheel, import-driven curation, and the generated-catalog scope - is in [ROADMAP.md](ROADMAP.md).
 
 Please see [CONTRIBUTING.md](CONTRIBUTING.md) for details on submitting fixes, local validation, and the purpose of generated repository files such as `generation-report.md` and `search-state.json`.
 
