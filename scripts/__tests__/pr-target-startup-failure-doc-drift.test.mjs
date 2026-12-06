@@ -90,11 +90,12 @@ describe('pull_request_target startup_failure burst runbook drift guards', () =>
     // - a reader computing duration from the row's own timestamps
     // found a 2.6x discrepancy. The pinned string now names both
     // clocks so the conflation cannot return.
+    // The figures below are the 2026-12-06 06:53 UTC verification.
     expect(runbook).toContain(
-      '2026-12-04 02:55:46 - **still open** at last verification (2026-12-06 05:31 UTC; window 50.6h, and 95.5h since the last `pull_request_target` success on any of the four',
+      '2026-12-04 02:55:46 - **still open** at last verification (2026-12-06 06:53 UTC; window 52.0h, and 96.9h since the last `pull_request_target` success on any of the four',
     )
     expect(runbook).toContain('two different clocks, do not conflate them')
-    expect(runbook).toContain('313 `startup_failure` runs total (PR Verifier 109, Greetings 56, AI Fix with Copilot 56, Copilot PR Automation 92; 250 at the 06:50 UTC verification this row first recorded, 282 at the 17:20 UTC one, 299 at the 01:48 UTC one)')
+    expect(runbook).toContain('327 `startup_failure` runs total (PR Verifier 115, Greetings 57, AI Fix with Copilot 57, Copilot PR Automation 98; 250 at the 06:50 UTC verification this row first recorded, 282 at the 17:20 UTC one, 299 at the 01:48 UTC one, 313 at the 05:31 UTC one)')
     expect(runbook).toContain(
       'the last `pull_request_target` **success** on any of the four was 2026-12-02 06:02:28 (PR Verifier 46821558284, Greetings 46821558811)',
     )
@@ -136,13 +137,13 @@ describe('pull_request_target startup_failure burst runbook drift guards', () =>
   it('bounds the "confirm the burst is over" mitigation step for windows that stay open', () => {
     // The original mitigation assumed a short window and had no
     // escalation criterion for one that does not close; the 2026-12-04
-    // window passed 50h (window duration, not the since-last-success
+    // window passed 52h (window duration, not the since-last-success
     // clock). The runbook must keep the bound (escalate rather than
     // wait) and the impact measurement for a long window.
     expect(runbook).toContain('**Bound this check**')
-    expect(runbook).toContain('the open 2026-12-04 window passed 50h')
+    expect(runbook).toContain('the open 2026-12-04 window passed 52h')
     expect(runbook).toContain(
-      'the open 2026-12-04 window ran past 50\n  hours with 48 PRs merged and no verify check on any of them',
+      'the open 2026-12-04 window ran past 52\n  hours with 48 PRs merged and no verify check on any of them',
     )
     expect(runbook).toContain(
       'it will not close on its\n   own schedule, and step 4\'s escalation applies',
@@ -201,14 +202,14 @@ describe('pull_request_target startup_failure burst runbook drift guards', () =>
     expect(slo).toContain('Attempted coverage does not\nwork')
     expect(slo).toContain('remains open for every workflow')
     // The open 2026-12-04 window must be recorded with its measured
-    // facts, not only as a burst that happened: open 50.6h at last
+    // facts, not only as a burst that happened: open 52.0h at last
     // verification (window duration, with the since-last-success clock
-    // named separately), 313 runs, zero pull_request_target successes
+    // named separately), 327 runs, zero pull_request_target successes
     // since 2026-12-02, 48 PRs merged with no verify check, and the
     // mid-outage pr-verifier.yml change (46c4ddfc) that changed
     // nothing.
-    expect(slo).toContain('at last verification (2026-12-06 05:31 UTC) it had been open\n50.6 hours with 313 `startup_failure` runs (PR Verifier 109,\nGreetings 56, AI Fix with Copilot 56, Copilot PR Automation 92)')
-    expect(slo).toContain('(95.5 hours before that verification)')
+    expect(slo).toContain('at last verification (2026-12-06 06:53 UTC) it had been open\n52.0 hours with 327 `startup_failure` runs (PR Verifier 115,\nGreetings 57, AI Fix with Copilot 57, Copilot PR Automation 98)')
+    expect(slo).toContain('(96.9 hours before that verification)')
     expect(slo).toContain(
       'and 48 PRs merged\nwith no verify check - while the same\nworkflows\' files kept working on other events (`Greetings` succeeded on\n`issues` throughout)',
     )
@@ -225,7 +226,7 @@ describe('pull_request_target startup_failure burst runbook drift guards', () =>
     // the two burst dates (window duration, not the since-last-success
     // clock).
     expect(readme).toContain(
-      'the 2026-12-04 window never closed: still open at 50.6h at last verification, 313 `startup_failure` runs, zero `pull_request_target` successes since 2026-12-02, 48 PRs merged with no verify check',
+      'the 2026-12-04 window never closed: still open at 52.0h at last verification, 327 `startup_failure` runs, zero `pull_request_target` successes since 2026-12-02, 48 PRs merged with no verify check',
     )
   })
 
