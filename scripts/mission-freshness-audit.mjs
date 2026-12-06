@@ -72,6 +72,19 @@ export function isPrerelease(v) {
 }
 
 /**
+ * True when the [major, minor, patch] tuple `a` is at least `b`,
+ * compared numerically component by component. Comparing the arrays
+ * with >= directly would coerce them to comma-joined strings and
+ * compare lexicographically ("1,2,0" >= "1,10,0" is true), so a pin
+ * behind a two-digit-minor prerelease would read as current.
+ */
+function tupleAtLeast(a, b) {
+  if (a[0] !== b[0]) return a[0] > b[0]
+  if (a[1] !== b[1]) return a[1] > b[1]
+  return a[2] >= b[2]
+}
+
+/**
  * Compare a pinned version against the latest available version.
  * Returns one of: 'current' | 'stale' | 'behind-prerelease' | 'unknown'.
  */
@@ -79,8 +92,8 @@ export function compareVersions(pinned, latest) {
   const p = parseVersion(pinned)
   const l = parseVersion(latest)
   if (!p || !l) return 'unknown'
-  if (isPrerelease(latest)) return p >= l ? 'current' : 'behind-prerelease'
-  if (p[0] > l[0] || (p[0] === l[0] && p[1] > l[1]) || (p[0] === l[0] && p[1] === l[1] && p[2] >= l[2])) {
+  if (isPrerelease(latest)) return tupleAtLeast(p, l) ? 'current' : 'behind-prerelease'
+  if (tupleAtLeast(p, l)) {
     return 'current'
   }
   return 'stale'
