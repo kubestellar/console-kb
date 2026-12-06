@@ -43,7 +43,7 @@ Explore the [`fixes/`](fixes/) directory to find community-contributed AI missio
 
 ### Import a Fix
 
-1. Copy the fix YAML from this repository
+1. Copy the fix file from this repository (mission files are JSON; hand-authored YAML submissions are also accepted, see [CONTRIBUTING.md](CONTRIBUTING.md))
 2. In KubeStellar Console, go to **AI Missions → Import**
 3. Paste or upload the fix file
 4. The mission is ready to run in your environment
