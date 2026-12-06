@@ -65,10 +65,6 @@ const __dirname = dirname(fileURLToPath(import.meta.url))
 
 // ─── Config ──────────────────────────────────────────────────────────
 const GITHUB_TOKEN = process.env.GITHUB_TOKEN
-const TARGET_PROJECTS = process.env.TARGET_PROJECTS
-  ? process.env.TARGET_PROJECTS.split(',').map(s => s.trim()).filter(Boolean)
-  : null
-import { DRY_RUN, BATCH_INDEX, BATCH_SIZE } from './lib/batch-env.mjs'
 import { createLogger } from './lib/logger.mjs'
 import {
   buildInstallGenerationSummaryRecord,
@@ -79,17 +75,16 @@ const log = createLogger('generate-cncf-install-missions')
 const FORCE_REGENERATE = process.env.FORCE_REGENERATE === 'true'
 const QUALITY_THRESHOLD = genQualityThreshold(60)
 const DRAFT_THRESHOLD = parseInt(process.env.DRAFT_THRESHOLD || '40', 10)
-const SOLUTIONS_DIR = join(process.cwd(), 'fixes', 'cncf-install')
 
 const LLM_TIMEOUT_MS = parseInt(process.env.LLM_TIMEOUT_MS || '60000', 10)
 
-function loadInstallSourcesConfig() {
+function loadInstallSourcesConfig(readFileImpl = readFileSync) {
   const configPath = join(__dirname, 'install-sources.yaml')
   if (!existsSync(configPath)) {
     log.warn('Warning: install-sources.yaml not found, using defaults')
     return { sources: {}, quality: { minScore: 60, draftMinScore: 40 }, author: { name: 'KubeStellar Bot', github: 'kubestellar' } }
   }
-  return parseYaml(readFileSync(configPath, 'utf-8'))
+  return parseYaml(readFileImpl(configPath, 'utf-8'))
 }
 
 // ─── GitHub + ArtifactHub install-asset fetchers ─────────────────────
@@ -339,36 +334,91 @@ function formatReport(report) {
 
 // ─── Main ─────────────────────────────────────────────────────────────
 
-async function main() {
+/**
+ * The full generation run, extracted from main() as an injectable seam
+ * following the runCli/runGeneration convention of the sibling scripts
+ * (issue #3398 and its landed precedents: fuzz-mission-scanner #3399,
+ * fuzz-json-fixtures #3400, render-step-summary #3401,
+ * render-ci-step-summary #3402, mission-content-validation #3406,
+ * mission-freshness-audit / check-exec-sites-ledger via #4029, and
+ * generate-cncf-missions via #4040). v8 coverage does not attribute
+ * subprocess execution back to the parent, so the orchestration loop
+ * this weekly workflow drives (.github/workflows/cncf-install-gen.yml)
+ * could not be measured by the vitest suite until it was importable
+ * and injectable.
+ *
+ * Every side effect main() reaches for is injectable so in-process
+ * tests drive the whole loop deterministically without the network,
+ * the LLM proxy, or the repo checkout: env (TARGET_PROJECTS /
+ * BATCH_INDEX / BATCH_SIZE / DRY_RUN), the GitHub token, the
+ * install-sources config, the solutions directory, the project
+ * context gatherer, the LLM synthesis, the Helm-URL validation, the
+ * staleness probe, the sleep between projects, the mission/report
+ * writes, the logger, and the process exits. Behavior of the real
+ * CLI entry is unchanged — runGeneration() returns the POSIX exit
+ * code (0, or 1 on the two abort guards) and main() maps it to
+ * process.exitCode.
+ *
+ * Named `logger` (not `log`) so the registry-drift scanner's static
+ * regex in render-ci-step-summary-registry-drift.test.mjs keeps
+ * finding the cncf-install-generation-summary emission below — same
+ * convention as generate-cncf-missions.mjs's runGeneration.
+ */
+export async function runGeneration({
+  env = process.env,
+  githubToken = GITHUB_TOKEN,
+  sourcesConfig = null,
+  cwd = process.cwd(),
+  logger = log,
+  mkdirImpl = mkdirSync,
+  writeFile = writeFileSync,
+  existsImpl = existsSync,
+  readConfigFile = readFileSync,
+  projects = null,
+  gatherContext = gatherProjectContext,
+  synthesize = synthesizeInstallMission,
+  validateHelmUrl = validateAndFixHelmUrl,
+  isStale = isMissionStale,
+  sleepImpl = sleep,
+  appendTable = appendGenerationSummaryTable,
+} = {}) {
   console.log('=== CNCF Install Mission Generator ===')
-  if (!GITHUB_TOKEN) {
-    log.error('GITHUB_TOKEN required')
-    process.exit(1)
+  if (!githubToken) {
+    logger.error('GITHUB_TOKEN required')
+    return 1
   }
-  requireLlmProxyConfig(log)
+  requireLlmProxyConfig(logger)
 
-  const config = loadInstallSourcesConfig()
-  mkdirSync(SOLUTIONS_DIR, { recursive: true })
+  const config = sourcesConfig ?? loadInstallSourcesConfig(readConfigFile)
+  const solutionsDir = join(cwd, 'fixes', 'cncf-install')
+  mkdirImpl(solutionsDir, { recursive: true })
+
+  const targetProjects = env.TARGET_PROJECTS
+    ? env.TARGET_PROJECTS.split(',').map(s => s.trim()).filter(Boolean)
+    : null
+  const batchIndex = env.BATCH_INDEX != null && env.BATCH_INDEX !== '' ? parseInt(env.BATCH_INDEX, 10) : null
+  const batchSize = parseInt(env.BATCH_SIZE || '20', 10)
+  const dryRun = env.DRY_RUN === 'true'
 
   // Collect projects
-  let projects = [...CNCF_PROJECTS]
+  let projectList = projects ?? [...CNCF_PROJECTS]
 
-  if (TARGET_PROJECTS?.length) {
-    projects = projects.filter(p =>
-      TARGET_PROJECTS.some(t => p.name.toLowerCase().includes(t.toLowerCase()))
+  if (targetProjects?.length) {
+    projectList = projectList.filter(p =>
+      targetProjects.some(t => p.name.toLowerCase().includes(t.toLowerCase()))
     )
-    console.log(`Filtered to ${projects.length} projects matching: ${TARGET_PROJECTS.join(', ')}`)
+    console.log(`Filtered to ${projectList.length} projects matching: ${targetProjects.join(', ')}`)
   }
 
   // Batch slicing
-  if (BATCH_INDEX != null) {
-    const start = BATCH_INDEX * BATCH_SIZE
-    const end = start + BATCH_SIZE
-    console.log(`Batch ${BATCH_INDEX}: projects ${start}–${Math.min(end, projects.length) - 1} of ${projects.length}`)
-    projects = projects.slice(start, end)
+  if (batchIndex != null) {
+    const start = batchIndex * batchSize
+    const end = start + batchSize
+    console.log(`Batch ${batchIndex}: projects ${start}–${Math.min(end, projectList.length) - 1} of ${projectList.length}`)
+    projectList = projectList.slice(start, end)
   }
 
-  console.log(`Processing ${projects.length} projects\n`)
+  console.log(`Processing ${projectList.length} projects\n`)
 
   const report = {
     published: 0, drafts: 0, rejected: 0, skipped: 0, errors: 0,
@@ -376,22 +426,22 @@ async function main() {
     projects: [], rejectedProjects: [],
   }
 
-  for (const project of projects) {
+  for (const project of projectList) {
     const slug = slugify(project.name)
     assertSafeSlug(slug, 'project.name')
     const outFilename = basename(`install-${slug}.json`)
     if (!/^install-[a-z0-9-]+\.json$/.test(outFilename)) {
       throw new Error(`Unexpected output filename: ${outFilename}`)
     }
-    const outPath = join(SOLUTIONS_DIR, outFilename)
+    const outPath = join(solutionsDir, outFilename)
     const draftFilename = basename(`install-${slug}.draft.json`)
     if (!/^install-[a-z0-9-]+\.draft\.json$/.test(draftFilename)) {
       throw new Error(`Unexpected draft filename: ${draftFilename}`)
     }
-    const draftPath = join(SOLUTIONS_DIR, draftFilename)
+    const draftPath = join(solutionsDir, draftFilename)
 
     // Check if exists and is fresh
-    if ((existsSync(outPath) || existsSync(draftPath)) && !isMissionStale(existsSync(outPath) ? outPath : draftPath)) {
+    if ((existsImpl(outPath) || existsImpl(draftPath)) && !isStale(existsImpl(outPath) ? outPath : draftPath)) {
       console.log(`  Skipping ${project.name} — mission exists and is fresh`)
       report.skipped++
       report.projects.push({ name: project.name, maturity: project.maturity, score: 0, tier: 'skipped', installMethods: 'N/A' })
@@ -403,19 +453,19 @@ async function main() {
     // Gather context from GitHub
     let context = {}
     try {
-      context = await gatherProjectContext(project)
+      context = await gatherContext(project)
     } catch (err) {
-      log.warn(`  Context gathering failed: ${err.message}`)
+      logger.warn(`  Context gathering failed: ${err.message}`)
     }
 
     // Synthesize mission via LLM
     let llmResult
     try {
-      llmResult = await synthesizeInstallMission(project, context)
+      llmResult = await synthesize(project, context)
     } catch (err) {
       // Proxy misconfiguration / non-JSON responses are fleet-wide: abort the run.
       if (err instanceof LlmConfigError || err instanceof LlmResponseError) throw err
-      log.error(`  LLM synthesis failed: ${err.message}`)
+      logger.error(`  LLM synthesis failed: ${err.message}`)
       report.errors++
       report.projects.push({ name: project.name, maturity: project.maturity, score: 0, tier: 'error', installMethods: 'N/A' })
       continue
@@ -454,7 +504,7 @@ async function main() {
     // Validate Helm repo URL
     if (llmResult.installMethods?.includes('helm') && llmResult.helmRepoUrl) {
       const helmUrl = String(llmResult.helmRepoUrl).trim()
-      const helmValidation = await validateAndFixHelmUrl(helmUrl, project.name)
+      const helmValidation = await validateHelmUrl(helmUrl, project.name)
 
       if (!helmValidation.valid) {
         console.log(`  ❌ Rejected: LLM generated invalid Helm repo URL and no Artifact Hub fallback`)
@@ -508,7 +558,7 @@ async function main() {
     // kubestellar/console-kb#3641).
     mission.mission = sanitizeInstallMission(mission.mission)
 
-    if (DRY_RUN) {
+    if (dryRun) {
       console.log(`  [DRY RUN] Would write: ${gateResult.tier === 'draft' ? draftPath : outPath}`)
     } else {
       // Sanitize HTTP-derived tier before using it to select the output path (CWE-73).
@@ -520,18 +570,18 @@ async function main() {
       if (!/^install-[a-z0-9-]+(?:\.draft)?\.json$/.test(safeBasename)) {
         throw new Error(`Unexpected output filename derived from HTTP-sourced tier: ${safeBasename}`)
       }
-      const targetPath = join(SOLUTIONS_DIR, safeBasename)
+      const targetPath = join(solutionsDir, safeBasename)
 
       // Path traversal guard (CWE-22)
       const resolvedPath = resolve(targetPath)
-      const resolvedSolutionsDir = resolve(SOLUTIONS_DIR)
+      const resolvedSolutionsDir = resolve(solutionsDir)
       assertSafePath(resolvedPath, resolvedSolutionsDir)
       const missionJson = serializeSanitizedMissionForFile(mission)
       
       // mission.mission is sanitized by sanitizeInstallMission() above;
       // path validated via basename allowlist and assertSafePath(); serializeSanitizedMissionForFile()
       // applies a final integrity check before the bytes reach disk (fixes #2909).
-      writeFileSync(resolvedPath, missionJson) // codeql[js/http-to-file-access]
+      writeFile(resolvedPath, missionJson) // codeql[js/http-to-file-access]
       console.log(`  ✅ Written: ${safeBasename} (${methods})`)
     }
 
@@ -540,13 +590,13 @@ async function main() {
 
     report.projects.push({ name: project.name, maturity: project.maturity, score: gateResult.score, tier: gateResult.tier, installMethods: methods })
 
-    await sleep(500)
+    await sleepImpl(500)
   }
 
   report.avgScore = report.scores.length > 0 ? report.scores.reduce((a, b) => a + b, 0) / report.scores.length : 0
 
-  const reportName = BATCH_INDEX != null ? `install-report-${BATCH_INDEX}.md` : 'install-report.md'
-  writeFileSync(join(process.cwd(), reportName), formatReport(report))
+  const reportName = batchIndex != null ? `install-report-${batchIndex}.md` : 'install-report.md'
+  writeFile(join(cwd, reportName), formatReport(report))
   console.log(`\nDone: ${report.published} published, ${report.drafts} drafts, ${report.rejected} rejected, ${report.skipped} skipped, ${report.errors} errors`)
   console.log(`Average score: ${report.avgScore.toFixed(1)}`)
 
@@ -557,13 +607,18 @@ async function main() {
   // table rows live in lib/generation-run-summary.mjs). The event name
   // stays a literal so the registry-drift guard's static scan
   // (render-ci-step-summary-registry-drift.test.mjs) keeps finding it.
-  const summaryRecord = buildInstallGenerationSummaryRecord(report, BATCH_INDEX)
-  log.summary('cncf-install-generation-summary', summaryRecord)
-  appendGenerationSummaryTable({
+  const summaryRecord = buildInstallGenerationSummaryRecord(report, batchIndex)
+  logger.summary('cncf-install-generation-summary', summaryRecord)
+  appendTable({
     title: '🌱 CNCF Install Generation Summary',
     rows: INSTALL_GENERATION_SUMMARY_ROWS,
     record: summaryRecord,
   })
+  return 0
+}
+
+async function main() {
+  process.exitCode = await runGeneration()
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
