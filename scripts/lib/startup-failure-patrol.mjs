@@ -348,13 +348,18 @@ export function pageRunCount(pageTsv) {
  * leaving only the run TSV lines (#4049: markers are pagination
  * bookkeeping between fetchPage and the window filter, never part of
  * the list-runs contract or the patrol-body pipe).
+ *
+ * Line-oriented like renderRunTsv: non-empty output keeps its trailing
+ * newline, so the list-runs contract (one newline-terminated TSV line
+ * per run) holds when every marker is stripped from a page whose only
+ * runs are gone.
  * @param {string} pageTsv
  * @returns {string}
  */
 export function stripPageMarkers(pageTsv) {
   if (typeof pageTsv !== 'string' || pageTsv === '') return ''
-  return pageTsv
+  const kept = pageTsv
     .split('\n')
     .filter((line) => line !== '' && !line.startsWith(PAGE_RUNS_PREFIX))
-    .join('\n')
+  return kept.length === 0 ? '' : kept.join('\n') + '\n'
 }
