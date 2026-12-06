@@ -1,0 +1,156 @@
+#!/usr/bin/env node
+/**
+ * CLI entry point for the Actions-API `startup_failure` patrol the
+ * runbook's spec 1 proposes (runbooks/incident-response-scheduled-
+ * workflow-failure.md, "Prevention (specs tracked, not implemented)",
+ * from #3980). The pure half lives in
+ * scripts/lib/startup-failure-patrol.mjs; this file holds the process
+ * plumbing, mirroring scripts/workflow-failure-notify.mjs's shape for
+ * the alert workflow.
+ *
+ * Modes:
+ *   node scripts/startup-failure-patrol.mjs list-runs
+ *     Queries the Actions API for runs concluded `startup_failure`,
+ *     filters to the burst class (event `pull_request_target`) and the
+ *     last LOOKBACK_HOURS hours (default 26), and prints one TSV line
+ *     per run: <run-id>\t<workflow-name>\t<created-at>\t<branch>.
+ *     Prints nothing (exit 0) when the window is clean. Exits 1 on a
+ *     failed query so a dead patrol never reports a false all-clear.
+ *   node scripts/startup-failure-patrol.mjs patrol-body
+ *     Renders the markdown body for the burst issue/comment from the
+ *     TSV on stdin (the output of list-runs).
+ *
+ * Required env vars (mirroring the alert workflow's context):
+ *   REPOSITORY      - e.g. "kubestellar/console-kb"
+ * Optional:
+ *   LOOKBACK_HOURS  - lookback window (default 26)
+ *   NOW             - override the timestamp line (used by tests)
+ *   PATROL_RUN_URL  - link to the patrol run, appended to the body
+ *   GH              - override the gh binary (used by tests)
+ *
+ * Exit status: list-runs 0 on a successful query (an empty window is a
+ * clean window, not a failure) and 1 on a failed query; patrol-body 0
+ * on success, 1 on a missing env var.
+ *
+ * Stdout-only structured output: no exporter, metrics backend, or
+ * off-box data flow is added. The query uses `gh api` with the
+ * workflow's own token.
+ */
+import { execFileSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
+import { createLogger } from './lib/logger.mjs'
+import {
+  buildRunsUrl,
+  lookbackCutoff,
+  filterRuns,
+  renderRunTsv,
+  renderPatrolBody,
+  hasMorePages,
+  pageRunCount,
+  DEFAULT_LOOKBACK_HOURS,
+  MAX_PAGES,
+} from './lib/startup-failure-patrol.mjs'
+
+const log = createLogger('startup-failure-patrol')
+
+function requireEnv(name, env) {
+  const value = env[name]
+  if (!value) {
+    process.stderr.write(`startup-failure-patrol.mjs: missing required env var ${name}\n`)
+    process.exit(1)
+  }
+  return value
+}
+
+function lookbackHours(env) {
+  const raw = env.LOOKBACK_HOURS
+  if (raw === undefined || raw === '') return DEFAULT_LOOKBACK_HOURS
+  const parsed = Number(raw)
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    // A malformed window must fail the patrol, not widen it: a NaN or
+    // negative cutoff read as "everything" or "nothing" would either
+    // page to MAX_PAGES pointlessly or report a false all-clear.
+    process.stderr.write(
+      `startup-failure-patrol.mjs: invalid LOOKBACK_HOURS '${raw}' (expected a positive number)\n`,
+    )
+    process.exit(1)
+  }
+  return parsed
+}
+
+function fetchPage(ghBin, repository, sinceIso, page) {
+  const url = buildRunsUrl(repository, sinceIso, page)
+  const json = execFileSync(ghBin, ['api', url], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'ignore'],
+  })
+  return JSON.parse(json)
+}
+
+export function main(mode, env = process.env, stdout = process.stdout) {
+  switch (mode) {
+    case 'list-runs': {
+      const repository = requireEnv('REPOSITORY', env)
+      const ghBin = env.GH || 'gh'
+      const hours = lookbackHours(env)
+      const sinceIso = lookbackCutoff(hours)
+      const allRuns = []
+      // Pages are fetched until one returns fewer than PER_PAGE raw
+      // runs (that partial page is the last), with the MAX_PAGES
+      // sanity cap so a pathological result set cannot loop a
+      // scheduled job forever.
+      for (let page = 1; page <= MAX_PAGES; page += 1) {
+        let pageJson
+        try {
+          pageJson = fetchPage(ghBin, repository, sinceIso, page)
+        } catch (err) {
+          log.error('gh api failed', {
+            repository,
+            page,
+            error: err instanceof Error ? err.message : String(err),
+          })
+          process.exit(1)
+        }
+        const raw = pageRunCount(pageJson)
+        allRuns.push(...pageJson.workflow_runs)
+        if (!hasMorePages(raw)) break
+      }
+      const inWindow = filterRuns(allRuns, hours)
+      stdout.write(renderRunTsv(inWindow))
+      return 0
+    }
+    case 'patrol-body': {
+      const repository = requireEnv('REPOSITORY', env)
+      const tsv = stdinText()
+      const body = renderPatrolBody({
+        repository,
+        tsv,
+        lookbackHours: lookbackHours(env),
+        now: env.NOW || undefined,
+        patrolRunUrl: env.PATROL_RUN_URL || '',
+      })
+      stdout.write(body)
+      return 0
+    }
+    default:
+      process.stderr.write(
+        `startup-failure-patrol.mjs: unknown mode '${mode}' (expected list-runs|patrol-body)\n`,
+      )
+      process.exit(1)
+  }
+}
+
+// Reads the piped list-runs TSV from stdin (fd 0). A missing or closed
+// stdin renders the clean-window body, never a crash: the patrol-body
+// mode is also invoked with no stdin in unit tests.
+function stdinText() {
+  try {
+    return readFileSync(0, 'utf8')
+  } catch {
+    return ''
+  }
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  main(process.argv[2])
+}
