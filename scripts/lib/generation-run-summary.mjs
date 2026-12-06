@@ -5,11 +5,15 @@
  * ended their runs with free-text console.log output and a Markdown
  * report file only — no `log.summary()` structured line and no
  * $GITHUB_STEP_SUMMARY table, the gap class console-kb#3978/#3998 closed
- * for every other CI-invoked script (validate-schema, scan-pr,
- * build-index, generate-cncf-missions, jscpd-ratchet,
- * check-exec-sites-ledger, ci-test-summary). A weekly run's
- * published/draft/rejected counts were readable only by opening the raw
- * job log.
+ * for the other CI-invoked scripts that report script outcomes
+ * (validate-schema, scan-pr, build-index, generate-cncf-missions,
+ * jscpd-ratchet, check-exec-sites-ledger, ci-test-summary). Two
+ * workflow-invoked scripts still emit no such record — mission-executor.mjs
+ * (writes a mission-execution-report.json the workflow parses instead) and
+ * workflow-failure-notify.mjs (its whole output is the rendered body it
+ * prints) — so the premise "every CI-invoked script has a structured
+ * summary" still excepts those. A weekly run's published/draft/rejected
+ * counts were readable only by opening the raw job log.
  *
  * The two scripts' run records differ in field names but share the
  * exact same shape: a batch index, a set of outcome counters, an

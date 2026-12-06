@@ -14,10 +14,14 @@
  * Before these exports landed, both generators ended their run with
  * free-text console.log output and a Markdown report file only — no
  * `log.summary()` structured line and no $GITHUB_STEP_SUMMARY table,
- * the exact gap class console-kb#3978/#3998 closed for every other
- * CI-invoked script (validate-schema, scan-pr, build-index,
- * generate-cncf-missions, jscpd-ratchet, check-exec-sites-ledger,
- * ci-test-summary). A weekly run's published/draft/rejected counts
+ * the exact gap class console-kb#3978/#3998 closed for the other
+ * CI-invoked scripts that report script outcomes (validate-schema,
+ * scan-pr, build-index, generate-cncf-missions, jscpd-ratchet,
+ * check-exec-sites-ledger, ci-test-summary). mission-executor.mjs and
+ * workflow-failure-notify.mjs are also workflow-invoked without a
+ * log.summary() record, but surface their outcomes through the JSON
+ * report the workflow parses and the rendered body they print,
+ * respectively. A weekly run's published/draft/rejected counts
  * were readable only by opening the raw job log.
  *
  * The record builders are pure functions of their inputs, so these
