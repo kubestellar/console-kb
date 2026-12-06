@@ -360,7 +360,7 @@ function resolveWorkflowRepoVar(src, ref, defaultRepo = null) {
   const m = ref.match(/\$([A-Za-z_][A-Za-z0-9_]*)/)
   if (!m) return null
   const name = m[1]
-  const envLine = src.match(new RegExp(`${name}\\s*:\s*['\"]?([^'"\\n]+)['\"]?`))
+  const envLine = src.match(new RegExp(`${name}\\s*:\\s*['"]?([^'"\\n]+)['"]?`))
   if (!envLine) return null
   const value = envLine[1].trim()
   // ${{ github.repository }} == this repository, which an offline check
