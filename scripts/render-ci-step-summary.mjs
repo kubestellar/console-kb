@@ -221,6 +221,19 @@ export const KNOWN_EVENTS = {
     ],
     result: s => ((s.missing ?? 0) > 0 || (s.stale ?? 0) > 0 ? '❌ drift' : '✅ pass'),
   },
+  'issue-labels-summary': {
+    fields: [
+      ['total', 'Label sites found'],
+      ['unknown', 'Unknown labels (L)'],
+      ['dynamic', 'Dynamic labels (L)'],
+      ['unregistered', 'Unregistered targets (T)'],
+      ['stale', 'Stale entries (S)'],
+    ],
+    result: s =>
+      (s.unknown ?? 0) > 0 || (s.dynamic ?? 0) > 0 || (s.unregistered ?? 0) > 0 || (s.stale ?? 0) > 0
+        ? '❌ fail'
+        : '✅ pass',
+  },
 }
 
 /**

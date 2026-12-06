@@ -1,4 +1,6 @@
 import { describe, it, expect } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import {
   slugify,
   titleCase,
@@ -90,11 +92,43 @@ describe('generateIssueLabels', () => {
     expect(generateIssueLabels()).toEqual(['community', 'install-missions'])
   })
 
-  it('returns only labels that exist in the console-kb repository', () => {
+  it('returns only labels allowlisted for the console-kb repository', () => {
     // The improve-CTA and the generated upstream issues pass labels GitHub
-    // silently drops when they do not exist in the target repository; the
-    // pinned set must stay within the repository's real label list.
-    expect(generateIssueLabels()).toEqual(['community', 'install-missions'])
+    // silently drops when they do not exist in the target repository. This
+    // assertion reads the REAL allowlist the repo's label gate enforces
+    // (.github/issue-labels-allowlist.txt, seeded from the live label list;
+    // issue #4055), so a future edit that renames or removes either label
+    // fails here instead of silently re-tautologizing (the previous form of
+    // this test asserted the same hardcoded literal generateIssueLabels()
+    // returns, so it could never fail on any code change).
+    const allowlist = readFileSync(
+      join(__dirname, '..', '..', '.github', 'issue-labels-allowlist.txt'),
+      'utf8'
+    )
+    const allowed = new Set(
+      allowlist
+        .split('\n')
+        .map(l => l.trim())
+        .filter(l => l !== '' && !l.startsWith('#'))
+        .map(l => l.split(/\s+/))
+        .filter(parts => parts[0] === 'kubestellar/console-kb')
+        .map(parts => parts[1])
+    )
+    expect(allowed.size).toBeGreaterThan(0)
+    for (const label of generateIssueLabels()) {
+      expect(allowed.has(label)).toBe(true)
+    }
+    // And the improve-CTA URL carries exactly the same set (the second
+    // place the pair is spelled out; see check-issue-labels.mjs shape a).
+    const body = generateIssueBody({ name: 'istio' })
+    const improveUrl = body.match(/\[📝 Suggest an Improvement →\]\((.*?)\)/)[1]
+    const urlLabels = decodeURIComponent(
+      improveUrl.match(/labels=([^&]+)/)[1]
+    ).split(',')
+    expect(urlLabels.sort()).toEqual([...generateIssueLabels()].sort())
+    for (const label of urlLabels) {
+      expect(allowed.has(label)).toBe(true)
+    }
   })
 
   it('returns a fresh array each call (no shared reference)', () => {

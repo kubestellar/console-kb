@@ -32,11 +32,12 @@
  * (unreviewed sites cannot merge silently) and the ledger shape of
  * .github/gosec-g204-sites.txt in kubestellar-mcp.
  */
-import { readFileSync, readdirSync, statSync, existsSync, appendFileSync } from 'node:fs'
+import { readFileSync, existsSync, appendFileSync } from 'node:fs'
 import { join, relative, isAbsolute, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createLogger } from './lib/logger.mjs'
 import { appendStepSummaryTable } from './lib/step-summary-table.mjs'
+import { parseGateArgs, collectGateFiles } from './lib/gate-helpers.mjs'
 
 const log = createLogger('check-exec-sites-ledger')
 
@@ -54,15 +55,7 @@ const DEFAULT_ROOTS = [SCRIPTS_DIR]
 
 /** Parses --strict and positional args; returns { ledger, roots, strict }. */
 export function parseArgs(argv) {
-  const positional = []
-  let strict = process.env.STRICT === '1'
-  for (const arg of argv) {
-    if (arg === '--strict') {
-      strict = true
-    } else {
-      positional.push(arg)
-    }
-  }
+  const { strict, positional } = parseGateArgs(argv)
   const ledger = positional[0] ?? DEFAULT_LEDGER
   const roots = positional.length > 1 ? positional.slice(1).map(toAbsolute) : DEFAULT_ROOTS
   return { ledger, roots, strict }
@@ -90,27 +83,7 @@ export function parseLedger(content) {
 
 /** Collects non-test .mjs/.mts files under root, skipping node_modules/.git/coverage. */
 export function collectScriptFiles(root) {
-  const SKIP_DIRS = new Set(['node_modules', '.git', 'coverage', '__tests__', 'testdata'])
-  const out = []
-  const walk = dir => {
-    for (const name of readdirSync(dir)) {
-      const full = join(dir, name)
-      let st
-      try {
-        st = statSync(full)
-      } catch {
-        continue
-      }
-      if (st.isDirectory()) {
-        if (SKIP_DIRS.has(name)) continue
-        walk(full)
-      } else if (/\.(mjs|mts)$/.test(name) && !/\.test\./.test(name)) {
-        out.push(full)
-      }
-    }
-  }
-  walk(root)
-  return out.sort()
+  return collectGateFiles(root)
 }
 
 /** True when the trimmed source line is a comment (// or * or /*) or a string inside one. */
