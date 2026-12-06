@@ -364,7 +364,8 @@ later with `GITHUB_TOKEN`, which by design does not re-trigger push
 workflows), so the merge commit's test runs see an orphaned mission and
 fail the deliberately-push-enforced orphan-index invariant - permanently
 red for that SHA while the next push run is green. Eleven such silent red
-push runs were verified between 2026-11-08 and 2026-12-04 (the sharpest:
+push runs were verified between 2026-11-08 and 2026-12-04 for the race
+cause alone (the sharpest:
 Fuzzing run 47410367160 and Scripts Tests run 47410367167 on merge
 `9005acb` at 2026-12-04T19:38Z, auto-index commit `0b33c82` landing 13
 seconds later, next push run green); the same `Fuzzing` workflow failing
@@ -376,7 +377,7 @@ exist on a push run, the invariant rebuilds the index in memory
 (`computeIndex()` exported read-only from `scripts/build-index.mjs`) and
 classifies "every orphan is a file the rebuild indexes, nothing else
 diverges" as the known race (logged, passed) while real staleness still
-fails. A second cause with no code-side fix was confirmed on 2026-12-05:
+fails. A second cause was confirmed on 2026-12-05:
 the same two workflows fail the same `npm test` step at
 `scripts/vitest.config.mjs`'s global coverage threshold when a merge
 lowers the suite's aggregate branch ratio below its floor. PR
@@ -394,9 +395,22 @@ workflow approval and concluded `failure` one second after the merge), so
 nothing caught the dip before `master`; the third merge lifted the ratio
 back to 84.07%, leaving a 0.07-point margin above the floor. This cause
 is not self-limited to mission merges: any PR that deletes tested code or
-tests can cross it, and the race fix does not address it. The
+tests can cross it, and the race fix does not address it. A third cause
+was confirmed on 2026-12-05T00:42Z: `Scripts Tests` run 47456284809 and
+`Fuzzing` run 47456284840 failed on the push run of merge `f57bec50`
+(PR #4016) because `.github/exec-sites.txt` still pinned both
+`scripts/mission-content-validation.mjs` exec sites at lines 162/206
+while the merge had moved them to 200/244 - the exec-site ledger gate
+(PR #4011) had merged two minutes earlier, after #4016's green PR checks
+ran against a base that lacked the gate, so the drift surfaced only
+post-merge. All tests passed except the two ledger ratchets (2,466 of
+2,469), no orphan and no coverage shortfall was involved, the alert
+workflow created 28 runs in the 44-minute red window and skipped every
+one, and no issue was filed; the record of the instance lived only in
+closed issue #4018 and the fix PR bodies until the runbook's cause-C
+section carried it. The
 alert-coverage half (no issue was filed for a push-triggered
-test-workflow failure of either cause) was a `.github/workflows/**`
+test-workflow failure of any cause) was a `.github/workflows/**`
 change specified in the scheduled-workflow-failure runbook's
 ["Prevention (specs tracked, not implemented)"](../runbooks/incident-response-scheduled-workflow-failure.md#prevention-specs-tracked-not-implemented-by-this-runbook)
 section, spec 2 (extended for the push-event shape; origin issues #3980
@@ -407,7 +421,8 @@ the event-scoped push arm for both test workflows, so a red master push
 run of `Fuzzing` or `Scripts Tests` files (or comments on, via the
 dedup-by-open-issue check) a `workflow-failure` issue. Cause-A race
 flashes are still classified away by the invariants discriminator;
-cause-B coverage-threshold firings are signal, per the runbook.
+cause-B coverage-threshold and cause-C ledger-drift firings are signal,
+per the runbook.
 
 Separately, the section 2 "known exception" above (`cncf-mission-gen.yml`'s
 `--admin` auto-merge bypassing `Mission Safety Scan` and `Validate Mission Schema`)
