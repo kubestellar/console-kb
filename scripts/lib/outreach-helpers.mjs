@@ -31,7 +31,7 @@ export function generateIssueBody(project, consoleUrl) {
   const slug = slugify(project.name)
   const displayName = titleCase(project.name)
   const missionUrl = `${CONSOLE_URL}/missions/install-${slug}`
-  const improveUrl = `https://github.com/${KB_REPO}/issues/new?title=${encodeURIComponent(`Improve AI Mission: ${displayName}`)}&labels=ai-mission,community-improvement&body=${encodeURIComponent(`**Project:** ${displayName}\n**Section:** (install/uninstall/upgrade/troubleshooting)\n\n## What needs improvement?\n\n_Please describe what should be changed._`)}`
+  const improveUrl = `https://github.com/${KB_REPO}/issues/new?title=${encodeURIComponent(`Improve AI Mission: ${displayName}`)}&labels=community,install-missions&body=${encodeURIComponent(`**Project:** ${displayName}\n**Section:** (install/uninstall/upgrade/troubleshooting)\n\n## What needs improvement?\n\n_Please describe what should be changed._`)}`
 
   return `## 🚀 AI-Generated Install Mission for ${displayName}
 
@@ -91,12 +91,12 @@ Missions are regenerated weekly to stay current with new releases.
 
 _This issue was auto-generated as part of CNCF-wide outreach. The ${displayName} install mission is maintained in [\`fixes/cncf-install/install-${slug}.json\`](https://github.com/${KB_REPO}/blob/master/fixes/cncf-install/install-${slug}.json)._
 
-_Labels: \`ai-mission\`, \`community\`, \`installation\`_
+_Labels: \`community\`, \`install-missions\`_
 `
 }
 
 export function generateIssueLabels() {
-  return ['ai-mission', 'community', 'installation']
+  return ['community', 'install-missions']
 }
 
 export function runOutreachGenerator({
