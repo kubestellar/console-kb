@@ -252,6 +252,33 @@ describe('pull_request_target startup_failure burst runbook drift guards', () =>
     )
   })
 
+  it('spec 1 is the shape of the landed tested half, not the pre-implementation draft', () => {
+    // PR #4048 landed the tested script half of spec 1
+    // (scripts/startup-failure-patrol.mjs list-runs / patrol-body, pure
+    // helpers in scripts/lib/startup-failure-patrol.mjs, pinned by
+    // scripts/__tests__/startup-failure-patrol.test.mjs), but the spec's
+    // YAML body still carried the pre-implementation draft that inlined
+    // the very things the tested half now owns: a raw `gh run list`
+    // client-side window filter, a `startup-failures.txt` scratch file
+    // and a hand-rolled heredoc issue body. An applier following the
+    // stale draft would have re-implemented - untested - what
+    // #4048 already shipped, including the maxBuffer class #4049
+    // fixed in the landed query. This pins the spec to the landed
+    // shape: the YAML must delegate to the tested CLI modes, and the
+    // draft's defining inline-implementation markers must be gone.
+    // The tested script half landed via PR #4048; the spec must say so.
+    expect(runbook).toContain('(PR #4048)')
+    // The YAML must call the landed CLI, not re-implement the query.
+    expect(runbook).toContain('node scripts/startup-failure-patrol.mjs list-runs')
+    expect(runbook).toContain('node scripts/startup-failure-patrol.mjs patrol-body')
+    // The draft's inline implementation markers must be gone: a raw
+    // client-side window computation, the scratch file, and the
+    // heredoc-built body all duplicate the tested half.
+    expect(runbook).not.toContain("SINCE=$(date -u -d '2 hours ago'")
+    expect(runbook).not.toContain('startup-failures.txt')
+    expect(runbook).not.toContain('"startup_failure burst detected"')
+  })
+
   it('names the closed origin issues in the docs as history, with the in-repo spec as the carrier', () => {
     // docs/slo.md's three citations of the orphaned specs must say where
     // the spec lives now; a bare "#3980 carries the working alternative"
