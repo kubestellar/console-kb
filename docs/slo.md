@@ -374,6 +374,34 @@ section, spec 2 (extended for the push-event shape; origin issues #3980
 and the issue attached to the invariants fix); this lane's token cannot
 push workflow files.
 
+A fourth alert blind spot exists for the alert's own liveness:
+`scheduled-workflow-failure-issue.yml` ("Open Issue on Scheduled Workflow
+Failure") is the only automated detector for a job-level `failure` of the
+watched workflows, and a `workflow_run`-triggered arm only fires when a
+source run completes - so the mode where the alert itself never runs
+(disabled by 60 days of repository inactivity, a broken
+`on.workflow_run.workflows` list, a watch-list name that no longer matches
+a workflow's `name:`) is invisible to every layer this repository has,
+including the alert. Both sibling repositories run a liveness canary for
+this mode (`kubestellar/homebrew-tap` and `kubestellar/kubestellar-mcp`
+each ship an `alert-canary.yml`); this repository has none, and the
+runbook's Detection section (the manual history check) is the only
+detector. **The tested script half has landed**:
+`scripts/workflow-failure-notify.mjs` gained `canary-run-count` (one
+`run_count=<N>` line from a `gh run list` count scoped to the alert
+workflow, any conclusion counting, exit 1 on a failed query so a dead
+query can never read as a clean or stale window) and `canary-body` (the
+single-line alarm body), with pure helpers in
+`scripts/lib/alert-canary.mjs` and coverage in
+`scripts/__tests__/alert-canary.test.mjs` /
+`scripts/__tests__/workflow-failure-notify-canary-cli.test.mjs`. The
+workflow half - a daily canary workflow calling those modes - is
+specified in the same runbook's ["Prevention (specs tracked, not
+implemented)"](../runbooks/incident-response-scheduled-workflow-failure.md#prevention-specs-tracked-not-implemented-by-this-runbook)
+section, spec 5; that edit needs a workflows-capable lane or a
+maintainer, the same hand-off shape the patrol's spec 1 and the
+coverage-arm's spec 2 both use.
+
 Separately, the section 2 "known exception" above (`cncf-mission-gen.yml`'s
 `--admin` auto-merge bypassing `Mission Safety Scan` and `Validate Mission Schema`)
 is now resolved: PR [#3418](https://github.com/kubestellar/console-kb/pull/3418)
