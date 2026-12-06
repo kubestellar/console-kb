@@ -243,7 +243,7 @@ SHAs succeeded, you have this incident class, not a repository defect.
    checks are off; the loss is silent hygiene enforcement, not merge
    blocking).
 
-## Incident class: push-triggered `Fuzzing`/`Scripts Tests` failures raise no alert (two causes: the merge-race red flash and the coverage-threshold dip)
+## Incident class: push-triggered `Fuzzing`/`Scripts Tests` failures raise no alert (three causes: the merge-race red flash, the coverage-threshold dip, and the exec-site ledger line drift)
 
 ### Cause A: the merge-race red flash
 
@@ -283,10 +283,58 @@ to 84.07% and the next push runs went green - a self-heal by luck of
 merge order, not by design, and one that leaves the master margin above
 the floor at 0.07 points.
 
+### Cause C: exec-site ledger line drift racing a gate's own landing (first seen 2026-12-05, NOT a race, NOT a coverage issue)
+
+The same two workflows can fail for a third reason with a different
+signature: `.github/exec-sites.txt` pins every reviewed subprocess call
+site to an exact `file:line` position, and any merge that inserts lines
+above a ledgered site moves it without touching the site itself. The
+`check-exec-sites-ledger` ratchet (unit tests plus the
+`scripts/ exec-site ledger` job) then reports the moved site as missing
+and the old line as stale, reddening both test workflows on the merge
+commit. The first verified instance raced the gate's own introduction:
+PR [#4011](https://github.com/kubestellar/console-kb/pull/4011) (the
+ledger gate) merged at 2026-12-05T00:40:13Z, and PR
+[#4016](https://github.com/kubestellar/console-kb/pull/4016) merged two
+minutes later at 00:42:11Z with `validateProbeUrl` inserted above both
+`execFileSync` sites in `scripts/mission-content-validation.mjs`, moving
+them from lines 162/206 to 200/244. #4016's branch predated #4011, so
+its PR CI ran at 00:15:28Z against a base with no ledger gate and was
+green; the drift surfaced only on the post-merge push run
+(`Scripts Tests` 47456284809 and `Fuzzing` 47456284840 on merge
+`f57bec50`, both failing at 00:42:56Z, alongside the
+`scripts/ exec-site ledger` job's own failure). Master stayed red for 44
+minutes until the 01:26:16Z push on `821f07a` (PR #4015 carrying the
+re-pin) went green; #4017 carried the same fix. Recorded at the time
+only in closed issue #4018 and the fix PR bodies - not in this runbook's
+incident class, which is why this row exists now.
+
+**Why cause C is neither cause A nor cause B**: no mission file and no
+index change is involved (not A), the aggregate coverage ratios are
+healthy (not B), and every test passes except the two ledger ratchets
+(2,466 of 2,469 in the first instance, the one expected fail aside). The
+race discriminator is irrelevant (no orphans) and the coverage floor is
+irrelevant (no `ERROR: Coverage` line). The distinguishing log lines are
+the ledger assertions: `expected [ { …(2) }, { …(2) } ] to deeply equal []`
+naming `scripts/<file>:<line>` keys, or the job-level
+`scripts/ exec-site ledger` reporting `N missing, N stale`.
+
+**Why cause C can bypass PR CI entirely**: a PR is only tested against
+the workflows its branch contains. When a gate lands on master after a
+branch's checks ran (two minutes, in the first instance), the branch's
+green state says nothing about the merged tree, and nothing re-runs the
+PR's checks against the new base before the merge. The same shape as
+cause B's first-time-fork hold, with the opposite mechanism: there the
+checks never ran at all, here they ran against a base that lacked the
+gate that would have caught the change. Any PR that moves lines above a
+ledgered exec site after a rebase gap carries this risk; the
+`--strict` ledger run (`cd scripts && node check-exec-sites-ledger.mjs
+--strict`) is the pre-push check that catches it in seconds.
+
 **The alert does not see any of this.** `scheduled-workflow-failure-issue.yml`'s
 gate fires on `conclusion == 'failure'` only when
 `event == 'schedule'` or the name-based `Build Mission Index` case applies;
-a push-triggered `Fuzzing`/`Scripts Tests` failure matches either cause's
+a push-triggered `Fuzzing`/`Scripts Tests` failure matches any cause's
 runs identically. The contrast is the same workflow failing on its daily
 schedule, which pages within minutes (#3905, 2026-11-06). Verified instances
 (all with `event: push` on the merge commit, all silent, all self-healed on
@@ -304,6 +352,7 @@ the next push):
 | 2026-12-04 19:38 | Fuzzing 47410367160 + Scripts Tests 47410367167 (merge 9005acb, PR #3994) | orphan-index (cause A) | `argo-14947-server-side-pagination-to-make-argocd-ui-a-rocket.json` | auto-index commit 0b33c82 at 19:38:24Z (13s after merge), next push run 47410703489 green |
 | 2026-12-05 04:22 | Fuzzing 47478282436 + Scripts Tests 47478282443 (merge 0d5e70fc, PR #4022) | coverage threshold: branches 83.97% vs 84% (cause B; no orphan, no index change) | none | next merge 65f7b7a8 lifted branches to 84.07%, next push runs green |
 | 2026-12-05 04:23 | Fuzzing 47478371665 + Scripts Tests 47478371686 (merge 3b1b9543, PR #4028) | same coverage-threshold failure, same 83.97% (cause B) | none | same |
+| 2026-12-05 00:42 | Fuzzing 47456284840 + Scripts Tests 47456284809 (merge f57bec50, PR #4016; `scripts/ exec-site ledger` job also failed) | exec-site ledger line drift: mission-content-validation.mjs 162/206 -> 200/244 (cause C; no orphan, no index change, coverage healthy, 2,466 of 2,469 tests passing) | none | PRs #4017/#4015 re-pinned the ledger lines; next green push 47461331044 on 821f07a at 01:26:16Z (44 minutes red) |
 
 Every cause-A `Fuzzing` run above failed in its "Run scanner regression
 test suite" step (`npm test`), the `runbook-catalog-invariants` orphan
@@ -313,7 +362,12 @@ exists in the record. The two cause-B rows failed the same step at the
 vitest global coverage gate instead (`ERROR: Coverage for branches
 (83.97%) does not meet global threshold (84%)`), with all 2,467 tests
 passing and the full coverage table printed in the log - the suite is
-healthy, the aggregate ratio is not.
+healthy, the aggregate ratio is not. The cause-C row failed the two
+ledger ratchet tests (`check-exec-sites-ledger.test.mjs`'s real-tree
+assertions) plus the `scripts/ exec-site ledger` job, with the ledger's
+own `2 missing, 2 stale` report as the discriminator - the suite is
+healthy and the ledger was never wrong about what runs at the sites,
+only the pinned line numbers went stale.
 
 **Why cause A is a race, not a content regression**: the auto-index commit
 lands seconds after the merge and contains exactly the missing index
@@ -345,7 +399,13 @@ red on the merge commit is invisible either way) is the workflow-file
 spec below. Cause B has no code half to fix: it is a real gate doing its
 job at the wrong point in the pipeline (post-merge on master rather than
 pre-merge on the PR), which is what the alert-gap spec below exists to
-surface.
+surface. Cause C has no code half either, for the same reason: the
+ledger's line pinning is the enforcement working as designed (a moved
+site SHOULD fail CI until a maintainer re-reviews it); the defect is that
+a branch can go green against a base that lacks the gate, so the
+enforcement first runs post-merge on the merge commit. The alert-gap spec
+below is what turns that first firing into a signal instead of 44 silent
+minutes.
 
 **Why the PR's own checks did not catch cause B (the 2026-12-05
 instance)**: PR #4022's five `pull_request` runs (Scripts Tests 47473752679,
@@ -361,6 +421,21 @@ the runs were still unapproved, so the branch never had a red
 recurrence, check whether the merging PR's own check state was real runs
 or a zero-job hold; the two need different fixes (coverage restoration
 vs. workflow-approval practice for first-time fork PRs).
+
+**Why the PR's own checks did not catch cause C (the 2026-12-05
+instance)**: PR #4016's `pull_request` runs were genuinely green - they
+ran at 00:15:28Z against the branch's base `1b516b9`, which predated the
+ledger gate by 25 minutes (#4011 merged at 00:40:13Z), so its
+`Scripts Tests` run had no `exec-sites-ledger` job and its vitest suite
+had no `check-exec-sites-ledger.test.mjs` (180 test files on the branch
+vs 181 after the gate landed). Nothing re-ran the PR's checks against the
+post-gate base before the merge at 00:42:11Z. The mechanism is the
+mirror image of cause B's: there the checks never ran at all, here they
+ran against a base that lacked the gate that would have caught the
+change. When triaging a cause-C recurrence, compare the merging PR's
+green check timestamps against the gate's merge time on master; a green
+run that predates the gate it needed is this mechanism, and the fix is
+the ledger re-pin, not the PR.
 
 **Detection** (the manual fallback; the alert's gate could not see
 push-event failures until spec 2 landed 2026-12-05 - a red master push
@@ -387,7 +462,15 @@ Triage any push `failure` by its log, not by its position in the table:
   failing metric, compare against `scripts/vitest.config.mjs`'s
   thresholds, and either restore coverage or re-baseline the threshold in
   the next PR. A `failure` that persists on the successor run is a real
-  regression in the suite, not either class.
+  regression in the suite, not this class.
+- If the log shows the `check-exec-sites-ledger` assertions failing (an
+  `expected [ ... ] to deeply equal []` naming `scripts/<file>:<line>`
+  keys, or the `scripts/ exec-site ledger` job reporting `N missing, N
+  stale`), it is cause C: a merge moved a ledgered exec site's line.
+  Re-pin the entry in `.github/exec-sites.txt` to the site's current line
+  (run `cd scripts && node check-exec-sites-ledger.mjs --strict` to list
+  every drift) and keep or strengthen the `validator-refs` annotation -
+  the site's guards did not change, only its position.
 
 **Immediate mitigation**:
 
@@ -411,6 +494,17 @@ Triage any push `failure` by its log, not by its position in the table:
    can silently cross it. If master is already red from cause B, the
    fastest repair is a follow-up PR that either restores the deleted
    coverage or re-baselines the threshold with the maintainer's consent.
+5. Cause C: before merging any PR that edits a file listed in
+   `.github/exec-sites.txt` (or that inserts lines above a listed site),
+   run `cd scripts && node check-exec-sites-ledger.mjs --strict` on the
+   rebased tree - it is seconds and reports every moved site. When a
+   branch has sat open while master moved (especially after a gate landed
+   or a large refactor merged), the rebase gap is exactly what the first
+   instance exploited: the gate can be two minutes old and still miss the
+   PR that needed it. If master is already red from cause C, the repair
+   is the two-line re-pin (see the cause-C row's self-heal column; both
+   #4017 and #4015 carried the identical fix, and whichever merges first
+   wins the race).
 
 ## Symptoms
 
@@ -708,13 +802,16 @@ original #3980 finding observed this for `Scripts Tests` during the
 2026-12-04 morning red window; the 2026-12-04 19:38Z instance (Fuzzing
 run 47410367160 and Scripts Tests run 47410367167 on merge `9005acb`,
 both failing the orphan-index invariant, both silent) plus the
-incident-class section above confirm it for `Fuzzing` too, with fifteen
-verified silent push failures since 2026-11-08 across both causes
-(eleven cause-A race runs through 2026-12-04, then the four cause-B
-coverage-threshold runs of 2026-12-05, which are NOT self-limited to the
-race class: the coverage-threshold cause recurs whenever a merge lowers
-the aggregate ratio below the floor, and the 2026-12-05 instance reached
-`master` precisely because the alert could not see it). Two edits in
+incident-class section above confirm it for `Fuzzing` too, with
+seventeen verified silent push failures since 2026-11-08 across three
+causes (eleven cause-A race runs through 2026-12-04, then the four
+cause-B coverage-threshold runs of 2026-12-05, which are NOT
+self-limited to the race class: the coverage-threshold cause recurs
+whenever a merge lowers the aggregate ratio below the floor, and the
+2026-12-05 instance reached `master` precisely because the alert could
+not see it; plus the two cause-C ledger-drift runs at 2026-12-05T00:42Z,
+which likewise recur whenever a merge moves a ledgered exec site that the
+merging branch's checks predated). Two edits in
 `.github/workflows/scheduled-workflow-failure-issue.yml`:
 
 Edit 1 - add `Scripts Tests` to the watch list (after `"Fuzzing"`;

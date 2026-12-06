@@ -37,12 +37,22 @@
  *   5. docs/slo.md's follow-up section records the third blind spot with
  *      the same shape as the first two (finding, evidence, fixed half,
  *      spec-carrier pointer).
+ *   6. Cause C (exec-site ledger line drift racing a gate's own landing,
+ *      first seen 2026-12-05T00:42Z) is a third distinct failure path
+ *      through the same blind spot: a merge moved ledgered exec sites
+ *      the merging branch's green checks predated, and the ledger
+ *      ratchet (scripts/check-exec-sites-ledger.mjs --strict plus its
+ *      real-tree tests) reddened both workflows post-merge. The runbook
+ *      must keep it documented as its own cause, the ledger gate it
+ *      exercises must keep existing, and docs/slo.md and the README
+ *      index row must carry the same instance.
  *
- * The fifteen verified silent push failures (2026-11-08 through
+ * The seventeen verified silent push failures (2026-11-08 through
  * 2026-12-05: eleven cause-A race runs, four cause-B coverage-threshold
- * runs) were diagnosed from GitHub's Actions API; the facts about this
- * repository's own files are the part that can silently rot, so they are
- * pinned here. Pure filesystem reads: no network, no GitHub API calls.
+ * runs, two cause-C ledger-drift runs) were diagnosed from GitHub's
+ * Actions API; the facts about this repository's own files are the part
+ * that can silently rot, so they are pinned here. Pure filesystem
+ * reads: no network, no GitHub API calls.
  */
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
@@ -66,7 +76,7 @@ describe('push-triggered test-failure alert-gap runbook drift guards', () => {
 
   it('documents the incident class with its evidence table', () => {
     expect(runbook).toContain(
-      '## Incident class: push-triggered `Fuzzing`/`Scripts Tests` failures raise no alert (two causes: the merge-race red flash and the coverage-threshold dip)',
+      '## Incident class: push-triggered `Fuzzing`/`Scripts Tests` failures raise no alert (three causes: the merge-race red flash, the coverage-threshold dip, and the exec-site ledger line drift)',
     )
     // Worked examples from the verified instances: the 2026-12-04 19:38Z
     // instance (run + merge SHA) and the November recurrence that bounds
@@ -96,6 +106,80 @@ describe('push-triggered test-failure alert-gap runbook drift guards', () => {
     expect(runbook).toContain('coverage restoration or threshold re-baselining')
   })
 
+  it('documents cause C: the exec-site ledger line drift that raced the gate landing', () => {
+    // The 2026-12-05T00:42Z instance is a third, distinct cause of the
+    // same blind spot: PR #4016 moved both ledgered exec sites in
+    // mission-content-validation.mjs (162/206 -> 200/244) two minutes
+    // after the ledger gate itself (PR #4011) merged, and #4016's green
+    // PR checks predated the gate, so the drift surfaced only on the
+    // post-merge push run. The runbook must keep it as its own cause
+    // with the discriminating log shape, or a recurrence gets triaged
+    // as the race (which it is not).
+    expect(runbook).toContain(
+      '### Cause C: exec-site ledger line drift racing a gate\'s own landing (first seen 2026-12-05, NOT a race, NOT a coverage issue)',
+    )
+    // The evidence-table row's load-bearing facts: both run IDs, the
+    // merge SHA, the line movement, and the 44-minute red window.
+    expect(runbook).toContain('47456284840')
+    expect(runbook).toContain('47456284809')
+    expect(runbook).toContain('f57bec50')
+    expect(runbook).toContain('162/206 -> 200/244')
+    expect(runbook).toContain('44 minutes red')
+    // The mechanism that let it bypass PR CI must stay recorded: the
+    // branch's checks ran against a base that lacked the gate.
+    expect(runbook).toContain('ran against a base that lacked the gate')
+    // The triage and mitigation steps must keep naming the ledger
+    // command that detects a recurrence in seconds.
+    expect(runbook).toContain('node check-exec-sites-ledger.mjs --strict')
+    // The three-cause framing must not regress to two.
+    expect(runbook).toContain(
+      'three causes: the merge-race red flash, the coverage-threshold dip, and the exec-site ledger line drift',
+    )
+  })
+
+  it('keeps the exec-site ledger gate cause C exercises in place and its file line-pinned', () => {
+    // Cause C's triage depends on two halves existing in code: the
+    // ledger gate itself (scripts/check-exec-sites-ledger.mjs, run
+    // --strict by the scripts/ exec-site ledger job) and the ledger
+    // file it checks (.github/exec-sites.txt). If either is renamed or
+    // removed, the runbook's cause-C guidance is dead text - this pairs
+    // them the way the race pairs its discriminator.
+    const ledgerScript = readFileSync(
+      join(REPO_ROOT, 'scripts', 'check-exec-sites-ledger.mjs'), 'utf-8',
+    )
+    expect(ledgerScript).toContain('--strict')
+    expect(ledgerScript).toContain('exec-sites.txt')
+    const ledger = readFileSync(
+      join(REPO_ROOT, '.github', 'exec-sites.txt'), 'utf-8',
+    )
+    // The entries are file:line-pinned; the first instance moved
+    // mission-content-validation.mjs's sites, so that file must keep
+    // ledgered entries (line numbers move, the file reference stays).
+    expect(ledger).toContain('scripts/mission-content-validation.mjs:')
+    // The ledger's own header names the moved-site rule the runbook's
+    // cause-C section cites as "working as designed".
+    expect(ledger).toContain('A MOVED site (line')
+    expect(ledger).toContain('change) also fails')
+  })
+
+  it('records the cause-C instance in docs/slo.md and the runbooks/README.md index row', () => {
+    // The blind-spot record must be complete in every surface that
+    // carries the class: slo.md's follow-up paragraph, the README's
+    // index row for the runbook, and the count sentences in both.
+    const slo = readFileSync(SLO, 'utf-8')
+    expect(slo).toContain('A third cause')
+    expect(slo).toContain('47456284809')
+    expect(slo).toContain('f57bec50')
+    expect(slo).toContain('2,466 of')
+    const readme = readFileSync(join(REPO_ROOT, 'runbooks', 'README.md'), 'utf-8')
+    expect(readme).toContain('three causes')
+    expect(readme).toContain('exec-site-ledger line-drift failures')
+    expect(readme).toContain('#4018')
+    // The count sentences must include the cause-C runs, not stop at
+    // the cause-B four.
+    expect(readme).toContain('seventeen silent red push runs')
+  })
+
   it('keeps the vitest coverage threshold the runbook blames for cause B at the value the docs quote', () => {
     // The runbook's cause-B section quotes a 84% branch floor and the
     // measured 83.97% / 84.07% numbers around it. If the threshold moves,
@@ -115,7 +199,7 @@ describe('push-triggered test-failure alert-gap runbook drift guards', () => {
     // same run IDs, so the blind-spot record stays complete there too.
     const slo = readFileSync(SLO, 'utf-8')
     expect(slo).toContain('47478282443')
-    expect(slo).toContain('A second cause with no code-side fix was confirmed on 2026-12-05')
+    expect(slo).toContain('A second cause was confirmed on 2026-12-05')
   })
 
   it('keeps the landed push arm and its doc claim paired: the alert gate covers both test workflows on master push runs', () => {
