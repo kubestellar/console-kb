@@ -91,14 +91,17 @@ function loadSourcesConfig(configPath = join(__dirname, 'knowledge-sources.yaml'
 }
 
 /**
- * Initialize source modules based on config.
+ * Initialize source modules based on config. `enabledSources` overrides the
+ * config's enabled flags (the ENABLED_SOURCES env var at the CLI entry; the
+ * injectable equivalent inside runGeneration so tests don't need to reimport
+ * with a mutated env).
  */
-function initializeSources(config) {
+function initializeSources(config, enabledSources = ENABLED_SOURCES) {
   const sources = []
 
   for (const [id, sourceConfig] of Object.entries(config.sources)) {
     if (!sourceConfig.enabled) continue
-    if (ENABLED_SOURCES && !ENABLED_SOURCES.includes(id)) continue
+    if (enabledSources && !enabledSources.includes(id)) continue
 
     switch (id) {
       case 'github-issues':
@@ -288,18 +291,75 @@ function formatReport(report) {
 }
 
 async function main() {
+  process.exitCode = await runGeneration()
+}
+
+/**
+ * The full generation run, extracted from main() as an injectable seam
+ * following the runCli convention of the sibling scripts (see issue #3398
+ * and its landed precedents: fuzz-mission-scanner #3399, fuzz-json-fixtures
+ * #3400, render-step-summary #3401, render-ci-step-summary #3402,
+ * mission-content-validation #3406, and mission-freshness-audit /
+ * check-exec-sites-ledger via #4029). v8 coverage does not attribute
+ * subprocess execution back to the parent, so the orchestration loop could
+ * not be measured by the vitest suite until it was importable and
+ * injectable.
+ *
+ * Every side effect main() reaches for is injectable so the in-process
+ * tests can drive the whole loop deterministically without the network,
+ * the clock, or the repo checkout: the GitHub client reads
+ * (findHighEngagementIssues, getIssueDetails, fetchPRDiffSummary, sleep),
+ * the knowledge-source config, the search-state save, the report write,
+ * and the Copilot issue creation. Behavior of the real CLI entry is
+ * unchanged — runGeneration() returns the POSIX exit code (0, or 1 when
+ * the error rate exceeds 30%) and main() maps it to process.exitCode.
+ */
+export async function runGeneration({
+  env = process.env,
+  githubToken = GITHUB_TOKEN,
+  sourcesConfig = null,
+  searchState = null,
+  findIssues = findHighEngagementIssues,
+  getDetails = getIssueDetails,
+  fetchDiffSummary = fetchPRDiffSummary,
+  sleepImpl = sleep,
+  createIssue = createCopilotIssue,
+  saveState = saveSearchState,
+  writeFile = writeFileSync,
+  cwd = process.cwd(),
+  // Named `logger` (not `log`) so the registry-drift scanner's static
+  // regex in render-ci-step-summary-registry-drift.test.mjs keeps finding
+  // the cncf-mission-generation-summary emission below — same convention
+  // as the runCli seams in mission-freshness-audit.mjs and
+  // check-exec-sites-ledger.mjs.
+  logger = log,
+  initializeSourcesImpl = null,
+} = {}) {
   const startedAt = Date.now()
-  if (!GITHUB_TOKEN) {
-    log.warn('Warning: GITHUB_TOKEN not set. API rate limits will be very low.')
+  const targetProjects = env.TARGET_PROJECTS
+    ? env.TARGET_PROJECTS.split(',').map(s => s.trim()).filter(Boolean)
+    : null
+  const batchIndex = env.BATCH_INDEX != null ? parseInt(env.BATCH_INDEX, 10) : null
+  const batchSize = parseInt(env.BATCH_SIZE || '20', 10)
+  const dryRun = env.DRY_RUN === 'true'
+  const forceRescan = env.FORCE_RESCAN === 'true'
+  const maxCopilotIssues = parseInt(env.MAX_COPILOT_ISSUES || '5', 10)
+  const enabledSources = env.ENABLED_SOURCES
+    ? env.ENABLED_SOURCES.split(',').map(s => s.trim()).filter(Boolean)
+    : null
+  if (!githubToken) {
+    logger.warn('Warning: GITHUB_TOKEN not set. API rate limits will be very low.')
   }
 
   // Load knowledge sources config and search state
-  const sourcesConfig = loadSourcesConfig()
-  const sources = initializeSources(sourcesConfig)
-  const searchState = FORCE_RESCAN ? { version: 1, lastUpdated: null, projects: {} } : loadSearchState()
+  const config = sourcesConfig ?? loadSourcesConfig()
+  const sources = initializeSourcesImpl
+    ? initializeSourcesImpl(config, enabledSources)
+    : initializeSources(config, enabledSources)
+  const state = searchState ?? (forceRescan ? { version: 1, lastUpdated: null, projects: {} } : loadSearchState())
 
   console.log(`Active sources: ${sources.map(s => s.id).join(', ')}`)
-  console.log(`Force rescan: ${FORCE_RESCAN}`)
+  console.log(`Force rescan: ${forceRescan}`)
 
   // Merge CNCF and other projects — normalize schema for non-CNCF entries
   const ALL_PROJECTS = [
@@ -313,36 +373,37 @@ async function main() {
     })),
   ]
 
-  let projects = TARGET_PROJECTS
-    ? ALL_PROJECTS.filter(p => TARGET_PROJECTS.includes(p.name))
+  let projects = targetProjects
+    ? ALL_PROJECTS.filter(p => targetProjects.includes(p.name))
     : ALL_PROJECTS
 
   // Apply batch slicing if BATCH_INDEX is set
-  if (BATCH_INDEX != null) {
-    const start = BATCH_INDEX * BATCH_SIZE
-    const end = start + BATCH_SIZE
+  if (batchIndex != null) {
+    const start = batchIndex * batchSize
+    const end = start + batchSize
     projects = projects.slice(start, end)
-    console.log(`Batch ${BATCH_INDEX}: projects ${start}-${Math.min(end, ALL_PROJECTS.length) - 1} of ${ALL_PROJECTS.length}`)
+    console.log(`Batch ${batchIndex}: projects ${start}-${Math.min(end, ALL_PROJECTS.length) - 1} of ${ALL_PROJECTS.length}`)
   }
 
   if (projects.length === 0) {
     console.log('No projects in this batch range. Exiting.')
-    const reportPath = join(process.cwd(), BATCH_INDEX != null ? `generation-report-${BATCH_INDEX}.md` : 'generation-report.md')
-    writeFileSync(reportPath, formatReport({ generated: 0, skipped: 0, errors: 0, projects: [], missions: [] }))
-    log.summary('cncf-mission-generation-summary', {
-      batchIndex: BATCH_INDEX ?? -1,
+    const reportPath = join(cwd, batchIndex != null ? `generation-report-${batchIndex}.md` : 'generation-report.md')
+    writeFile(reportPath, formatReport({ generated: 0, skipped: 0, errors: 0, projects: [], missions: [] }))
+    logger.summary('cncf-mission-generation-summary', {
+      batchIndex: batchIndex ?? -1,
       projectsProcessed: 0,
       generated: 0,
       skipped: 0,
       errors: 0,
       durationMs: Date.now() - startedAt,
     })
-    process.exit(0)
+    return 0
   }
 
-  console.log(`Processing ${projects.length} projects (${CNCF_PROJECTS.length} CNCF + ${OTHER_PROJECTS.length} other, min_reactions=${MIN_REACTIONS}, dry_run=${DRY_RUN})`)
+  console.log(`Processing ${projects.length} projects (${CNCF_PROJECTS.length} CNCF + ${OTHER_PROJECTS.length} other, min_reactions=${MIN_REACTIONS}, dry_run=${dryRun})`)
 
-  mkdirSync(SOLUTIONS_DIR, { recursive: true })
+  const solutionsDir = join(cwd, 'fixes', 'cncf-generated')
+  mkdirSync(solutionsDir, { recursive: true })
 
   const report = { generated: 0, skipped: 0, errors: 0, projects: [], missions: [] }
 
@@ -351,7 +412,7 @@ async function main() {
     const projectReport = { name: project.name, maturity: project.maturity, issuesFound: 0, generated: 0, errors: 0 }
     console.log(`\nProcessing ${project.name} (${project.repo})...`)
 
-    const projectDir = join(SOLUTIONS_DIR, project.name)
+    const projectDir = join(solutionsDir, project.name)
     mkdirSync(projectDir, { recursive: true })
 
     // --- Process each knowledge source ---
@@ -359,15 +420,15 @@ async function main() {
       try {
         if (source.builtin && source.id === 'github-issues') {
           // Original built-in GitHub issues flow
-          const sourceState = getSourceState(searchState, project.repo, 'github-issues')
-          const issues = await findHighEngagementIssues(project)
+          const sourceState = getSourceState(state, project.repo, 'github-issues')
+          const issues = await findIssues(project)
           projectReport.issuesFound += issues.length
           console.log(`  [github-issues] Found ${issues.length} high-engagement issues`)
 
           const newIds = []
           for (const issue of issues) {
             const canonicalId = `gh:${project.repo}#${issue.number}`
-            if (!FORCE_RESCAN && sourceState.processedIds.includes(canonicalId)) {
+            if (!forceRescan && sourceState.processedIds.includes(canonicalId)) {
               console.log(`  [github-issues] Skipping already-processed: #${issue.number}`)
               report.skipped++
               continue
@@ -383,7 +444,7 @@ async function main() {
 
             try {
               console.log(`  [github-issues] Processing issue #${issue.number}: ${issue.title.slice(0, 60)}...`)
-              const details = await getIssueDetails(owner, repo, issue.number)
+              const details = await getDetails(owner, repo, issue.number)
               if (!details) {
                 log.warn(`  Could not fetch details for #${issue.number}, skipping.`)
                 continue
@@ -393,7 +454,7 @@ async function main() {
 
               // Fetch PR diff summary for richer Copilot context
               if (details.linkedPR?.number) {
-                resolution.prDiffSummary = await fetchPRDiffSummary(owner, repo, details.linkedPR.number)
+                resolution.prDiffSummary = await fetchDiffSummary(owner, repo, details.linkedPR.number)
               }
 
               // Quality gate — ensure enough content for Copilot to work with
@@ -405,13 +466,13 @@ async function main() {
               }
 
               // Enforce per-run issue limit to avoid flooding
-              if (report.generated >= MAX_COPILOT_ISSUES_PER_RUN) {
-                console.log(`  [LIMIT] Reached max ${MAX_COPILOT_ISSUES_PER_RUN} Copilot issues per run`)
+              if (report.generated >= maxCopilotIssues) {
+                console.log(`  [LIMIT] Reached max ${maxCopilotIssues} Copilot issues per run`)
                 break
               }
 
               // Create GitHub issue for Copilot to generate the mission
-              const result = await createCopilotIssue(project, details.issue, resolution, details.linkedPR)
+              const result = await createIssue(project, details.issue, resolution, details.linkedPR)
 
               if (!result) {
                 console.log(`  Skipped #${issue.number} (issue creation failed)`)
@@ -430,18 +491,18 @@ async function main() {
                 issueNumber: result.issueNumber,
                 issueUrl: result.url,
               })
-              await sleep(1000) // Rate limit: 1 issue per second
+              await sleepImpl(1000) // Rate limit: 1 issue per second
             } catch (err) {
-              log.error(`  Error processing issue #${issue.number}: ${err.message}`)
+              logger.error(`  Error processing issue #${issue.number}: ${err.message}`)
               projectReport.errors++
               report.errors++
             }
           }
 
-          updateSourceState(searchState, project.repo, 'github-issues', newIds)
+          updateSourceState(state, project.repo, 'github-issues', newIds)
         } else if (!source.builtin && source.instance) {
           // External source (Reddit, SO, Discussions)
-          const sourceState = getSourceState(searchState, project.repo, source.id)
+          const sourceState = getSourceState(state, project.repo, source.id)
           console.log(`  [${source.id}] Searching...`)
 
           try {
@@ -491,10 +552,10 @@ async function main() {
                   continue
                 }
 
-                if (DRY_RUN) {
+                if (dryRun) {
                   console.log(`  [DRY RUN] Would write: ${filePath} (score: ${qualityResult.score})`)
                 } else {
-                  writeFileSync(filePath, JSON.stringify(mission, null, 2) + '\n')
+                  writeFile(filePath, JSON.stringify(mission, null, 2) + '\n')
                   console.log(`  [${source.id}] Written: ${slug}.json (score: ${qualityResult.score})`)
                 }
 
@@ -507,47 +568,47 @@ async function main() {
                   sourceIssue: mission.metadata?.sourceUrl || '',
                 })
               } catch (err) {
-                log.error(`  [${source.id}] Error processing ${canonicalId}: ${err.message}`)
+                logger.error(`  [${source.id}] Error processing ${canonicalId}: ${err.message}`)
                 projectReport.errors++
                 report.errors++
                 newIds.push(canonicalId) // Don't retry failed items
               }
             }
 
-            updateSourceState(searchState, project.repo, source.id, newIds, result.cursor || null)
+            updateSourceState(state, project.repo, source.id, newIds, result.cursor || null)
           } catch (err) {
-            log.error(`  [${source.id}] Search error for ${project.name}: ${err.message}`)
+            logger.error(`  [${source.id}] Search error for ${project.name}: ${err.message}`)
             projectReport.errors++
             report.errors++
           }
         }
       } catch (err) {
-        log.error(`  [${source.id}] Fatal error for ${project.name}: ${err.message}`)
+        logger.error(`  [${source.id}] Fatal error for ${project.name}: ${err.message}`)
         projectReport.errors++
         report.errors++
       }
     }
 
     report.projects.push(projectReport)
-    await sleep(500)
+    await sleepImpl(500)
   }
 
   // Save updated search state
-  if (!DRY_RUN) {
-    saveSearchState(searchState)
+  if (!dryRun) {
+    saveState(state)
     console.log('\nSearch state saved.')
   }
 
   // Write generation report (batch-specific filename if batching)
-  const reportName = BATCH_INDEX != null ? `generation-report-${BATCH_INDEX}.md` : 'generation-report.md'
-  const reportPath = join(process.cwd(), reportName)
-  writeFileSync(reportPath, formatReport(report))
+  const reportName = batchIndex != null ? `generation-report-${batchIndex}.md` : 'generation-report.md'
+  const reportPath = join(cwd, reportName)
+  writeFile(reportPath, formatReport(report))
   console.log(`\nReport written to: ${reportPath}`)
   console.log(`Done: ${report.generated} generated, ${report.skipped} skipped, ${report.errors} errors`)
 
   const durationMs = Date.now() - startedAt
-  log.summary('cncf-mission-generation-summary', {
-    batchIndex: BATCH_INDEX ?? -1,
+  logger.summary('cncf-mission-generation-summary', {
+    batchIndex: batchIndex ?? -1,
     projectsProcessed: projects.length,
     generated: report.generated,
     skipped: report.skipped,
@@ -558,9 +619,10 @@ async function main() {
   // Exit with error if error rate is too high (>30% of total attempted)
   const totalAttempted = report.generated + report.skipped + report.errors
   if (totalAttempted > 0 && report.errors / totalAttempted > 0.3) {
-    log.error(`Error rate ${(report.errors / totalAttempted * 100).toFixed(1)}% exceeds 30% threshold`)
-    process.exit(1)
+    logger.error(`Error rate ${(report.errors / totalAttempted * 100).toFixed(1)}% exceeds 30% threshold`)
+    return 1
   }
+  return 0
 }
 
 // Only run main when executed directly
