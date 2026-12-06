@@ -23,7 +23,11 @@
  *   authenticated; the catalog's ~100 non-Helm missions exhaust the
  *   anonymous budget mid-run, which classifies real drift as
  *   `unknown`). CI wiring that exports the token belongs to the
- *   workflows lane.
+ *   workflows lane. The summary record and JSON report carry a `ghAuth`
+ *   marker ('token' | 'anonymous') so a rate-limited run's tier counts
+ *   can never be mistaken for an authenticated run's: two local runs
+ *   minutes apart read 13 vs 0 stale-app and 93 vs 108 unknown on the
+ *   same catalog, and nothing in either record said why.
  * - Version comparison is semver-shaped, v-prefix tolerant (helm
  *   constraints accept a leading `v`), and prerelease-suffixed latest
  *   versions (alpha/beta/rc) are reported but never counted as the
@@ -220,14 +224,24 @@ export function chartVersionsFromIndexBody(body, chart) {
  * Audit every mission in a fixes directory.
  * fetchImpl is injectable for tests (default: global fetch).
  * ghLatest is injectable for tests: (repo) => Promise<tag|null>.
+ * env is injectable for tests (default: process.env): the auth mode it
+ * selects is reported back as ghAuth, so a rate-limited anonymous run's
+ * counts cannot be mistaken for an authenticated run's.
  */
-export async function auditCatalog(fixesDir, { fetchImpl = fetch, ghLatest = null, now = () => new Date() } = {}) {
+export async function auditCatalog(
+  fixesDir,
+  { fetchImpl = fetch, ghLatest = null, now = () => new Date(), env = process.env } = {}
+) {
   const files = existsSync(fixesDir)
     ? readdirSync(fixesDir).filter((f) => f.endsWith('.json')).sort()
     : []
   const results = []
   const indexCache = new Map()
 
+  // 'token' | 'anonymous': recorded in the report and the summary record
+  // because the two modes read very different tier counts at the same
+  // catalog state (60/hour anonymous exhausts mid-catalog).
+  const ghAuth = env.GITHUB_TOKEN ? 'token' : 'anonymous'
   const ghHeaders = { Accept: 'application/vnd.github+json' }
   // Anonymous api.github.com allows 60 requests/hour per IP; the catalog
   // has ~100 non-Helm missions, so an unauthenticated run exhausts the
@@ -235,8 +249,8 @@ export async function auditCatalog(fixesDir, { fetchImpl = fetch, ghLatest = nul
   // `unknown` with reason `no latest release` even when the repo has
   // releases. CI and local callers that export GITHUB_TOKEN get the
   // 5,000/hour authenticated budget and a truthful tier count.
-  if (process.env.GITHUB_TOKEN) {
-    ghHeaders.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`
+  if (ghAuth === 'token') {
+    ghHeaders.Authorization = `Bearer ${env.GITHUB_TOKEN}`
   }
   const defaultGhLatest = async (repo) => {
     try {
@@ -325,7 +339,7 @@ export async function auditCatalog(fixesDir, { fetchImpl = fetch, ghLatest = nul
 
   const counts = {}
   for (const r of results) counts[r.tier] = (counts[r.tier] || 0) + 1
-  return { generatedAt: now().toISOString(), counts, results }
+  return { generatedAt: now().toISOString(), ghAuth, counts, results }
 }
 
 /**
@@ -343,9 +357,9 @@ export async function auditCatalog(fixesDir, { fetchImpl = fetch, ghLatest = nul
  * render-ci-step-summary.mjs), and the --report-out JSON write. Returns a
  * POSIX exit code (always 0: reporting tool, never fails the pipeline).
  *
- * `argv`, `logger`, `writeFile`, `now` and `fetchImpl`/`ghLatest` (passed
- * through to auditCatalog) are injectable so tests can drive the CLI path
- * without spawning a process or touching the network.
+ * `argv`, `logger`, `writeFile`, `now` and `fetchImpl`/`ghLatest`/`env`
+ * (passed through to auditCatalog) are injectable so tests can drive the
+ * CLI path without spawning a process or touching the network.
  */
 export async function runCli({
   argv = process.argv.slice(2),
@@ -354,10 +368,11 @@ export async function runCli({
   now = () => new Date(),
   fetchImpl = fetch,
   ghLatest = null,
+  env = process.env,
 } = {}) {
   const fixesDir = argValue(argv, '--fixes-dir') || 'fixes/cncf-install'
   const reportOut = argValue(argv, '--report-out')
-  const report = await auditCatalog(fixesDir, { fetchImpl, ghLatest, now })
+  const report = await auditCatalog(fixesDir, { fetchImpl, ghLatest, now, env })
   for (const r of report.results) {
     if (r.tier === 'broken') {
       logger.warn('broken pin', { file: r.file, chart: r.chart, pinned: r.pinned, latest: r.latest })
@@ -367,6 +382,7 @@ export async function runCli({
   }
   logger.summary('mission-freshness-audit-summary', {
     fixesDir,
+    ghAuth: report.ghAuth,
     total: report.results.length,
     ...report.counts,
   })
