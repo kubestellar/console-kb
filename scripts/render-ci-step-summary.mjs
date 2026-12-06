@@ -147,6 +147,7 @@ export const KNOWN_EVENTS = {
   'mission-freshness-audit-summary': {
     fields: [
       ['fixesDir', 'Fixes dir'],
+      ['ghAuth', 'GitHub auth'],
       ['total', 'Missions audited'],
       ['current', 'Current'],
       ['stale-chart', 'Stale chart pins'],
@@ -158,7 +159,11 @@ export const KNOWN_EVENTS = {
     // The audit is a reporting tool (exit 0 always), but a `broken` pin
     // is a mission whose install command cannot resolve at all — the
     // class issue #3975 filed 26 of — so surface it as a fail while
-    // stale/unknown counts stay informational.
+    // stale/unknown counts stay informational. The `ghAuth` row exists
+    // because an anonymous run (60/hour GitHub budget vs the catalog's
+    // ~100 non-Helm missions) reclassifies un-looked-up drift as
+    // `unknown`: a count table without the auth mode cannot say whether
+    // `unknown: 108` is real or just rate-limited.
     result: s => ((s.broken ?? 0) > 0 ? '❌ fail' : '✅ pass'),
   },
   'cncf-mission-generation-summary': {
