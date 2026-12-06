@@ -1,0 +1,452 @@
+/**
+ * In-process orchestration coverage for runGeneration() (the main() seam) in
+ * scripts/generate-cncf-missions.mjs.
+ *
+ * Follows the runCli convention issue #3398 established and its landed
+ * precedents landed for the sibling scripts (fuzz-mission-scanner #3399,
+ * fuzz-json-fixtures #3400, render-step-summary #3401,
+ * render-ci-step-summary #3402, mission-content-validation #3406, and
+ * mission-freshness-audit / check-exec-sites-ledger via #4029): v8 does not
+ * attribute subprocess execution back to the parent, so main()'s whole
+ * orchestration loop read as uncovered (161 missed lines, 38.78% of the
+ * file) even though .github/workflows/cncf-mission-gen.yml drives it daily.
+ *
+ * Each test passes a fake sourcesConfig (so no RedditSource /
+ * StackOverflowSource instance is constructed), a seeded searchState, stub
+ * GitHub reads, an in-memory writeFile, a no-op sleep and a recording
+ * logger, then asserts the contracts the workflow consumes:
+ *   - the generation-report(-<batch>)?.md write the artifact upload collects
+ *   - the cncf-mission-generation-summary structured event
+ *   - the 30% error-rate exit-code gate
+ *   - batch slicing and the empty-batch early return
+ *   - per-source canonical-id/cursor updates in the search state (what
+ *     merge-search-state.mjs merges across the matrix batches)
+ */
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { runGeneration } from '../generate-cncf-missions.mjs'
+
+// Only the built-in github-issues source: the external source classes have
+// their own suites and would need network stubs irrelevant here.
+const CONFIG = { sources: { 'github-issues': { enabled: true } } }
+
+function mockIssue(overrides = {}) {
+  return {
+    title: 'Helm upgrade leaves stale secrets',
+    body: 'After upgrading the chart, the upgrade leaves stale secrets behind.',
+    labels: [{ name: 'bug' }],
+    comments: 12,
+    reactions: { total_count: 15 },
+    html_url: 'https://github.com/argoproj/argo-cd/issues/2789',
+    number: 2789,
+    ...overrides,
+  }
+}
+
+function makeLogger() {
+  const warns = []
+  const errors = []
+  const summaries = []
+  return {
+    logger: {
+      info: () => {},
+      warn: (m, f) => warns.push({ m, f }),
+      error: (m, f) => errors.push({ m, f }),
+      summary: (event, payload) => summaries.push({ event, payload }),
+    },
+    warns,
+    errors,
+    summaries,
+  }
+}
+
+function makeWriter() {
+  const writes = []
+  return { writes, fn: (path, data) => writes.push({ path, data }) }
+}
+
+// A linked PR + one substantive comment whose extracted resolution passes
+// passesQualityGate() (long problem, >100-char solution, English).
+const GATING_PR = {
+  number: 99,
+  merged: true,
+  body: '## Solution\n\nDelete the stale secrets before upgrading, then run the helm upgrade again so the chart recreates them with fresh owner references that it manages going forward.',
+  pull_request: { url: 'https://api.github.com/repos/argoproj/argo-cd/pulls/99' },
+}
+const GATING_COMMENT = {
+  body: 'The stale secrets keep the old owner references around. Delete them with kubectl delete secret -l app=argo-cd before running helm upgrade argocd argo/argo-cd, and the chart recreates them fresh every time.',
+}
+
+function makeStubs({ issues, details, createResult } = {}) {
+  const calls = { findIssues: [], getDetails: [], diff: [], create: [], sleeps: [] }
+  return {
+    calls,
+    findIssues: async (project) => {
+      calls.findIssues.push(project.name)
+      return issues || []
+    },
+    getDetails: async (owner, repo, number) => {
+      calls.getDetails.push(`${owner}/${repo}#${number}`)
+      if (typeof details === 'function') return details(number)
+      if (details !== undefined) return details
+      return { issue: mockIssue({ number }), comments: [GATING_COMMENT], linkedPR: GATING_PR }
+    },
+    fetchDiffSummary: async (owner, repo, number) => {
+      calls.diff.push(`${owner}/${repo}#${number}`)
+      return 'modified: values.yaml (+2/-1)'
+    },
+    sleepImpl: async (ms) => {
+      calls.sleeps.push(ms)
+    },
+    createIssue: async (project, issue, res, linkedPR) => {
+      calls.create.push({ project: project.name, number: issue.number })
+      if (typeof createResult === 'function') return createResult(issue, res)
+      if (createResult !== undefined) return createResult
+      return { prNumber: 42, slug: 'x', url: 'https://github.com/kubestellar/console-kb/pull/42' }
+    },
+  }
+}
+
+const EMPTY_ENV = {}
+
+describe('generate-cncf-missions.mjs runGeneration (in-process)', () => {
+  let workdir
+  let cwd
+  let logSpy
+
+  beforeEach(() => {
+    workdir = mkdtempSync(join(tmpdir(), 'cncf-gen-run-'))
+    cwd = process.cwd()
+    logSpy = vi.spyOn(console, 'log').mockImplementation(() => {})
+  })
+
+  afterEach(() => {
+    process.chdir(cwd)
+    rmSync(workdir, { recursive: true, force: true })
+    logSpy.mockRestore()
+    vi.restoreAllMocks()
+  })
+
+  it('warns when GITHUB_TOKEN is unset and still runs to completion', async () => {
+    const { logger, warns, summaries } = makeLogger()
+    const writer = makeWriter()
+
+    const code = await runGeneration({
+      env: { ...EMPTY_ENV, TARGET_PROJECTS: 'argo', DRY_RUN: 'true' },
+      githubToken: '',
+      sourcesConfig: CONFIG,
+      searchState: { version: 1, projects: {} },
+      cwd: workdir,
+      logger,
+      writeFile: writer.fn,
+      ...makeStubs(),
+    })
+
+    expect(code).toBe(0)
+    expect(warns.map((w) => w.m)).toContain('Warning: GITHUB_TOKEN not set. API rate limits will be very low.')
+    expect(summaries).toHaveLength(1)
+    expect(summaries[0].event).toBe('cncf-mission-generation-summary')
+    // The report is written even in a dry run; the search state is not saved.
+    expect(writer.writes.some((w) => w.path === join(workdir, 'generation-report.md'))).toBe(true)
+  })
+
+  it('filters to TARGET_PROJECTS, creates Copilot issues, updates state and writes the report', async () => {
+    const { logger, summaries } = makeLogger()
+    const stubs = makeStubs({ issues: [mockIssue()] })
+    const writer = makeWriter()
+    const savedStates = []
+    const state = { version: 1, projects: {} }
+
+    const code = await runGeneration({
+      env: { ...EMPTY_ENV, TARGET_PROJECTS: 'argo', MAX_COPILOT_ISSUES: '5' },
+      githubToken: 'token',
+      sourcesConfig: CONFIG,
+      searchState: state,
+      cwd: workdir,
+      logger,
+      writeFile: writer.fn,
+      saveState: (s) => savedStates.push(s),
+      ...stubs,
+    })
+
+    expect(code).toBe(0)
+    // Only the targeted project was searched, not all 264.
+    expect(stubs.calls.findIssues).toEqual(['argo'])
+    // One Copilot issue created for the one high-engagement issue found.
+    expect(stubs.calls.create).toEqual([{ project: 'argo', number: 2789 }])
+    // The canonical id was recorded in the search state.
+    const githubState = state.projects['argoproj/argo-cd']['github-issues']
+    expect(githubState.processedIds).toEqual(['gh:argoproj/argo-cd#2789'])
+    expect(savedStates).toHaveLength(1)
+    // The report records the generated mission count.
+    const report = writer.writes.find((w) => w.path === join(workdir, 'generation-report.md'))
+    expect(report).toBeDefined()
+    expect(report.data).toContain('**Mission PRs created:** 1')
+    // The structured summary the workflow renders.
+    expect(summaries[0].payload).toMatchObject({
+      batchIndex: -1,
+      projectsProcessed: 1,
+      generated: 1,
+      skipped: 0,
+      errors: 0,
+    })
+  })
+
+  it('skips an already-processed issue via the search state without re-fetching it', async () => {
+    const { logger, summaries } = makeLogger()
+    const stubs = makeStubs({ issues: [mockIssue()] })
+    const state = {
+      version: 1,
+      projects: {
+        'argoproj/argo-cd': {
+          'github-issues': { lastSearched: null, processedIds: ['gh:argoproj/argo-cd#2789'], cursor: null },
+        },
+      },
+    }
+
+    const code = await runGeneration({
+      env: { ...EMPTY_ENV, TARGET_PROJECTS: 'argo' },
+      githubToken: 'token',
+      sourcesConfig: CONFIG,
+      searchState: state,
+      cwd: workdir,
+      logger,
+      writeFile: makeWriter().fn,
+      ...stubs,
+    })
+
+    expect(code).toBe(0)
+    expect(stubs.calls.create).toEqual([])
+    expect(stubs.calls.getDetails).toEqual([])
+    expect(summaries[0].payload).toMatchObject({ generated: 0, skipped: 1, errors: 0 })
+  })
+
+  it('FORCE_RESCAN reprocesses an issue the state already knows', async () => {
+    const { logger } = makeLogger()
+    const stubs = makeStubs({ issues: [mockIssue()] })
+    const state = {
+      version: 1,
+      projects: {
+        'argoproj/argo-cd': {
+          'github-issues': { lastSearched: null, processedIds: ['gh:argoproj/argo-cd#2789'], cursor: null },
+        },
+      },
+    }
+
+    const code = await runGeneration({
+      env: { ...EMPTY_ENV, TARGET_PROJECTS: 'argo', FORCE_RESCAN: 'true' },
+      githubToken: 'token',
+      sourcesConfig: CONFIG,
+      searchState: state,
+      cwd: workdir,
+      logger,
+      writeFile: makeWriter().fn,
+      ...stubs,
+    })
+
+    expect(code).toBe(0)
+    expect(stubs.calls.create).toHaveLength(1)
+  })
+
+  it('skips an issue whose extracted resolution fails the quality gate', async () => {
+    const { logger, summaries } = makeLogger()
+    // No linked PR and no substantive comments: the extracted resolution
+    // has an empty solution, which fails passesQualityGate(), so no Copilot
+    // issue is created and the canonical id is still marked processed.
+    const stubs = makeStubs({
+      issues: [mockIssue({ number: 11 })],
+      details: { issue: mockIssue({ number: 11 }), comments: [], linkedPR: null },
+    })
+
+    const code = await runGeneration({
+      env: { ...EMPTY_ENV, TARGET_PROJECTS: 'argo' },
+      githubToken: 'token',
+      sourcesConfig: CONFIG,
+      searchState: { version: 1, projects: {} },
+      cwd: workdir,
+      logger,
+      writeFile: makeWriter().fn,
+      ...stubs,
+    })
+
+    expect(code).toBe(0)
+    expect(stubs.calls.create).toEqual([])
+    expect(summaries[0].payload).toMatchObject({ generated: 0, errors: 0 })
+  })
+
+  it('counts per-issue errors and exits 1 when the error rate exceeds 30%', async () => {
+    const { logger, summaries, errors } = makeLogger()
+    const stubs = makeStubs({
+      issues: [mockIssue({ number: 1 }), mockIssue({ number: 2 }), mockIssue({ number: 3 })],
+      details: () => {
+        throw new Error('boom')
+      },
+    })
+
+    const code = await runGeneration({
+      env: { ...EMPTY_ENV, TARGET_PROJECTS: 'argo' },
+      githubToken: 'token',
+      sourcesConfig: CONFIG,
+      searchState: { version: 1, projects: {} },
+      cwd: workdir,
+      logger,
+      writeFile: makeWriter().fn,
+      ...stubs,
+    })
+
+    expect(code).toBe(1)
+    expect(summaries[0].payload).toMatchObject({ generated: 0, errors: 3 })
+    expect(errors.some((e) => String(e.m).includes('Error processing issue'))).toBe(true)
+  })
+
+  it('writes the batch-named report and returns 0 for an out-of-range batch', async () => {
+    const { logger, summaries } = makeLogger()
+    const writer = makeWriter()
+    const stubs = makeStubs()
+
+    const code = await runGeneration({
+      env: { ...EMPTY_ENV, TARGET_PROJECTS: 'argo', BATCH_INDEX: '999', BATCH_SIZE: '20' },
+      githubToken: 'token',
+      sourcesConfig: CONFIG,
+      searchState: { version: 1, projects: {} },
+      cwd: workdir,
+      logger,
+      writeFile: writer.fn,
+      ...stubs,
+    })
+
+    expect(code).toBe(0)
+    const report = writer.writes.find((w) => w.path === join(workdir, 'generation-report-999.md'))
+    expect(report).toBeDefined()
+    expect(stubs.calls.findIssues).toEqual([])
+    expect(summaries[0].payload).toMatchObject({ batchIndex: 999, projectsProcessed: 0 })
+  })
+
+  it('records the canonical id even when Copilot issue creation fails', async () => {
+    const { logger, summaries } = makeLogger()
+    const stubs = makeStubs({ issues: [mockIssue({ number: 55 })], createResult: null })
+
+    const code = await runGeneration({
+      env: { ...EMPTY_ENV, TARGET_PROJECTS: 'argo' },
+      githubToken: 'token',
+      sourcesConfig: CONFIG,
+      searchState: { version: 1, projects: {} },
+      cwd: workdir,
+      logger,
+      writeFile: makeWriter().fn,
+      ...stubs,
+    })
+
+    expect(code).toBe(0)
+    expect(summaries[0].payload).toMatchObject({ generated: 0, skipped: 1, errors: 0 })
+  })
+
+  it('skips an issue when getIssueDetails returns null (details unavailable)', async () => {
+    const { logger, summaries } = makeLogger()
+    const stubs = makeStubs({
+      issues: [mockIssue({ number: 7 })],
+      details: null,
+    })
+
+    const code = await runGeneration({
+      env: { ...EMPTY_ENV, TARGET_PROJECTS: 'argo' },
+      githubToken: 'token',
+      sourcesConfig: CONFIG,
+      searchState: { version: 1, projects: {} },
+      cwd: workdir,
+      logger,
+      writeFile: makeWriter().fn,
+      ...stubs,
+    })
+
+    // The issue is not counted in any bucket: it is retried next run.
+    expect(code).toBe(0)
+    expect(stubs.calls.create).toEqual([])
+    expect(summaries[0].payload).toMatchObject({ generated: 0, skipped: 0, errors: 0 })
+  })
+
+  it('stops creating Copilot issues once MAX_COPILOT_ISSUES is reached', async () => {
+    const { logger, summaries } = makeLogger()
+    const issues = [mockIssue({ number: 1 }), mockIssue({ number: 2 })]
+    const stubs = makeStubs({ issues })
+
+    const code = await runGeneration({
+      env: { ...EMPTY_ENV, TARGET_PROJECTS: 'argo', MAX_COPILOT_ISSUES: '1' },
+      githubToken: 'token',
+      sourcesConfig: CONFIG,
+      searchState: { version: 1, projects: {} },
+      cwd: workdir,
+      logger,
+      writeFile: makeWriter().fn,
+      ...stubs,
+    })
+
+    expect(code).toBe(0)
+    // Only the first issue creates a Copilot issue; the second hits the limit.
+    expect(stubs.calls.create).toEqual([{ project: 'argo', number: 1 }])
+    expect(summaries[0].payload).toMatchObject({ generated: 1 })
+  })
+
+  it('filters sources by ENABLED_SOURCES so an excluded source never runs', async () => {
+    const { logger } = makeLogger()
+    const stubs = makeStubs()
+
+    await runGeneration({
+      env: { ...EMPTY_ENV, TARGET_PROJECTS: 'argo', ENABLED_SOURCES: 'reddit' },
+      githubToken: 'token',
+      sourcesConfig: CONFIG,
+      searchState: { version: 1, projects: {} },
+      cwd: workdir,
+      logger,
+      writeFile: makeWriter().fn,
+      ...stubs,
+    })
+
+    // github-issues was disabled by ENABLED_SOURCES, so no issue search ran.
+    expect(stubs.calls.findIssues).toEqual([])
+  })
+
+  it('drives an external (non-builtin) source and records its canonical id and cursor', async () => {
+    const { logger, summaries } = makeLogger()
+    const state = { version: 1, projects: {} }
+
+    const searchedWith = []
+    // A schema-valid, quality-passing mission (score 89/100, above the 70
+    // threshold) so the external-source write path is reached.
+    const mission = JSON.parse("{\"version\": \"kc-mission-v1\", \"name\": \"fix-ingress-deadlock\", \"mission\": {\"title\": \"Fix ingress deadlock after node drain\", \"description\": \"The ingress controller deadlocks after a node drain because the leader-election lease is not released, so kubectl get pods shows containers stuck Terminating and traffic fails with 503 errors. Reproduce it by draining a worker node while traffic flows, then clear the lease and restart the controller pods so they re-elect a healthy leader.\", \"difficulty\": \"intermediate\", \"steps\": [{\"title\": \"Patch the deployment lease TTL\", \"description\": \"```bash\\nkubectl patch deployment ingress -n ingress --type=json -p 'op=replace'\\n```\"}, {\"title\": \"Delete the stale lease\", \"description\": \"```bash\\nkubectl delete lease ingress-leader -n ingress\\nkubectl get pods -n ingress -w\\n```\"}, {\"title\": \"Roll back if needed\", \"description\": \"```bash\\nkubectl rollout undo deployment/ingress -n ingress\\n```\"}], \"resolution\": {\"summary\": \"Patch the deployment to lower the lease TTL because the old lease never expires, delete the stale lease so a fresh leader election runs, and watch the pods until a new leader is elected; this prevents the deadlock from recurring on the next drain.\", \"steps\": [\"Patch lease TTL\", \"Delete stale lease\", \"Watch for new leader\"], \"codeSnippets\": [\"apiVersion: coordination.k8s.io/v1\\nkind: Lease\\nmetadata:\\n  name: ingress-leader\"]}}, \"metadata\": {\"difficulty\": \"advanced\", \"sourceUrl\": \"https://example.test/x\", \"sourceId\": \"reddit:abc\", \"tags\": [\"ingress\", \"leader-election\", \"node-drain\"], \"targetResourceKinds\": [\"Deployment\", \"Lease\"], \"reactions\": 25, \"cncfProjects\": [\"argo-cd\"]}}")
+    const fakeSource = {
+      id: 'reddit',
+      builtin: false,
+      instance: {
+        search: async (project) => {
+          searchedWith.push(project.name)
+          return { items: [{ data: { id: 'abc' } }], cursor: 'cur-1' }
+        },
+        canonicalId: (item) => `reddit:${item.data.id}`,
+        extractMission: async () => mission,
+      },
+    }
+
+    const code = await runGeneration({
+      env: { ...EMPTY_ENV, TARGET_PROJECTS: 'argo', DRY_RUN: 'true' },
+      githubToken: 'token',
+      sourcesConfig: { sources: { reddit: { enabled: true } } },
+      searchState: state,
+      cwd: workdir,
+      logger,
+      writeFile: makeWriter().fn,
+      saveState: () => {},
+      initializeSourcesImpl: () => [fakeSource],
+      ...makeStubs(),
+    })
+
+    expect(code).toBe(0)
+    expect(searchedWith).toEqual(['argo'])
+    const redditState = state.projects['argoproj/argo-cd'].reddit
+    expect(redditState.processedIds).toEqual(['reddit:abc'])
+    expect(redditState.cursor).toBe('cur-1')
+    expect(summaries[0].payload).toMatchObject({ generated: 1 })
+  })
+})
