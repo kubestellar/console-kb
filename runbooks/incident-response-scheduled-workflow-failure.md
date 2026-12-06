@@ -117,7 +117,7 @@ and run logs returning 404 because no job ever started):
 | 2026-11-09 17:42:57-17:43:00 | `quality/fix-mission-index-falco-3733` (PR #3917) | same four | every `pull_request`-triggered workflow on the same head |
 | 2026-12-04 02:55:46-02:56:24 | `hive/adopt-3936`/`3941`/`3942`/`3943`/`3944`/`3947` (PRs #3954-#3959) | same four, on all six PRs, 24 runs total | every `pull_request`-triggered workflow on all six heads |
 | 2026-12-04 02:55-10:49 (sustained, not a short burst) | every `pull_request_target`-triggered branch pushed in the window: `hive/adopt-3936`-`3947`, `quality/test-llm-env-isolation`, `ops/pr-target-startup-failure-alert`, `scanner/fix-3963`, `scanner/fix-3967-startup-failure-alert`, `outreach/*`, `telemetry/*` | all four, at a sustained elevated rate all morning: 31 PR Verifier, 18 Greetings, 18 AI Fix with Copilot, 28 Copilot PR Automation runs | every `pull_request`-triggered workflow on the same heads, throughout |
-| 2026-12-04 02:55:46 - **still open** at last verification (2026-12-06 01:48 UTC; window 46.9h, and 91.8h since the last `pull_request_target` success on any of the four - two different clocks, do not conflate them: the 72.8h this row first recorded was the second, not the first) | the window above never closed: every `pull_request_target`-triggered branch pushed since, including `quality/freshness-audit-runcli-seam`, `ci/4023-gate-summaries`, `architect/scheduled-fleet-inventory-4024`, `chore/4001-remove-dead-solutions-catalog`, `scanner/audit-workflow`, `ops/push-coverage-threshold-gap`, `telemetry/coverage-record-cause-b`, `telemetry/generator-run-summaries`, `cncf-mission/cilium-39843-*` | all four, at a 100% failure rate for every `pull_request_target` run of any of them: 299 `startup_failure` runs total (PR Verifier 103, Greetings 54, AI Fix with Copilot 54, Copilot PR Automation 88; 250 at the 06:50 UTC verification this row first recorded, 282 at the 17:20 UTC one); the last `pull_request_target` **success** on any of the four was 2026-12-02 06:02:28 (PR Verifier 46821558284, Greetings 46821558811); 47 PRs merged in the window with zero verify feedback | every `pull_request`-triggered workflow on the same heads, throughout; `Greetings` also still succeeds on the `issues` event (30 successes since the window opened, e.g. 2026-12-05 20:18:15, one minute before the window's newest `pull_request_target` failure on that workflow at 20:19:20; newest failure overall: PR Verifier 47589585029 at 2026-12-06 00:46:51, same zero-jobs/404-logs signature) |
+| 2026-12-04 02:55:46 - **still open** at last verification (2026-12-06 05:31 UTC; window 50.6h, and 95.5h since the last `pull_request_target` success on any of the four - two different clocks, do not conflate them: the 72.8h this row first recorded was the second, not the first) | the window above never closed: every `pull_request_target`-triggered branch pushed since, including `quality/freshness-audit-runcli-seam`, `ci/4023-gate-summaries`, `architect/scheduled-fleet-inventory-4024`, `chore/4001-remove-dead-solutions-catalog`, `scanner/audit-workflow`, `ops/push-coverage-threshold-gap`, `telemetry/coverage-record-cause-b`, `telemetry/generator-run-summaries`, `cncf-mission/cilium-39843-*`, `guide/docs-contributing-generation-report-4003`, `sec/*`, `quality/cover-reexport-shims` | all four, at a 100% failure rate for every `pull_request_target` run of any of them: 313 `startup_failure` runs total (PR Verifier 109, Greetings 56, AI Fix with Copilot 56, Copilot PR Automation 92; 250 at the 06:50 UTC verification this row first recorded, 282 at the 17:20 UTC one, 299 at the 01:48 UTC one); the last `pull_request_target` **success** on any of the four was 2026-12-02 06:02:28 (PR Verifier 46821558284, Greetings 46821558811); 48 PRs merged in the window with zero verify feedback | every `pull_request`-triggered workflow on the same heads, throughout; `Greetings` also still succeeds on the `issues` event (31 successes since the window opened, e.g. 2026-12-06 02:42:03, one minute before the window's newest `pull_request_target` failure on that workflow at 02:43:26; newest failure overall: PR Verifier 47601843945 at 2026-12-06 03:09:58, same zero-jobs/404-logs signature) |
 
 **Why this is not the #3336 pin-drift class:**
 
@@ -165,9 +165,9 @@ observations; nothing in this repository's own files reproduces or
 explains it. Treat the root cause as an external transient until
 evidence narrows it. **But the window does not have to be short**: the
 2026-12-04 window did not close after minutes or hours - at its last
-verification (2026-12-06 01:48 UTC) it had been open 46.9 hours with
-299 `startup_failure` runs, zero `pull_request_target` successes since
-2026-12-02, and 47 PRs merged with no verify check, which this class's
+verification (2026-12-06 05:31 UTC) it had been open 50.6 hours with
+313 `startup_failure` runs, zero `pull_request_target` successes since
+2026-12-02, and 48 PRs merged with no verify check, which this class's
 original "short window" framing did not anticipate. A window this long
 stops being a transient to wait out and becomes an outage to escalate
 (see the mitigation bound below).
@@ -197,8 +197,8 @@ SHAs succeeded, you have this incident class, not a repository defect.
 - `PR Verifier`: the PR title/body presence check does not run; affected
   PRs show no `verify` check for that head SHA. Tolerable for a short
   burst, but if the window persists, PR hygiene enforcement is silently
-  off - and it did persist: the open 2026-12-04 window ran past 46
-  hours with 47 PRs merged and no verify check on any of them.
+  off - and it did persist: the open 2026-12-04 window ran past 50
+  hours with 48 PRs merged and no verify check on any of them.
 - `Greetings`: first-time contributors get no greeting comment. Cosmetic.
 - `AI Fix with Copilot` / `Copilot PR Automation`: both carry `if:`
   gates restricting them to PRs authored by the `Copilot` login, so on
@@ -221,7 +221,7 @@ SHAs succeeded, you have this incident class, not a repository defect.
    recorded short bursts, runs immediately after the window (and re-runs
    on unaffected branches during the window) succeeded with no change.
    **Bound this check**: if the window is still open more than a few
-   hours after it starts (the open 2026-12-04 window passed 46h), stop
+   hours after it starts (the open 2026-12-04 window passed 50h), stop
    treating it as a transient to wait out - it will not close on its
    own schedule, and step 4's escalation applies with the window's full
    run list as evidence.
@@ -236,7 +236,7 @@ SHAs succeeded, you have this incident class, not a repository defect.
    the run IDs - the evidence needed (zero jobs, zero check runs,
    404-on-logs, actor and timestamps) is exactly what this section
    documents how to collect. A window that stays open for days meets
-   this bar on its own: the open 2026-12-04 window had 47 PRs merged
+   this bar on its own: the open 2026-12-04 window had 48 PRs merged
    with no verify feedback, which is a material disruption even though
    no required check blocks on it (branch protection's required status
    checks are off; the loss is silent hygiene enforcement, not merge
