@@ -14,6 +14,10 @@
  * mission-content-validation.mjs,
  * `mission-freshness-audit-summary` from mission-freshness-audit.mjs,
  * `cncf-mission-generation-summary` from generate-cncf-missions.mjs,
+ * `cncf-install-generation-summary` from
+ * generate-cncf-install-missions.mjs,
+ * `platform-install-generation-summary` from
+ * generate-platform-missions.mjs,
  * `jscpd-ratchet-summary` from jscpd-ratchet.mjs, and
  * `exec-sites-ledger-summary` from check-exec-sites-ledger.mjs) from
  * stdin, and renders that summary as a GitHub Actions job-summary
@@ -85,6 +89,11 @@
  * and #3998 (this registry-drift guard) both landed to close that gap
  * after the fact.
  */
+
+import {
+  INSTALL_GENERATION_SUMMARY_ROWS,
+  PLATFORM_GENERATION_SUMMARY_ROWS,
+} from './lib/generation-run-summary.mjs'
 
 /**
  * Known summary events this renderer understands, and how to format them.
@@ -172,6 +181,23 @@ export const KNOWN_EVENTS = {
     ],
     // Matches the script's own exit rule: >30% errors fails the batch.
     result: s => ((s.errors ?? 0) > 0 ? '❌ fail' : '✅ pass'),
+  },
+  'cncf-install-generation-summary': {
+    // The (record key, table label) pairs live in
+    // lib/generation-run-summary.mjs next to the record builder, so the
+    // table this renderer posts from a tee'd log and the table the
+    // generator appends in-process cannot drift apart.
+    fields: INSTALL_GENERATION_SUMMARY_ROWS,
+    // Rejections are a quality-gate outcome, not a run failure; only
+    // errors mark the batch failed (matching the record's level).
+    result: s => ((s.errors ?? 0) > 0 ? '❌ fail' : '✅ pass'),
+  },
+  'platform-install-generation-summary': {
+    // Same shared row spec as above (see the install entry's comment).
+    fields: PLATFORM_GENERATION_SUMMARY_ROWS,
+    // Matches the record's level rule: platform failures (LLM returned
+    // null etc.) fail the batch; quality-gate rejections stay a pass.
+    result: s => ((s.failed ?? 0) > 0 ? '❌ fail' : '✅ pass'),
   },
   'jscpd-ratchet-summary': {
     fields: [
