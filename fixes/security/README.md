@@ -1,1 +1,5 @@
-# security Solutions\n\nCommunity-contributed AI mission solutions for security scenarios.\n\nSee the [root README](../../README.md) for how to import solutions into KubeStellar Console.
+# security Fixes
+
+Community-contributed `kc-mission-v1` fixes for security scenarios.
+
+See the [root README](../../README.md) for how to import a fix into KubeStellar Console, and [CONTRIBUTING.md](../../CONTRIBUTING.md) for the submission flow.
