@@ -64,9 +64,18 @@ function stubGh(stdout, code, name = 'gh') {
 }
 
 function runScript(mode, env) {
+  // Explicitly neutralize the GitHub-Actions runner's default env vars
+  // this CLI's canary modes read: CI provides GITHUB_SERVER_URL and
+  // GITHUB_RUN_ID for free, so a "delete env[missing]" in a
+  // missing-env test would still inherit the runner's value through
+  // the ...process.env spread and the assertion would pass locally
+  // (no runner env) while failing in CI (runner env present). Empty
+  // string is the CLI requireEnv's missing-value shape, matching the
+  // sibling suite's { WORKFLOW_NAME: '' } convention.
+  const runnerDefaults = { GITHUB_SERVER_URL: '', GITHUB_RUN_ID: '' }
   return spawnSync(process.execPath, [SCRIPT, mode], {
     encoding: 'utf8',
-    env: { ...process.env, ...env },
+    env: { ...process.env, ...runnerDefaults, ...env },
   })
 }
 
