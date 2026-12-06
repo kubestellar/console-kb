@@ -11,9 +11,10 @@
  * Modes:
  *   node scripts/startup-failure-patrol.mjs list-runs
  *     Queries the Actions API for runs concluded `startup_failure`,
- *     filters to the burst class (event `pull_request_target`) and the
- *     last LOOKBACK_HOURS hours (default 26), and prints one TSV line
- *     per run: <run-id>\t<workflow-name>\t<created-at>\t<branch>.
+ *     filters to the burst class (event `pull_request_target`, applied
+ *     server-side by the --jq projection) and the last LOOKBACK_HOURS
+ *     hours (default 26), and prints one TSV line per run:
+ *     <run-id>\t<workflow-name>\t<created-at>\t<branch>.
  *     Prints nothing (exit 0) when the window is clean. Exits 1 on a
  *     failed query so a dead patrol never reports a false all-clear.
  *   node scripts/startup-failure-patrol.mjs patrol-body
@@ -34,7 +35,10 @@
  *
  * Stdout-only structured output: no exporter, metrics backend, or
  * off-box data flow is added. The query uses `gh api` with the
- * workflow's own token.
+ * workflow's own token, projected server-side by a --jq expression so
+ * the child's stdout stays in kilobytes (#4049: the raw 2026-12-04/05
+ * burst page was 1,085,760 bytes and exceeded execFileSync's 1 MiB
+ * default maxBuffer on page 1, before pagination ran).
  */
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
@@ -42,11 +46,13 @@ import { createLogger } from './lib/logger.mjs'
 import {
   buildRunsUrl,
   lookbackCutoff,
-  filterRuns,
-  renderRunTsv,
+  filterRunsToWindow,
+  stripPageMarkers,
   renderPatrolBody,
   hasMorePages,
   pageRunCount,
+  RUNS_JQ,
+  MAX_BUFFER_BYTES,
   DEFAULT_LOOKBACK_HOURS,
   MAX_PAGES,
 } from './lib/startup-failure-patrol.mjs'
@@ -80,11 +86,18 @@ function lookbackHours(env) {
 
 function fetchPage(ghBin, repository, sinceIso, page) {
   const url = buildRunsUrl(repository, sinceIso, page)
-  const json = execFileSync(ghBin, ['api', url], {
+  // Server-side --jq projection (#4049): the raw runs page for the
+  // 2026-12-04/05 burst was 1,085,760 bytes, past execFileSync's 1 MiB
+  // default maxBuffer, which killed list-runs with ENOBUFS on page 1 on
+  // exactly the burst day the patrol exists for. RUNS_JQ projects to
+  // the four TSV fields plus the page_runs marker so the child's stdout
+  // stays in kilobytes regardless of window size (tap #846 shape); the
+  // maxBuffer bound covers the degenerate projected case.
+  return execFileSync(ghBin, ['api', url, '--jq', RUNS_JQ], {
     encoding: 'utf8',
+    maxBuffer: MAX_BUFFER_BYTES,
     stdio: ['ignore', 'pipe', 'ignore'],
   })
-  return JSON.parse(json)
 }
 
 export function main(mode, env = process.env, stdout = process.stdout) {
@@ -94,15 +107,17 @@ export function main(mode, env = process.env, stdout = process.stdout) {
       const ghBin = env.GH || 'gh'
       const hours = lookbackHours(env)
       const sinceIso = lookbackCutoff(hours)
-      const allRuns = []
+      const pageLines = []
       // Pages are fetched until one returns fewer than PER_PAGE raw
       // runs (that partial page is the last), with the MAX_PAGES
       // sanity cap so a pathological result set cannot loop a
-      // scheduled job forever.
+      // scheduled job forever. Each page arrives pre-projected by the
+      // server (--jq, #4049): a `# page_runs <n>` marker line followed
+      // by one TSV line per pull_request_target run.
       for (let page = 1; page <= MAX_PAGES; page += 1) {
-        let pageJson
+        let pageTsv
         try {
-          pageJson = fetchPage(ghBin, repository, sinceIso, page)
+          pageTsv = fetchPage(ghBin, repository, sinceIso, page)
         } catch (err) {
           log.error('gh api failed', {
             repository,
@@ -111,12 +126,12 @@ export function main(mode, env = process.env, stdout = process.stdout) {
           })
           process.exit(1)
         }
-        const raw = pageRunCount(pageJson)
-        allRuns.push(...pageJson.workflow_runs)
+        const raw = pageRunCount(pageTsv)
+        pageLines.push(pageTsv)
         if (!hasMorePages(raw)) break
       }
-      const inWindow = filterRuns(allRuns, hours)
-      stdout.write(renderRunTsv(inWindow))
+      const inWindow = filterRunsToWindow(pageLines.join('\n'), hours)
+      stdout.write(stripPageMarkers(inWindow))
       return 0
     }
     case 'patrol-body': {
