@@ -238,7 +238,12 @@ accidentally committed in #3159).
    | `troubleshooting/` | Diagnostic missions for common issues |
    | `cost-optimization/` | Resource right-sizing, cluster efficiency |
    | `orbit/` | KubeStellar-specific orbit configuration |
-   | `cncf-generated/` | Auto-generated fixes from CNCF projects (managed by automation) |
+   | `llm-d/` | LLM-D stack and related AI inference components (hand-contributed) |
+   | `cncf-generated/` | Auto-generated fixer missions from CNCF project issue data (managed by automation) |
+   | `cncf-install/` | Install missions for CNCF projects (managed by automation) |
+   | `platform-install/` | Auto-generated install missions for Kubernetes platforms, distributions, and operators (managed by automation) |
+
+   The last three categories (`cncf-generated/`, `cncf-install/`, `platform-install/`) are owned by the generation workflows ([`cncf-mission-gen.yml`](.github/workflows/cncf-mission-gen.yml), [`cncf-install-gen.yml`](.github/workflows/cncf-install-gen.yml), [`platform-install-gen.yml`](.github/workflows/platform-install-gen.yml)); do not target them with a hand-authored PR. The root [README](README.md) carries the same category table with scope examples.
 
 3. **Add your file** to the appropriate category:
    ```bash
@@ -315,10 +320,18 @@ console-kb/
 │   ├── troubleshooting/      # Diagnostic missions
 │   ├── cost-optimization/    # Resource optimization
 │   ├── orbit/                # KubeStellar orbit configs
-│   └── cncf-generated/       # Auto-generated from CNCF repos
+│   ├── llm-d/                # LLM-D stack components (hand-contributed)
+│   ├── cncf-generated/       # Auto-generated from CNCF project issue data
+│   ├── cncf-install/         # Auto-generated CNCF project install missions
+│   └── platform-install/     # Auto-generated platform install missions
+├── runbooks/                 # Operational runbooks (same kc-mission-v1 format)
 ├── docs/                     # Documentation
-│   └── fixer-schema.yaml     # Authoritative format reference
+│   ├── fixer-schema.yaml     # Authoritative format reference
+│   ├── slo.md                # SLIs/SLOs for the publish pipeline
+│   ├── BRANCH_PROTECTION.md  # Recommended branch protection settings
+│   └── security/             # Branch protection and code review policy
 ├── scripts/                  # Validation and automation scripts
+├── CONTRIBUTING.md           # This guide
 └── README.md                 # Repository overview
 ```
 
