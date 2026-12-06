@@ -65,10 +65,12 @@ export const PATROL_EVENT = 'pull_request_target'
  *     `id\tname\tcreated_at\thead_branch` (the same four fields
  *     renderRunTsv emits; null names/branches render as empty fields).
  *
- * The burst-class event filter lives HERE, server-side, because the
- * runs-list endpoint has no server-side event filter of its own and the
- * projected page no longer carries the `event` field client-side; the
- * lookback window stays client-side (filterRunsToWindow) for the
+ * The burst-class event filter lives HERE, in the same --jq projection,
+ * because the projected page above no longer carries the `event` field
+ * client-side (the endpoint does also support a server-side `?event=`
+ * filter; folding the filter into RUNS_JQ keeps one projection serving
+ * both the marker's raw count and the burst-class lines); the lookback
+ * window stays client-side (filterRunsToWindow) for the
  * defense-in-depth reasons documented there.
  */
 export const RUNS_JQ = `.workflow_runs
@@ -94,9 +96,8 @@ export const MAX_BUFFER_BYTES = 16 * 1024 * 1024
  *
  * The window is applied server-side via the API's `created=<since>..*`
  * parameter so a page is bounded by the API rather than by the
- * newest-first ordering a single page happens to have, and the event
- * filter is applied client-side (see filterRuns) because the runs list
- * endpoint has no server-side event filter.
+ * newest-first ordering a single page happens to have; the event filter
+ * rides in the same call's --jq projection (see RUNS_JQ).
  * @param {string} repository - e.g. "kubestellar/console-kb"
  * @param {string} sinceIso - ISO-8601 instant, e.g. "2026-12-05T09:00:00Z"
  * @param {number} [page] - 1-based page number

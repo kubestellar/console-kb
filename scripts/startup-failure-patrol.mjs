@@ -25,7 +25,8 @@
  *   REPOSITORY      - e.g. "kubestellar/console-kb"
  * Optional:
  *   LOOKBACK_HOURS  - lookback window (default 26)
- *   NOW             - override the timestamp line (used by tests)
+ *   NOW             - override the clock for the window and the
+ *                     timestamp line (used by tests)
  *   PATROL_RUN_URL  - link to the patrol run, appended to the body
  *   GH              - override the gh binary (used by tests)
  *
@@ -84,6 +85,33 @@ function lookbackHours(env) {
   return parsed
 }
 
+/**
+ * The clock `list-runs` computes its window from. `NOW` is a test
+ * override only (the workflow never sets it); absent it, the real
+ * clock. Reading it here — not just in patrol-body — keeps the two
+ * modes on one clock in tests and stops the CLI tests aging out as
+ * the fixture timestamps drift behind the wall clock: with the real
+ * clock, filterRunsToWindow drops every fixture line once `now`
+ * passes the newest `created_at` + LOOKBACK_HOURS.
+ * @param {object} env
+ * @returns {Date}
+ */
+function envNow(env) {
+  const raw = env.NOW
+  if (raw === undefined || raw === '') return new Date()
+  const parsed = new Date(raw)
+  if (Number.isNaN(parsed.getTime())) {
+    // Same contract as LOOKBACK_HOURS: a malformed override fails the
+    // patrol loudly rather than silently falling back to the real
+    // clock (which would widen or narrow the window unnoticed).
+    process.stderr.write(
+      `startup-failure-patrol.mjs: invalid NOW '${raw}' (expected an ISO-8601 instant)\n`,
+    )
+    process.exit(1)
+  }
+  return parsed
+}
+
 function fetchPage(ghBin, repository, sinceIso, page) {
   const url = buildRunsUrl(repository, sinceIso, page)
   // Server-side --jq projection (#4049): the raw runs page for the
@@ -106,7 +134,8 @@ export function main(mode, env = process.env, stdout = process.stdout) {
       const repository = requireEnv('REPOSITORY', env)
       const ghBin = env.GH || 'gh'
       const hours = lookbackHours(env)
-      const sinceIso = lookbackCutoff(hours)
+      const now = envNow(env)
+      const sinceIso = lookbackCutoff(hours, now)
       const pageLines = []
       // Pages are fetched until one returns fewer than PER_PAGE raw
       // runs (that partial page is the last), with the MAX_PAGES
@@ -130,7 +159,7 @@ export function main(mode, env = process.env, stdout = process.stdout) {
         pageLines.push(pageTsv)
         if (!hasMorePages(raw)) break
       }
-      const inWindow = filterRunsToWindow(pageLines.join('\n'), hours)
+      const inWindow = filterRunsToWindow(pageLines.join('\n'), hours, now)
       stdout.write(stripPageMarkers(inWindow))
       return 0
     }

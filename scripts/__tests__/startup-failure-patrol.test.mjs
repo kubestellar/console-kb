@@ -447,6 +447,51 @@ if (page <= state.pages.length) {
     require('node:fs').rmSync(ghPath, { force: true })
   })
 
+  it('honors NOW for the list-runs window (no time-bomb as the clock moves)', () => {
+    // The CLI tests above freeze the clock with NOW against fixture
+    // created_at values; before NOW was plumbed into list-runs the
+    // window used the real clock, so those tests aged out and started
+    // failing once the wall clock passed the newest created_at +
+    // LOOKBACK_HOURS. Two-sided pin: the same fixture page is kept at
+    // one NOW and dropped at a later NOW, so the assertion holds
+    // whatever the real clock says.
+    const mkLines = (n, offset, createdAt) =>
+      Array.from({ length: n }, (_, i) => `${offset + i}\tPR Verifier\t${createdAt}\thive/adopt-x`).join('\n')
+    const pages = [`# page_runs 40\n${mkLines(40, 0, '2026-12-06T06:00:00Z')}\n`]
+    const statePath = join(stubDir, 'patrol-now-pages.json.tmp')
+    const ghPath = join(stubDir, 'patrol-now-gh.tmp.mjs')
+    require('node:fs').writeFileSync(statePath, JSON.stringify({ pages }))
+    require('node:fs').writeFileSync(ghPath, stubGh())
+    const runWith = (nowIso) =>
+      run(['list-runs'], {
+        REPOSITORY: 'kubestellar/console-kb',
+        GH: makeWrapper(`'${ghPath}' '${statePath}'`),
+        LOOKBACK_HOURS: '26',
+        NOW: nowIso,
+      }).split('\n').filter((l) => l !== '')
+    // In window: NOW 6h after the fixture created_at keeps all 40.
+    expect(runWith('2026-12-06T12:00:00Z').length).toBe(40)
+    // Aged out: NOW past fixture + LOOKBACK_HOURS drops every line.
+    expect(runWith('2026-12-08T12:00:00Z')).toEqual([])
+    require('node:fs').rmSync(statePath, { force: true })
+    require('node:fs').rmSync(ghPath, { force: true })
+  })
+
+  it('exits 1 on a malformed NOW', () => {
+    const ghPath = join(stubDir, 'patrol-gh-now-bad.tmp.mjs')
+    require('node:fs').writeFileSync(
+      ghPath,
+      `#!/usr/bin/env node\nprocess.stdout.write('# page_runs 0\\n')\n`,
+    )
+    const code = runExit(['list-runs'], {
+      REPOSITORY: 'kubestellar/console-kb',
+      GH: makeWrapper(`'${ghPath}'`),
+      NOW: 'not-a-date',
+    })
+    expect(code).toBe(1)
+    require('node:fs').rmSync(ghPath, { force: true })
+  })
+
   it('exits 1 on a malformed LOOKBACK_HOURS', () => {
     const ghPath = join(stubDir, 'patrol-gh-empty.tmp.mjs')
     require('node:fs').writeFileSync(
