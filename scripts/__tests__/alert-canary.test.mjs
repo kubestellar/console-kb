@@ -1,0 +1,149 @@
+/**
+ * alert-canary.test.mjs
+ *
+ * Unit tests for scripts/lib/alert-canary.mjs's pure helpers: the
+ * liveness-window math, the canary-status vocabulary, the count-query
+ * argv, and the alarm body. These pin the contract the future canary
+ * workflow step (spec 5 in the scheduled-workflow-failure runbook's
+ * "Prevention" section) consumes, so the wiring step carries no inline
+ * logic of its own and cannot silently drift from the tested half.
+ *
+ * Guard list (each assertion exists because its failure mode is a
+ * false all-clear, the failure class this canary exists to prevent):
+ *   - the watched file is the alert workflow itself, never any other
+ *     workflow (counting anything else reports a healthy alert while
+ *     the alert is dead);
+ *   - the query argv scopes --workflow to that file, keeps --limit 100
+ *     past gh's 20-run default, and projects to a single count;
+ *   - the window boundary is second-precision ISO so string
+ *     comparison against gh's createdAt values cannot mis-order;
+ *   - the status vocabulary distinguishes pass / stale (the detected
+ *     state) / query_error (never a clean or stale window);
+ *   - the alarm body names the file, the offline-coverage consequence,
+ *     the three never-runs failure modes, the workflows URL, the
+ *     runbook link, and the canary run URL, and is a single line.
+ */
+import { describe, it, expect } from 'vitest'
+import {
+  ALERT_WORKFLOW_FILE,
+  COUNT_JQ,
+  DEFAULT_WINDOW_HOURS,
+  buildCountArgv,
+  canaryStatus,
+  renderCanaryBody,
+  windowCutoffIso,
+} from '../lib/alert-canary.mjs'
+
+const BASE = {
+  repository: 'kubestellar/console-kb',
+  githubServerUrl: 'https://github.com',
+  canaryRunId: '47618887175',
+  windowHours: '24',
+}
+
+describe('ALERT_WORKFLOW_FILE', () => {
+  it('names the alert workflow, not any other workflow', () => {
+    expect(ALERT_WORKFLOW_FILE).toBe('scheduled-workflow-failure-issue.yml')
+  })
+})
+
+describe('buildCountArgv', () => {
+  it('scopes the query to the alert workflow with a 100-run limit and a single-count projection', () => {
+    const argv = buildCountArgv('kubestellar/console-kb')
+    expect(argv[0]).toBe('gh')
+    expect(argv).toContain('run')
+    expect(argv).toContain('list')
+    expect(argv).toContain('--repo')
+    expect(argv).toContain('kubestellar/console-kb')
+    expect(argv).toContain('--workflow')
+    expect(argv).toContain('scheduled-workflow-failure-issue.yml')
+    expect(argv).toContain('--limit')
+    expect(argv).toContain('100')
+    expect(argv).toContain('--json')
+    expect(argv).toContain('createdAt')
+    // The projection must be a bare length, not a conclusion filter:
+    // the alert's runs are overwhelmingly `skipped`, so filtering on
+    // any conclusion cannot answer "did it run".
+    expect(argv).toContain(COUNT_JQ)
+    expect(COUNT_JQ).toBe('. | length')
+    expect(argv.filter((a) => a === '--workflow')).toHaveLength(1)
+  })
+
+  it('honors an explicit workflow override and limit', () => {
+    const argv = buildCountArgv('kubestellar/console-kb', 'some-other.yml', 50)
+    expect(argv).toContain('some-other.yml')
+    expect(argv).toContain('50')
+    expect(argv).not.toContain('100')
+  })
+})
+
+describe('windowCutoffIso', () => {
+  it('subtracts whole hours from the given clock at second precision', () => {
+    const now = new Date('2026-12-06T18:00:00.250Z')
+    expect(windowCutoffIso(24, now)).toBe('2026-12-05T18:00:00Z')
+    expect(windowCutoffIso(1, now)).toBe('2026-12-06T17:00:00Z')
+  })
+
+  it('drops milliseconds so the boundary compares against gh createdAt strings without mis-ordering', () => {
+    const cutoff = windowCutoffIso(24, new Date('2026-12-06T18:00:00.999Z'))
+    expect(cutoff).toBe('2026-12-05T18:00:00Z')
+    expect(cutoff).not.toMatch(/\.\d/)
+  })
+})
+
+describe('canaryStatus', () => {
+  it('maps a positive count to pass', () => {
+    expect(canaryStatus('100')).toBe('pass')
+    expect(canaryStatus(1)).toBe('pass')
+  })
+
+  it('maps zero to stale, the detected state, not an error', () => {
+    expect(canaryStatus('0')).toBe('stale')
+    expect(canaryStatus(0)).toBe('stale')
+  })
+
+  it('maps the literal unknown and any non-numeric value to query_error', () => {
+    expect(canaryStatus('unknown')).toBe('query_error')
+    expect(canaryStatus('')).toBe('query_error')
+    expect(canaryStatus('NaN')).toBe('query_error')
+    expect(canaryStatus('-3')).toBe('query_error')
+    expect(canaryStatus('1.5')).toBe('pass')
+  })
+})
+
+describe('renderCanaryBody', () => {
+  it('names the file, the offline-coverage consequence, the failure modes, both URLs and the runbook', () => {
+    const body = renderCanaryBody(BASE)
+    expect(body).toContain('`scheduled-workflow-failure-issue.yml`')
+    expect(body).toContain('every job-level failure alert it files is offline')
+    expect(body).toContain('disabled (60 days of repository inactivity)')
+    expect(body).toContain('broken `on.workflow_run.workflows` list')
+    expect(body).toContain('watch-list name that no longer matches')
+    expect(body).toContain(
+      'https://github.com/kubestellar/console-kb/actions/workflows/scheduled-workflow-failure-issue.yml',
+    )
+    expect(body).toContain('runbooks/incident-response-scheduled-workflow-failure.md')
+    expect(body).toContain(
+      'https://github.com/kubestellar/console-kb/actions/runs/47618887175',
+    )
+    expect(body).toContain('last 24h')
+  })
+
+  it('renders a single line, matching the plain --body usage of the alarm branch', () => {
+    const body = renderCanaryBody(BASE)
+    expect(body.endsWith('\n')).toBe(true)
+    expect(body.slice(0, -1)).not.toContain('\n')
+  })
+
+  it('carries the given window hours and an explicit workflow file', () => {
+    const body = renderCanaryBody({ ...BASE, workflowFile: 'other.yml', windowHours: '12' })
+    expect(body).toContain('`other.yml`')
+    expect(body).toContain('last 12h')
+  })
+})
+
+describe('DEFAULT_WINDOW_HOURS', () => {
+  it('is 24h, a same-day detection window for a workflow that triggers on every source completion', () => {
+    expect(DEFAULT_WINDOW_HOURS).toBe(24)
+  })
+})

@@ -427,7 +427,17 @@ One further class sits outside that alert's reach:
 - The alerting workflow's own silent failure. It is itself a workflow
   with no meta-alert; if it ever stops running, every protection above
   disappears quietly. The fallback is the manual history check in this
-  runbook's Detection section.
+  runbook's Detection section. **The tested half of a liveness canary
+  for this mode has landed**: `scripts/workflow-failure-notify.mjs`
+  gained the `canary-run-count` and `canary-body` modes (pure helpers in
+  `scripts/lib/alert-canary.mjs`, pinned by
+  `scripts/__tests__/alert-canary.test.mjs` and
+  `scripts/__tests__/workflow-failure-notify-canary-cli.test.mjs`), the
+  same two-half shape the startup-failure patrol took (spec 1 below:
+  script + tests first, workflow wiring after). The remaining half is
+  spec 5 below, a second liveness step in a scheduled canary workflow;
+  until it lands, the manual history check stays the only detector for
+  a never-runs alert.
 
 ## Prevention (specs tracked, not implemented by this runbook)
 
@@ -741,3 +751,121 @@ in specs 2 and 4 as harmless but inert unless GitHub's behavior
 changes, and prefer their name/watch-list additions (which do work for
 `failure` conclusions) over their arm text. When the patrol lands,
 remove or comment the dead arms in the same change.
+
+### Spec 5: daily liveness canary for the alert workflow itself (from the "alerting workflow's own silent failure" bullet)
+
+The alert workflow (`scheduled-workflow-failure-issue.yml`, "Open Issue
+on Scheduled Workflow Failure") is the only automated detector for a
+job-level `failure` of every workflow in the Scope table above, and its
+own never-runs mode is invisible to every layer this repository has: a
+`workflow_run`-triggered arm only fires when a source run completes, so
+zero source runs means zero signal, forever. Both sibling repositories
+already run this canary (kubestellar/homebrew-tap
+`.github/workflows/alert-canary.yml`, kubestellar/kubestellar-mcp
+`.github/workflows/alert-canary.yml`); the shape below is this
+repository's port of it, on the tested modes that have already landed
+in `scripts/workflow-failure-notify.mjs` (`canary-run-count`,
+`canary-body`; pure helpers in `scripts/lib/alert-canary.mjs`).
+
+Add `.github/workflows/alert-canary.yml`:
+
+```yaml
+# Canary for scheduled-workflow-failure-issue.yml. That workflow cannot
+# safely watch itself (self-listing in workflow_run.workflows
+# re-triggers on every completion, including its own skipped runs), so
+# this independently scheduled workflow checks it has run at all
+# recently. The alert triggers on every workflow_run completion, and
+# its runs are overwhelmingly `skipped` (the if: gate rejects the vast
+# majority of source completions), so ANY run in the window - whatever
+# its conclusion - proves the trigger is alive; zero means it stopped
+# firing (disabled, broken trigger list, watch-list/`name:` mismatch).
+name: Alert Workflow Canary
+
+on:
+  schedule:
+    - cron: '30 6 * * *'
+  workflow_dispatch:
+
+permissions: read-all  # default read; writes scoped to job below
+
+jobs:
+  canary:
+    permissions:
+      actions: read   # needed: list the alert workflow's runs
+      issues: write   # needed: comment on / open the liveness issue
+      contents: read  # needed: checkout for the notify script
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check alert workflow ran in last 24h
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+        # Count query delegated to the regression-tested canary-run-count
+        # mode of scripts/workflow-failure-notify.mjs
+        # (scripts/__tests__/workflow-failure-notify-canary-cli.test.mjs):
+        # queries `gh run list` scoped to scheduled-workflow-failure-issue.yml
+        # with a server-side length projection, prints one run_count=<N>
+        # line, and exits 1 on a failed query - so a dead query reds this
+        # job instead of leaving COUNT empty for the `-gt 0` guard below
+        # (the empty-string false-alarm path an inline query would take).
+        run: |
+          COUNT=$(node scripts/workflow-failure-notify.mjs canary-run-count)
+          COUNT=${COUNT#run_count=}
+          echo "Alert workflow runs in the last 24h: $COUNT"
+          if [ "$COUNT" -gt 0 ]; then
+            exit 0
+          fi
+
+          # Dedup + body rendering: the same check-existing-issue shape the
+          # alert workflow itself uses (gh issue list --state open --label
+          # workflow-failure --search in:title), then the tested canary-body
+          # mode for the alarm text.
+          WORKFLOW_NAME="Open Issue on Scheduled Workflow Failure"
+          TITLE="Workflow failure: $WORKFLOW_NAME"
+          export WORKFLOW_NAME
+          EXISTING=$(gh issue list --repo "$REPOSITORY" --state open \
+            --label workflow-failure \
+            --search "in:title \"$TITLE\"" \
+            --json number,title \
+            --jq "[.[] | select(.title == \"$TITLE\")] | .[0].number // empty")
+          BODY=$(node scripts/workflow-failure-notify.mjs canary-body)
+          if [ -n "$EXISTING" ]; then
+            gh issue comment "$EXISTING" --repo "$REPOSITORY" --body "$BODY"
+          else
+            gh label create workflow-failure --repo "$REPOSITORY" \
+              --description "Automated: scheduled workflow failed" \
+              --color d93f0b 2>/dev/null || true
+            gh issue create --repo "$REPOSITORY" --title "$TITLE" \
+              --label "workflow-failure,kind/bug,lifecycle/frozen" --body "$BODY"
+          fi
+          exit 1
+```
+
+Notes for the applier:
+
+- The dedup title `Workflow failure: Open Issue on Scheduled Workflow
+  Failure` reuses the alert's own `Workflow failure: <name>` shape so
+  the liveness issue dedups against any existing tracker for the alert
+  workflow by the same title search the alert uses.
+- `GITHUB_SERVER_URL` and `GITHUB_RUN_ID` are default runner env vars;
+  `canary-body` reads them for the canary run link, so the step needs
+  only `REPOSITORY` set explicitly.
+- The count step's `gh run list` runs authenticated as the workflow's
+  own `GH_TOKEN`; the tested mode passes that binary through the `GH`
+  env override in tests and defaults to `gh` here.
+- The cron `30 6 * * *` is offset from the 06:00 UTC batch
+  (cncf-mission-gen, platform-install-gen, fuzz, codeql 05:30) so the
+  canary does not contend with the same-window runners; it also lands
+  after `stale.yml`'s midnight sweep.
+- If the maintainers prefer the canary to also verify the patrol (once
+  spec 1 lands) the way kubestellar/homebrew-tap's canary gained its
+  patrol-liveness half, that is an additive second step calling the
+  patrol's own `list-runs` count; keep it out of this spec until the
+  patrol exists here.
+- After this lands, update the "alerting workflow's own silent failure"
+  bullet above (the tested-half note) and the corresponding
+  `docs/slo.md` paragraph in the same change: both must flip from
+  "manual history check is the only detector" to naming the canary.
