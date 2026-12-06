@@ -327,7 +327,13 @@ export async function runGeneration({
   saveState = saveSearchState,
   writeFile = writeFileSync,
   cwd = process.cwd(),
-  log: runLog = log,
+  // Named `logger` (not `log`) so the registry-drift scanner's static
+  // regex in render-ci-step-summary-registry-drift.test.mjs keeps finding
+  // the cncf-mission-generation-summary emission below — same convention
+  // as the runCli seams in mission-freshness-audit.mjs and
+  // check-exec-sites-ledger.mjs.
+  logger = log,
+  initializeSourcesImpl = null,
 } = {}) {
   const startedAt = Date.now()
   const targetProjects = env.TARGET_PROJECTS
@@ -342,12 +348,14 @@ export async function runGeneration({
     ? env.ENABLED_SOURCES.split(',').map(s => s.trim()).filter(Boolean)
     : null
   if (!githubToken) {
-    runLog.warn('Warning: GITHUB_TOKEN not set. API rate limits will be very low.')
+    logger.warn('Warning: GITHUB_TOKEN not set. API rate limits will be very low.')
   }
 
   // Load knowledge sources config and search state
   const config = sourcesConfig ?? loadSourcesConfig()
-  const sources = initializeSources(config, enabledSources)
+  const sources = initializeSourcesImpl
+    ? initializeSourcesImpl(config, enabledSources)
+    : initializeSources(config, enabledSources)
   const state = searchState ?? (forceRescan ? { version: 1, lastUpdated: null, projects: {} } : loadSearchState())
 
   console.log(`Active sources: ${sources.map(s => s.id).join(', ')}`)
@@ -381,7 +389,7 @@ export async function runGeneration({
     console.log('No projects in this batch range. Exiting.')
     const reportPath = join(cwd, batchIndex != null ? `generation-report-${batchIndex}.md` : 'generation-report.md')
     writeFile(reportPath, formatReport({ generated: 0, skipped: 0, errors: 0, projects: [], missions: [] }))
-    runLog.summary('cncf-mission-generation-summary', {
+    logger.summary('cncf-mission-generation-summary', {
       batchIndex: batchIndex ?? -1,
       projectsProcessed: 0,
       generated: 0,
@@ -485,7 +493,7 @@ export async function runGeneration({
               })
               await sleepImpl(1000) // Rate limit: 1 issue per second
             } catch (err) {
-              runLog.error(`  Error processing issue #${issue.number}: ${err.message}`)
+              logger.error(`  Error processing issue #${issue.number}: ${err.message}`)
               projectReport.errors++
               report.errors++
             }
@@ -560,7 +568,7 @@ export async function runGeneration({
                   sourceIssue: mission.metadata?.sourceUrl || '',
                 })
               } catch (err) {
-                runLog.error(`  [${source.id}] Error processing ${canonicalId}: ${err.message}`)
+                logger.error(`  [${source.id}] Error processing ${canonicalId}: ${err.message}`)
                 projectReport.errors++
                 report.errors++
                 newIds.push(canonicalId) // Don't retry failed items
@@ -569,13 +577,13 @@ export async function runGeneration({
 
             updateSourceState(state, project.repo, source.id, newIds, result.cursor || null)
           } catch (err) {
-            runLog.error(`  [${source.id}] Search error for ${project.name}: ${err.message}`)
+            logger.error(`  [${source.id}] Search error for ${project.name}: ${err.message}`)
             projectReport.errors++
             report.errors++
           }
         }
       } catch (err) {
-        runLog.error(`  [${source.id}] Fatal error for ${project.name}: ${err.message}`)
+        logger.error(`  [${source.id}] Fatal error for ${project.name}: ${err.message}`)
         projectReport.errors++
         report.errors++
       }
@@ -599,7 +607,7 @@ export async function runGeneration({
   console.log(`Done: ${report.generated} generated, ${report.skipped} skipped, ${report.errors} errors`)
 
   const durationMs = Date.now() - startedAt
-  runLog.summary('cncf-mission-generation-summary', {
+  logger.summary('cncf-mission-generation-summary', {
     batchIndex: batchIndex ?? -1,
     projectsProcessed: projects.length,
     generated: report.generated,
@@ -611,7 +619,7 @@ export async function runGeneration({
   // Exit with error if error rate is too high (>30% of total attempted)
   const totalAttempted = report.generated + report.skipped + report.errors
   if (totalAttempted > 0 && report.errors / totalAttempted > 0.3) {
-    runLog.error(`Error rate ${(report.errors / totalAttempted * 100).toFixed(1)}% exceeds 30% threshold`)
+    logger.error(`Error rate ${(report.errors / totalAttempted * 100).toFixed(1)}% exceeds 30% threshold`)
     return 1
   }
   return 0
