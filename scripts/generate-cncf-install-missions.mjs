@@ -70,6 +70,11 @@ const TARGET_PROJECTS = process.env.TARGET_PROJECTS
   : null
 import { DRY_RUN, BATCH_INDEX, BATCH_SIZE } from './lib/batch-env.mjs'
 import { createLogger } from './lib/logger.mjs'
+import {
+  buildInstallGenerationSummaryRecord,
+  appendGenerationSummaryTable,
+  INSTALL_GENERATION_SUMMARY_ROWS,
+} from './lib/generation-run-summary.mjs'
 const log = createLogger('generate-cncf-install-missions')
 const FORCE_REGENERATE = process.env.FORCE_REGENERATE === 'true'
 const QUALITY_THRESHOLD = genQualityThreshold(60)
@@ -544,6 +549,21 @@ async function main() {
   writeFileSync(join(process.cwd(), reportName), formatReport(report))
   console.log(`\nDone: ${report.published} published, ${report.drafts} drafts, ${report.rejected} rejected, ${report.skipped} skipped, ${report.errors} errors`)
   console.log(`Average score: ${report.avgScore.toFixed(1)}`)
+
+  // Structured record + step-summary table on every path, so a weekly
+  // run's counts are visible in the job summary and parseable from the
+  // log without reading the free-text report (same convention as
+  // generate-cncf-missions.mjs / build-index.mjs; record builder and
+  // table rows live in lib/generation-run-summary.mjs). The event name
+  // stays a literal so the registry-drift guard's static scan
+  // (render-ci-step-summary-registry-drift.test.mjs) keeps finding it.
+  const summaryRecord = buildInstallGenerationSummaryRecord(report, BATCH_INDEX)
+  log.summary('cncf-install-generation-summary', summaryRecord)
+  appendGenerationSummaryTable({
+    title: '🌱 CNCF Install Generation Summary',
+    rows: INSTALL_GENERATION_SUMMARY_ROWS,
+    record: summaryRecord,
+  })
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
@@ -569,6 +589,11 @@ export {
 // kubestellar/console-kb#3134, #3333); re-exported here so existing imports
 // of them from this file keep working unchanged.
 export { slugify, assertSafeSlug, assertSafePath, serializeSanitizedMissionForFile }
+// Summary-record builder for this generator's runs, re-exported from
+// lib/generation-run-summary.mjs so tests import it from the script the
+// CI workflow invokes (same re-export convention as the lib/ helpers
+// above; see the "Test exports" block below for the reasoning).
+export { buildInstallGenerationSummaryRecord }
 
 // ─── Test exports (fetch-backed helpers) ──────────────────────────────
 // Exported test-only (no behavior change) so the GitHub/ArtifactHub/LLM
