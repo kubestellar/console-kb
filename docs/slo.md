@@ -277,7 +277,17 @@ same minute. Two bursts are on record: 2026-11-09 (three windows across
 02:55:46-02:56:24 UTC (all four workflows, all six adoption PRs
 #3954-#3959, 24 runs). Neither burst was visible to the alert as it
 stood then: its gate was `conclusion == 'failure'` only, and these runs
-conclude `startup_failure`. The workflow files themselves are provably not the
+conclude `startup_failure`. The 2026-12-04 window then **did not
+close**: at last verification (2026-12-06 06:53 UTC) it had been open
+52.0 hours with 327 `startup_failure` runs (PR Verifier 115,
+Greetings 57, AI Fix with Copilot 57, Copilot PR Automation 98), zero
+`pull_request_target` successes on any of the four since 2026-12-02
+06:02:28 UTC (96.9 hours before that verification), and 48 PRs merged
+with no verify check - while the same
+workflows' files kept working on other events (`Greetings` succeeded on
+`issues` throughout) and a mid-outage change to `pr-verifier.yml`
+(commit `46c4ddfc`, 2026-12-04 04:02:54 UTC) changed nothing about the
+failures. The workflow files themselves are provably not the
 cause - `pr-verifier.yml` has been self-contained since #3441, and the
 four files' blobs are byte-identical between the last good run
 (2026-12-01, PR #3951) and the failing heads. Full evidence, detection
@@ -347,32 +357,72 @@ A third alert blind spot was confirmed on 2026-12-04 (instances back to
 `master` raise no `workflow-failure` issue. The alert's gate fires on
 `conclusion == 'failure'` only for `event == 'schedule'` or the name-based
 `Build Mission Index` case, and both test workflows run `on: push` to
-`master` with no `paths:` filter. The dominant cause is the merge race:
+`master` with no `paths:` filter. The first cause is the merge race:
 a mission merge lands with the new `fixes/**/*.json` file but without the
 regenerated `fixes/index.json` (which `build-index.yml` pushes seconds
 later with `GITHUB_TOKEN`, which by design does not re-trigger push
 workflows), so the merge commit's test runs see an orphaned mission and
 fail the deliberately-push-enforced orphan-index invariant - permanently
 red for that SHA while the next push run is green. Eleven such silent red
-push runs were verified between 2026-11-08 and 2026-12-04 (the sharpest:
+push runs were verified between 2026-11-08 and 2026-12-04 for the race
+cause alone (the sharpest:
 Fuzzing run 47410367160 and Scripts Tests run 47410367167 on merge
 `9005acb` at 2026-12-04T19:38Z, auto-index commit `0b33c82` landing 13
 seconds later, next push run green); the same `Fuzzing` workflow failing
 on its daily schedule pages within minutes (#3905), which is the
 controlled contrast proving the gate, not the workflow, is the difference.
-The false-red half is now fixed in
+The false-red half of the race is now fixed in
 `scripts/__tests__/runbook-catalog-invariants.test.mjs`: when orphans
 exist on a push run, the invariant rebuilds the index in memory
 (`computeIndex()` exported read-only from `scripts/build-index.mjs`) and
 classifies "every orphan is a file the rebuild indexes, nothing else
 diverges" as the known race (logged, passed) while real staleness still
-fails. The alert-coverage half (no issue is filed for a push-triggered
-test-workflow failure that is NOT this race) is a `.github/workflows/**`
+fails. A second cause was confirmed on 2026-12-05:
+the same two workflows fail the same `npm test` step at
+`scripts/vitest.config.mjs`'s global coverage threshold when a merge
+lowers the suite's aggregate branch ratio below its floor. PR
+[#4022](https://github.com/kubestellar/console-kb/pull/4022) (the
+`solutions/` catalog removal) dropped branch coverage from 84.11% to
+83.97%, and all four push runs on the next two master merges
+(Fuzzing 47478282436 + Scripts Tests 47478282443 on `0d5e70fc`, Fuzzing
+47478371665 + Scripts Tests 47478371686 on `3b1b9543`) failed with
+`ERROR: Coverage for branches (83.97%) does not meet global threshold
+(84%)` - all 2,467 tests passing, no orphan involved, the race
+discriminator irrelevant - while the alert workflow created 11 runs in
+the window and skipped every one. The PR's own checks never ran (its five
+`pull_request` runs sat 50 minutes with zero jobs pending first-time-fork
+workflow approval and concluded `failure` one second after the merge), so
+nothing caught the dip before `master`; the third merge lifted the ratio
+back to 84.07%, leaving a 0.07-point margin above the floor. This cause
+is not self-limited to mission merges: any PR that deletes tested code or
+tests can cross it, and the race fix does not address it. A third cause
+was confirmed on 2026-12-05T00:42Z: `Scripts Tests` run 47456284809 and
+`Fuzzing` run 47456284840 failed on the push run of merge `f57bec50`
+(PR #4016) because `.github/exec-sites.txt` still pinned both
+`scripts/mission-content-validation.mjs` exec sites at lines 162/206
+while the merge had moved them to 200/244 - the exec-site ledger gate
+(PR #4011) had merged two minutes earlier, after #4016's green PR checks
+ran against a base that lacked the gate, so the drift surfaced only
+post-merge. All tests passed except the two ledger ratchets (2,466 of
+2,469), no orphan and no coverage shortfall was involved, the alert
+workflow created 28 runs in the 44-minute red window and skipped every
+one, and no issue was filed; the record of the instance lived only in
+closed issue #4018 and the fix PR bodies until the runbook's cause-C
+section carried it. The
+alert-coverage half (no issue was filed for a push-triggered
+test-workflow failure of any cause) was a `.github/workflows/**`
 change specified in the scheduled-workflow-failure runbook's
 ["Prevention (specs tracked, not implemented)"](../runbooks/incident-response-scheduled-workflow-failure.md#prevention-specs-tracked-not-implemented-by-this-runbook)
 section, spec 2 (extended for the push-event shape; origin issues #3980
-and the issue attached to the invariants fix); this lane's token cannot
-push workflow files.
+and the issue attached to the invariants fix); it landed on 2026-12-05
+from a workflows-capable lane: `scheduled-workflow-failure-issue.yml`
+now names `Scripts Tests` in its watch list and its failure arm carries
+the event-scoped push arm for both test workflows, so a red master push
+run of `Fuzzing` or `Scripts Tests` files (or comments on, via the
+dedup-by-open-issue check) a `workflow-failure` issue. Cause-A race
+flashes are still classified away by the invariants discriminator;
+cause-B coverage-threshold and cause-C ledger-drift firings are signal,
+per the runbook.
 
 A fourth alert blind spot exists for the alert's own liveness:
 `scheduled-workflow-failure-issue.yml` ("Open Issue on Scheduled Workflow

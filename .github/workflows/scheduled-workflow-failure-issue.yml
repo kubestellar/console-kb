@@ -13,6 +13,14 @@
 # (correlated burst class in runbooks/incident-response-scheduled-workflow-failure.md,
 # issue #3967).
 #
+# Fuzzing and Scripts Tests push-run failures on master also fire (spec 2
+# in runbooks/incident-response-scheduled-workflow-failure.md, issue #4030):
+# both workflows run `on: push` to master with no paths filter, so a red
+# push run means the change that just merged broke the suite or the
+# coverage floor. The historical false-red on that arm - the mission
+# merge race - is classified away by runbook-catalog-invariants' race
+# discriminator, and a coverage-threshold failure is signal, not noise.
+#
 # Auto-filed issues are labeled `lifecycle/frozen` in addition to
 # `kind/bug` so stale.yml cannot silently auto-close an unresolved
 # workflow-failure tracking issue (mirrors homebrew-tap's convention).
@@ -30,6 +38,7 @@ on:
       - "Scan Mission Files"
       - "Validate Mission Schema"
       - "Fuzzing"
+      - "Scripts Tests"
       - "Build Mission Index"
       - "Mission Freshness Audit"
       - "PR Verifier"
@@ -51,7 +60,10 @@ jobs:
     if: >-
       (github.event.workflow_run.conclusion == 'failure' &&
        (github.event.workflow_run.event == 'schedule' ||
-        github.event.workflow_run.name == 'Build Mission Index')) ||
+        github.event.workflow_run.name == 'Build Mission Index' ||
+        (github.event.workflow_run.event == 'push' &&
+         (github.event.workflow_run.name == 'Fuzzing' ||
+          github.event.workflow_run.name == 'Scripts Tests')))) ||
       github.event.workflow_run.conclusion == 'startup_failure'
     steps:
       - name: Checkout
