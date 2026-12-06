@@ -215,12 +215,14 @@ describe('render-ci-step-summary.mjs renderSummary', () => {
   })
 
   it('renders a passing mission-freshness-audit-summary as a markdown table', () => {
-    // Shape mission-freshness-audit.mjs's summary() call emits (#3977).
+    // Shape mission-freshness-audit.mjs's summary() call emits (#3977),
+    // including the ghAuth auth-mode marker.
     const input = [
       'auditing fixes/cncf-install ...',
       JSON.stringify({
         event: 'mission-freshness-audit-summary',
         fixesDir: 'fixes/cncf-install',
+        ghAuth: 'token',
         total: 120,
         current: 100,
         'stale-chart': 15,
@@ -234,6 +236,7 @@ describe('render-ci-step-summary.mjs renderSummary', () => {
     const out = renderSummary(input)
 
     expect(out).toContain('| Fixes dir | fixes/cncf-install |')
+    expect(out).toContain('| GitHub auth | token |')
     expect(out).toContain('| Missions audited | 120 |')
     expect(out).toContain('| Current | 100 |')
     expect(out).toContain('| Stale chart pins | 15 |')
@@ -245,6 +248,7 @@ describe('render-ci-step-summary.mjs renderSummary', () => {
     const input = JSON.stringify({
       event: 'mission-freshness-audit-summary',
       fixesDir: 'fixes/cncf-install',
+      ghAuth: 'token',
       total: 3,
       current: 1,
       'stale-chart': 1,
@@ -267,6 +271,7 @@ describe('render-ci-step-summary.mjs renderSummary', () => {
     const input = JSON.stringify({
       event: 'mission-freshness-audit-summary',
       fixesDir: 'fixes/cncf-install',
+      ghAuth: 'token',
       total: 1,
       current: 1,
       'stale-chart': 0,
@@ -280,6 +285,32 @@ describe('render-ci-step-summary.mjs renderSummary', () => {
 
     expect(out).toContain('| Missions audited | 1 |')
     expect(out).not.toContain('No structured CI summary line found')
+  })
+
+  it('renders the mission-freshness-audit-summary with an anonymous auth row', () => {
+    // The auth-mode row exists because an anonymous run (60/hour GitHub
+    // budget vs ~100 non-Helm missions) reclassifies rate-limit misses
+    // as `unknown`: the 2026-12-06 local pair read 13 vs 0 stale-app and
+    // 93 vs 108 unknown minutes apart, and only the marker told them
+    // apart. An anonymous count table must say so.
+    const input = JSON.stringify({
+      event: 'mission-freshness-audit-summary',
+      fixesDir: 'fixes/cncf-install',
+      ghAuth: 'anonymous',
+      total: 200,
+      current: 88,
+      'stale-chart': 4,
+      broken: 0,
+      'stale-app': 0,
+      'behind-prerelease': 0,
+      unknown: 108,
+    })
+
+    const out = renderSummary(input)
+
+    expect(out).toContain('| GitHub auth | anonymous |')
+    expect(out).toContain('| Unknown | 108 |')
+    expect(out).toContain('| Result | ✅ pass |')
   })
 
   it('renders a passing cncf-mission-generation-summary as a markdown table', () => {

@@ -113,6 +113,7 @@ describe('mission-freshness-audit.mjs runCli (in-process)', () => {
       expect(writer.writes).toHaveLength(1)
       expect(writer.writes[0].path).toBe(reportPath)
       const report = JSON.parse(writer.writes[0].data)
+      expect(report.ghAuth).toBe('anonymous')
       expect(report.counts).toEqual({ current: 1, 'stale-chart': 1, broken: 1 })
       expect(report.results.map(r => r.file).sort()).toEqual([
         'install-demo-broken.json',
@@ -126,6 +127,48 @@ describe('mission-freshness-audit.mjs runCli (in-process)', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
+  })
+
+  it('marks the report and summary record ghAuth:token when env carries GITHUB_TOKEN', async () => {
+    // The anonymous/token split decides how far into the catalog the
+    // GitHub fallback gets before the rate limit, so both the JSON
+    // report and the summary record must carry it. The token VALUE must
+    // never appear in either: the report is an uploaded artifact and the
+    // summary lands in the job log.
+    const { logger, summaries, warns, infos } = makeLogger()
+    const writer = makeWriter()
+    const fakeToken = 'ghp_definitely-not-a-real-token-value'
+    const code = await runCli({
+      argv: ['--fixes-dir', '/nonexistent/does-not-exist', '--report-out', '/tmp/freshness-test.json'],
+      logger,
+      writeFile: writer.fn,
+      fetchImpl: async () => ({ ok: false }),
+      env: { GITHUB_TOKEN: fakeToken },
+    })
+    expect(code).toBe(0)
+    expect(summaries).toHaveLength(1)
+    expect(summaries[0].payload.ghAuth).toBe('token')
+    expect(warns).toHaveLength(0)
+    expect(infos.filter(l => l.message === 'stale pin')).toHaveLength(0)
+    // The marker is the mode, never the credential.
+    const reportJson = JSON.stringify(writer.writes[0])
+    expect(reportJson).not.toContain(fakeToken)
+    const summaryJson = JSON.stringify(summaries)
+    expect(summaryJson).not.toContain(fakeToken)
+  })
+
+  it('marks the summary record ghAuth:anonymous when env has no GITHUB_TOKEN', async () => {
+    const { logger, summaries } = makeLogger()
+    const code = await runCli({
+      argv: ['--fixes-dir', '/nonexistent/does-not-exist'],
+      logger,
+      fetchImpl: async () => ({ ok: false }),
+      env: {},
+    })
+    expect(code).toBe(0)
+    expect(summaries).toHaveLength(1)
+    expect(summaries[0].payload.ghAuth).toBe('anonymous')
+    expect(summaries[0].payload.total).toBe(0)
   })
 
   it('defaults --fixes-dir to fixes/cncf-install when the flag is absent', async () => {
