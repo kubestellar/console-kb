@@ -36,6 +36,11 @@
  *   `summary()` (`mission-freshness-audit-summary`: counts per tier),
  *   matching the convention of `validate-schema.mjs` and
  *   `mission-safety-scan.mjs`.
+ * - A second mode renders the tracking-issue body from a written report:
+ *   `node scripts/mission-freshness-audit.mjs tier-body --report <path>`
+ *   (see renderTierBody) - the tested half of #3975 step 3's
+ *   "filing one issue per tier when the counts grow", whose workflow
+ *   step needs the GitHub App workflows permission to land.
  *
  * This is intentionally a STANDALONE, unit-tested script — it does not
  * add or modify any `.github/workflows/**` file. Wiring it into a
@@ -343,6 +348,160 @@ export async function auditCatalog(
 }
 
 /**
+ * Renders the markdown body for the catalog-freshness tracking
+ * issue/comment from the JSON report the audit writes (--report-out).
+ *
+ * The rendering half of issue #3975's proposed action step 3 ("a weekly
+ * workflow running the audit and filing one issue per tier when the
+ * counts grow"): the workflow half (a step in
+ * .github/workflows/mission-freshness-audit.yml that files or comments
+ * on one deduplicated issue with this body) needs the GitHub App
+ * workflows permission, so the renderer is landed here, testable and
+ * ready, exactly the script-half-first shape the alert canary and the
+ * startup-failure patrol took.
+ *
+ * Rendering rules:
+ * - a Detail table (repository, detected, GitHub auth, audit run) so the
+ *   reader can tell which run and which auth mode produced the counts
+ *   (the ghAuth marker's whole point: an anonymous, rate-limited run
+ *   reads very different counts at the same catalog state);
+ * - a per-tier counts table covering every tier the report names, so a
+ *   tier shrinking to zero is visible, not just the tiers that grew;
+ * - one detail table per action tier (broken, stale-chart, stale-app,
+ *   behind-prerelease, unknown), mission-file rows with pinned/latest
+ *   columns; `current` gets no detail table (it is the healthy majority
+ *   and its rows would bury the actionable ones);
+ * - mission file names, chart names, reasons and repo slugs are escaped
+ *   with mdEscapeTierField before interpolation: they are
+ *   catalog-controlled strings rendered into an auto-filed issue, the
+ *   same rule the patrol body and workflow-failure-notify bodies carry.
+ *
+ * Pure: no network, no filesystem, no clock - `now` is injectable and
+ * defaults to the same UTC shape the sibling bodies use.
+ *
+ * @param {object} options
+ * @param {object} options.report - the audit's JSON report (shape:
+ *   { generatedAt, ghAuth, counts, results })
+ * @param {string} options.repository - e.g. "kubestellar/console-kb"
+ * @param {string} [options.now] - timestamp line, overridable by tests
+ * @param {string} [options.auditRunUrl] - link to the audit run that
+ *   produced the report, appended when set
+ * @returns {string}
+ */
+export function renderTierBody({
+  report,
+  repository,
+  now = new Date().toISOString().replace('T', ' ').replace(/\.\d+Z$/, ' UTC'),
+  auditRunUrl = '',
+} = {}) {
+  const lines = [
+    '## Catalog freshness audit',
+    '',
+    'The weekly Mission Freshness Audit compared every `fixes/cncf-install` mission’s pinned install version against the artifact it names. The action tiers below are the remediation work list.',
+    '',
+    '| Detail | Value |',
+    '|--------|-------|',
+    `| **Repository** | \`${mdEscapeTierField(repository)}\` |`,
+    `| **Detected** | ${now} |`,
+    `| **GitHub auth** | \`${mdEscapeTierField(String(report.ghAuth ?? 'unknown'))}\` |`,
+  ]
+  if (auditRunUrl) {
+    lines.push(`| **Audit run** | ${auditRunUrl} |`)
+  }
+  lines.push('')
+
+  const tiers = tierOrderForCounts(report.counts)
+  lines.push('| Tier | Missions |', '|------|----------|')
+  for (const tier of tiers) {
+    lines.push(`| \`${tier}\` | ${report.counts[tier] ?? 0} |`)
+  }
+  lines.push('', `**${report.results.length} mission(s) audited.**`, '')
+
+  const TIER_COLUMNS = {
+    broken: ['Mission', 'Chart', 'Pinned', 'Latest'],
+    'stale-chart': ['Mission', 'Chart', 'Pinned', 'Latest'],
+    'stale-app': ['Mission', 'Repo', 'Pinned', 'Latest'],
+    'behind-prerelease': ['Mission', 'Chart or repo', 'Pinned', 'Latest'],
+    unknown: ['Mission', 'Reason'],
+  }
+  for (const tier of tiers) {
+    const rows = report.results.filter((r) => r.tier === tier)
+    if (tier === 'current' || rows.length === 0) continue
+    lines.push(`### Tier: \`${tier}\` (${rows.length})`, '')
+    const columns = TIER_COLUMNS[tier] ?? ['Mission', 'Reason']
+    lines.push(`| ${columns.join(' | ')} |`)
+    lines.push(`| ${columns.map(() => '---').join(' | ')} |`)
+    for (const r of rows) {
+      const mission = `\`${mdEscapeTierField(r.file ?? '')}\``
+      if (tier === 'unknown' || !TIER_COLUMNS[tier]) {
+        lines.push(`| ${mission} | ${mdEscapeTierField(r.reason ?? '')} |`)
+      } else if (tier === 'stale-app') {
+        lines.push(
+          `| ${mission} | ${mdEscapeTierField(r.repo ?? '')} | \`${mdEscapeTierField(r.pinned ?? '')}\` | \`${mdEscapeTierField(r.latest ?? '')}\` |`,
+        )
+      } else if (tier === 'behind-prerelease') {
+        lines.push(
+          `| ${mission} | ${mdEscapeTierField(r.chart ?? r.repo ?? '')} | \`${mdEscapeTierField(r.pinned ?? '')}\` | \`${mdEscapeTierField(r.latest ?? '')}\` |`,
+        )
+      } else {
+        lines.push(
+          `| ${mission} | ${mdEscapeTierField(r.chart ?? '')} | \`${mdEscapeTierField(r.pinned ?? '')}\` | \`${mdEscapeTierField(r.latest ?? '')}\` |`,
+        )
+      }
+    }
+    lines.push('')
+  }
+
+  lines.push(
+    'Remediation follows the method of [issue #3975](https://github.com/kubestellar/console-kb/issues/3975): fix `broken` first (the install command does not run), then `stale-chart`/`stale-app` (pin to the current chart line or release, writing the sequential upgrade path where upstream requires it). `unknown` rows are audit-side limitations, not catalog verdicts - a rate-limited anonymous run classifies real drift as `unknown` (see the GitHub auth row above).',
+    '',
+    '---',
+    '*This issue was automatically created by the Mission Freshness Audit workflow.*',
+  )
+  return `${lines.join('\n')}\n`
+}
+
+/**
+ * The display order for the counts table: the action tiers the report
+ * is filed for first, then `current` (the healthy majority), then any
+ * tier name the report carries that the orderings above do not know
+ * (a future tier added to auditCatalog renders instead of vanishing).
+ * @param {object} counts
+ * @returns {string[]}
+ */
+function tierOrderForCounts(counts) {
+  const known = ['broken', 'stale-chart', 'stale-app', 'behind-prerelease', 'unknown', 'current']
+  const order = known.filter((t) => Object.prototype.hasOwnProperty.call(counts, t))
+  for (const t of Object.keys(counts)) {
+    if (!order.includes(t)) order.push(t)
+  }
+  return order
+}
+
+/**
+ * Escapes a value for interpolation into a markdown table cell. Local
+ * twin of `mdEscapeField` in `scripts/lib/startup-failure-patrol.mjs`
+ * (tap #836's hardening): catalog-controlled strings - mission file
+ * names, chart names, reasons - are rendered into an auto-filed issue
+ * and must not be able to break out of the inline-code span, split a
+ * table row, or plant live link syntax. Escapes `& < > \` [ ]` as HTML
+ * entities and `|` as `\|`.
+ * @param {string} value
+ * @returns {string}
+ */
+function mdEscapeTierField(value) {
+  if (typeof value !== 'string') return ''
+  return value
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('`', '&#96;')
+    .replaceAll('[', '&#91;')
+    .replaceAll(']', '&#93;')
+    .replaceAll('|', '\\|')
+}
+
+/**
  * CLI entry, exported for in-process testing. Matches the runCli convention
  * of the sibling scripts rolled out under #3398 (fuzz-mission-scanner
  * #3399, fuzz-json-fixtures #3400, render-step-summary #3401,
@@ -357,6 +516,17 @@ export async function auditCatalog(
  * render-ci-step-summary.mjs), and the --report-out JSON write. Returns a
  * POSIX exit code (always 0: reporting tool, never fails the pipeline).
  *
+ * The `tier-body` mode is the second CLI mode: it renders the tracking
+ * issue/comment body from a report JSON file (--report, the artifact the
+ * workflow already uploads) and writes it to stdout, for the workflow
+ * half of #3975's step 3 to file. It reads REPOSITORY from the env
+ * (required), NOW and AUDIT_RUN_URL optionally, exactly the env contract
+ * workflow-failure-notify.mjs's body modes use. It spawns no processes
+ * (so no new .github/exec-sites.txt entry) and never touches the
+ * network. Exit 0 on success; 1 on a missing env var, a missing
+ * --report path, or unparseable report JSON, so a broken render fails
+ * the calling step instead of filing an empty issue.
+ *
  * `argv`, `logger`, `writeFile`, `now` and `fetchImpl`/`ghLatest`/`env`
  * (passed through to auditCatalog) are injectable so tests can drive the
  * CLI path without spawning a process or touching the network.
@@ -365,11 +535,54 @@ export async function runCli({
   argv = process.argv.slice(2),
   logger = log,
   writeFile = writeFileSync,
+  readFile = readFileSync,
+  stdout = process.stdout,
   now = () => new Date(),
   fetchImpl = fetch,
   ghLatest = null,
   env = process.env,
 } = {}) {
+  const mode = argv[0] ?? 'audit'
+  if (mode === 'tier-body') {
+    const repository = env.REPOSITORY
+    if (!repository) {
+      process.stderr.write('mission-freshness-audit.mjs: tier-body: missing required env var REPOSITORY\n')
+      return 1
+    }
+    const reportPath = argValue(argv, '--report')
+    if (!reportPath) {
+      process.stderr.write('mission-freshness-audit.mjs: tier-body: missing --report <path>\n')
+      return 1
+    }
+    let raw
+    try {
+      raw = readFile(reportPath, 'utf8')
+    } catch (err) {
+      process.stderr.write(`mission-freshness-audit.mjs: tier-body: cannot read report '${reportPath}': ${err instanceof Error ? err.message : String(err)}\n`)
+      return 1
+    }
+    let report
+    try {
+      report = JSON.parse(raw)
+    } catch (err) {
+      process.stderr.write(`mission-freshness-audit.mjs: tier-body: report is not valid JSON: ${err instanceof Error ? err.message : String(err)}\n`)
+      return 1
+    }
+    if (!report || typeof report !== 'object' || !Array.isArray(report.results) || typeof report.counts !== 'object') {
+      process.stderr.write('mission-freshness-audit.mjs: tier-body: report is not an audit report (expected generatedAt/ghAuth/counts/results)\n')
+      return 1
+    }
+    stdout.write(
+      renderTierBody({
+        report,
+        repository,
+        now: env.NOW || now().toISOString().replace('T', ' ').replace(/\.\d+Z$/, ' UTC'),
+        auditRunUrl: env.AUDIT_RUN_URL || '',
+      }),
+    )
+    return 0
+  }
+
   const fixesDir = argValue(argv, '--fixes-dir') || 'fixes/cncf-install'
   const reportOut = argValue(argv, '--report-out')
   const report = await auditCatalog(fixesDir, { fetchImpl, ghLatest, now, env })
@@ -399,8 +612,16 @@ function argValue(args, name) {
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  runCli().catch((err) => {
-    log.error('audit failed', { error: String(err && err.message ? err.message : err) })
-    process.exit(0) // reporting tool: never fail the pipeline
-  })
+  runCli()
+    .then((code) => {
+      // The audit mode always exits 0 (reporting tool, never fails the
+      // pipeline); tier-body returns 1 on a broken render input so a
+      // workflow step filing the issue fails loudly instead of filing
+      // an empty body.
+      if (code !== 0) process.exit(code)
+    })
+    .catch((err) => {
+      log.error('audit failed', { error: String(err && err.message ? err.message : err) })
+      process.exit(0) // reporting tool: never fail the pipeline
+    })
 }
