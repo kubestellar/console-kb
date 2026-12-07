@@ -85,6 +85,30 @@ describe('generateIssueBody', () => {
     const body = generateIssueBody({ name: 'istio' })
     expect(body.length).toBeGreaterThan(500)
   })
+
+  it('does not claim testing or regeneration cadence the pipeline does not currently provide', () => {
+    // The campaign body goes to external CNCF projects' issue trackers, so
+    // every claim must be verifiable against what the pipeline does today.
+    // Three claims were removed on 2026-12-07 after audit:
+    //   "Kind cluster integration testing — commands are actually executed
+    //    on a test cluster": the cncf-install-gen integration-test job has
+    //    been skipped on every run since 2026-10-21 (LLM secrets unset), and
+    //    even its last execution (2026-10-14) reported every mission as
+    //    "PASS (unverified — no verification step confirmed)" with all LLM
+    //    calls failing, so commands were not actually executed.
+    //   "regenerated weekly": the generator's schedule is weekly, but
+    //    generation is skipped whenever the LLM secrets are unset; the body
+    //    must not promise a cadence that depends on repo secrets the
+    //    campaign cannot verify.
+    //   "(GitHub Models)": retired 2026-07-30 (see lib/llm-proxy-config.mjs).
+    // These assertions keep all three out of the generated body.
+    const body = generateIssueBody({ name: 'istio' })
+    expect(body).not.toMatch(/Kind cluster/i)
+    expect(body).not.toMatch(/integration test/i)
+    expect(body).not.toMatch(/actually executed/i)
+    expect(body).not.toMatch(/regenerated weekly/i)
+    expect(body).not.toMatch(/GitHub Models/)
+  })
 })
 
 describe('generateIssueLabels', () => {

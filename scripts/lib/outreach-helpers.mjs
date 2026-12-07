@@ -72,11 +72,10 @@ Or click the **"Improve this AI Mission"** button directly in the console when v
 
 The mission is auto-generated using:
 - **6 knowledge sources** crawled from your GitHub repository
-- **LLM synthesis** (GitHub Models) to produce structured install guides
+- **LLM synthesis** to produce structured install guides
 - **7-gate quality checks** (schema, security, actionable commands, verification, version pinning)
-- **Kind cluster integration testing** — commands are actually executed on a test cluster
 
-Missions are regenerated weekly to stay current with new releases.
+Missions are re-generated on a schedule to stay current with new releases. If a command in the mission is wrong or outdated for the current release of ${displayName}, the improvement link above is the fastest way to get it fixed.
 
 ### 📦 About KubeStellar Console
 
