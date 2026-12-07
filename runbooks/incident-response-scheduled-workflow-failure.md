@@ -545,7 +545,7 @@ access, run from a checkout or via `gh`):
 for wf in build-index.yml validate-schema.yml cncf-mission-gen.yml \
           cncf-install-gen.yml scan-missions.yml platform-install-gen.yml fuzz.yml \
           codeql.yml scorecard.yml stale.yml mission-freshness-audit.yml \
-          startup-failure-patrol.yml alert-canary.yml; do
+          startup-failure-patrol.yml alert-canary.yml mission-safety-scan.yml; do
   echo "== $wf =="
   gh run list --repo kubestellar/console-kb --workflow "$wf" --limit 3 \
     --json status,conclusion,createdAt,url
