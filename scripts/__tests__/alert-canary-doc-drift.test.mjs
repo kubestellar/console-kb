@@ -6,20 +6,20 @@
  * "alerting workflow's own silent failure" bullet in
  * runbooks/incident-response-scheduled-workflow-failure.md.
  *
- * The tested script half has landed (`canary-run-count` / `canary-body`
- * in scripts/workflow-failure-notify.mjs, helpers in
- * scripts/lib/alert-canary.mjs) while the workflow half (a daily
- * canary workflow, runbook spec 5) has not. These tests pin that state
- * in BOTH directions, so the two halves cannot drift apart silently:
+ * Both halves have landed: the tested script half (`canary-run-count` /
+ * `canary-body` in scripts/workflow-failure-notify.mjs, helpers in
+ * scripts/lib/alert-canary.mjs) and, since 2026-12-07, the workflow
+ * half (.github/workflows/alert-canary.yml, runbook spec 5). These
+ * tests pin the LANDED state in BOTH directions, so the two halves
+ * cannot drift apart silently:
  *
- *   1. while no executed line of any .github/workflows/*.yml invokes
- *      `canary-run-count`, each doc must carry the not-yet-wired
- *      wording (the spec pointer and the manual-fallback statement),
- *      and must NOT claim a canary workflow exists;
- *   2. once a wiring step lands, detection is on the mode invocation
- *      itself - not step names or env - so any wiring shape that calls
- *      the tested mode flips these tests and forces the docs to follow
- *      in the same change;
+ *   1. detection is on the mode invocation itself - not step names or
+ *      env - so any wiring shape that calls the tested mode counts as
+ *      the canary, and removing the invocation flips these tests and
+ *      forces the docs to follow in the same change;
+ *   2. the docs must claim present-tense canary coverage only while a
+ *      workflow invokes the mode, and the runbook's bullet must name
+ *      the canary workflow file as the landed detector;
  *   3. the runbook's spec 5 must carry the workflow YAML and the
  *      canary's defining lines, so the spec cannot silently disappear
  *      from the repository the way the origin issues' specs did
@@ -55,14 +55,15 @@ describe('alert-canary doc drift guards', () => {
   const runbook = readFileSync(RUNBOOK, 'utf-8')
   const slo = readFileSync(SLO, 'utf-8')
 
-  it('docs/slo.md records the fourth blind spot with the tested-half state', () => {
+  it('docs/slo.md records the fourth blind spot with the both-halves-landed state', () => {
     expect(slo).toContain("A fourth alert blind spot exists for the alert's own liveness:")
-    expect(slo).toContain('The tested script half has landed')
+    expect(slo).toContain('Both halves have landed')
     expect(slo).toContain('canary-run-count')
     expect(slo).toContain('canary-body')
     expect(slo).toContain('scripts/lib/alert-canary.mjs')
-    // The spec pointer: the workflow half's durable home is the runbook,
-    // not a closed issue.
+    expect(slo).toContain('.github/workflows/alert-canary.yml')
+    // The spec pointer stays: the workflow half's durable home is the
+    // runbook, not a closed issue.
     expect(slo).toContain('section, spec 5')
   })
 
@@ -72,15 +73,19 @@ describe('alert-canary doc drift guards', () => {
     expect(runbook).toContain('scripts/lib/alert-canary.mjs')
     expect(runbook).toContain('scripts/__tests__/alert-canary.test.mjs')
     expect(runbook).toContain('scripts/__tests__/workflow-failure-notify-canary-cli.test.mjs')
-    // Until the canary workflow lands, the manual history check stays
-    // the only detector: the bullet must keep saying so.
-    expect(runbook).toContain('manual history check stays the only detector')
+    // The canary workflow landed 2026-12-07: the bullet must name both
+    // halves (tested modes + alert-canary.yml) and keep the manual
+    // history check as the triage fallback, not the only detector.
+    expect(runbook).toContain('.github/workflows/alert-canary.yml')
+    expect(runbook).toContain('Both halves of the liveness canary for this')
+    expect(runbook).not.toContain('manual history check stays the only detector')
   })
 
   it('the runbook carries spec 5 with its YAML, so the spec survives outside a closed issue', () => {
     expect(runbook).toContain(
       '### Spec 5: daily liveness canary for the alert workflow itself',
     )
+    expect(runbook).toContain('**Landed 2026-12-07**')
     expect(runbook).toContain('```yaml')
     expect(runbook).toContain('name: Alert Workflow Canary')
     expect(runbook).toContain("cron: '30 6 * * *'")
@@ -88,6 +93,10 @@ describe('alert-canary doc drift guards', () => {
       'node scripts/workflow-failure-notify.mjs canary-run-count',
     )
     expect(runbook).toContain('node scripts/workflow-failure-notify.mjs canary-body')
+    // The landed workflow itself must invoke the tested modes.
+    const canary = readFileSync(join(WORKFLOWS_DIR, 'alert-canary.yml'), 'utf-8')
+    expect(canary).toContain('canary-run-count')
+    expect(canary).toContain('canary-body')
   })
 
   it('the docs match the wiring state: present-tense canary coverage only when a workflow invokes the mode', () => {
@@ -105,14 +114,12 @@ describe('alert-canary doc drift guards', () => {
     }
   })
 
-  it('no workflow file carries the canary while the spec is pending (flip guard)', () => {
-    // The flip-guard companion to the test above: while this suite
-    // asserts the not-yet state, this assertion documents the same
-    // fact from the filesystem side, so a wiring PR that forgets the
-    // docs fails here rather than silently passing.
-    const wired = workflowsInvokeCanaryMode()
-    if (!wired) {
-      expect(workflowsInvokeCanaryMode()).toBe(false)
-    }
+  it('a workflow file carries the canary (flip guard, landed state)', () => {
+    // The flip-guard companion to the test above: the canary landed
+    // 2026-12-07, so this now asserts the wired state from the
+    // filesystem side - if the invocation is removed, the conditional
+    // test above flips to the not-yet branch and fails until the docs
+    // follow, which is the same-change pairing this suite enforces.
+    expect(workflowsInvokeCanaryMode()).toBe(true)
   })
 })

@@ -172,25 +172,34 @@ describe('pull_request_target startup_failure burst runbook drift guards', () =>
     expect(reusableCall.test(body)).toBe(false)
   })
 
-  it('keeps the "alert cannot see these bursts" claim true: docs record the arm as ineffective', () => {
+  it('keeps the "alert cannot see these bursts" claim true: docs record the arm as ineffective, and the landed patrol as the detector', () => {
     // Verified 2026-12-04: GitHub never starts a workflow_run-triggered
     // run for a source run that failed at startup, so the startup_failure
-    // arm added to the alert by #3972 is unreachable. If this test fails
-    // because the docs were changed back to claiming coverage, either a
-    // working detector (see issue #3980) landed and the runbook's
-    // Prevention section plus slo.md's follow-up paragraph were updated
-    // in the same change (fine), or the false coverage claim is being
-    // reintroduced (not fine).
+    // arm added to the alert by #3972 is unreachable. The patrol
+    // (.github/workflows/startup-failure-patrol.yml, runbook spec 1,
+    // landed 2026-12-07) is the working detector; this now pins the
+    // LANDED state - the arm stays documented as dead, the docs keep
+    // saying the alert cannot see the class, and the runbook keeps
+    // naming the patrol as what covers it, in the same change.
     const alert = readFileSync(ALERT_WORKFLOW, 'utf-8')
     // The arm's text being present is what the docs' "cannot fire" claim
     // describes; pin both halves so they move together.
     expect(alert).toContain("github.event.workflow_run.conclusion == 'failure'")
     expect(alert).toContain("github.event.workflow_run.conclusion == 'startup_failure'")
     expect(runbook).toContain('cannot see these runs')
-    expect(runbook).toContain('remains uncovered despite')
     expect(runbook).toContain(
       'GitHub never starts a\n  `workflow_run`-triggered run for a source run that failed at startup',
     )
+    // The landed patrol: the runbook names it as the working detector,
+    // the workflow file exists and invokes the tested mode, and the
+    // pre-landing "remains uncovered" phrasing is gone.
+    expect(runbook).toContain('until the patrol landed\n  2026-12-07')
+    const patrol = readFileSync(
+      join(WORKFLOWS_DIR, 'startup-failure-patrol.yml'),
+      'utf-8',
+    )
+    expect(patrol).toContain('startup-failure-patrol.mjs list-runs')
+    expect(patrol).toContain('startup-failure-patrol.mjs patrol-body')
   })
 
   it('records the burst class in docs/slo.md follow-up section', () => {
@@ -200,7 +209,11 @@ describe('pull_request_target startup_failure burst runbook drift guards', () =>
     // The attempted coverage must be recorded as not working, with the
     // verified evidence window and the follow-up issue.
     expect(slo).toContain('Attempted coverage does not\nwork')
-    expect(slo).toContain('remains open for every workflow')
+    // The patrol landed 2026-12-07: slo.md records the closure and
+    // names the landed workflow file plus its tested modes.
+    expect(slo).toContain('The gap this paragraph tracked is now closed')
+    expect(slo).toContain('.github/workflows/startup-failure-patrol.yml')
+    expect(slo).toContain('is closed for the burst class by\nthe patrol, and open for every other workflow')
     // The open 2026-12-04 window must be recorded with its measured
     // facts, not only as a burst that happened: open 52.0h at last
     // verification (window duration, with the since-last-success clock
@@ -219,8 +232,12 @@ describe('pull_request_target startup_failure burst runbook drift guards', () =>
   it('cross-links the runbook from runbooks/README.md', () => {
     const readme = readFileSync(join(REPO_ROOT, 'runbooks', 'README.md'), 'utf-8')
     expect(readme).toContain('correlated `startup_failure` bursts')
-    // The index row must not regress to claiming automated coverage.
-    expect(readme).toContain('still not covered by the automated alert')
+    // The index row must keep saying the alert itself cannot see the
+    // class (the arm is dead) while naming the landed patrol as the
+    // detector, so neither an automated-coverage overclaim nor a
+    // patrol-less underclaim can return.
+    expect(readme).toContain('never visible to the automated alert')
+    expect(readme).toContain('landed 2026-12-07 as `startup-failure-patrol.yml`')
     expect(readme).toContain('#3980')
     // The index row must carry the open-window measurement, not only
     // the two burst dates (window duration, not the since-last-success
@@ -230,20 +247,29 @@ describe('pull_request_target startup_failure burst runbook drift guards', () =>
     )
   })
 
-  it('carries the patrol spec in-repo, not only in the closed origin issue', () => {
+  it('keeps the patrol spec in-repo and the landed workflow paired with it', () => {
     // #3980 (closed by its docs-only companion) was the only home of the
     // hourly Actions-API patrol spec - the sole viable startup_failure
     // detector. The runbook's "Prevention (specs tracked, not
-    // implemented)" section is now the durable carrier; pin its existence
-    // and its defining lines so the spec cannot silently disappear from
-    // the repository again (the docs must keep citing it as the live
-    // carrier while no patrol workflow exists in .github/workflows/).
+    // implemented)" section stayed the durable carrier while the script
+    // half (#4048) and the workflow half (2026-12-07) landed separately;
+    // pin the spec's existence and its defining lines so it cannot
+    // silently disappear from the repository, and pin the LANDED state:
+    // the workflow file exists, is marked landed in the spec section,
+    // and invokes the tested modes.
     expect(runbook).toContain(
       '## Prevention (specs tracked, not implemented by this runbook)',
     )
     expect(runbook).toContain('### Spec 1: hourly Actions-API `startup_failure` patrol (from #3980)')
     expect(runbook).toContain('startup-failure-patrol.yml')
     expect(runbook).toContain("cron: '23 * * * *'")
+    expect(runbook).toContain('**Landed 2026-12-07**')
+    const patrol = readFileSync(
+      join(WORKFLOWS_DIR, 'startup-failure-patrol.yml'),
+      'utf-8',
+    )
+    expect(patrol).toContain('startup-failure-patrol.mjs list-runs')
+    expect(patrol).toContain('startup-failure-patrol.mjs patrol-body')
     // The README index row must point at the in-repo spec home, not only
     // at the closed issue number.
     const readme = readFileSync(join(REPO_ROOT, 'runbooks', 'README.md'), 'utf-8')

@@ -21,6 +21,8 @@ failure mode in event-triggered reusable-workflow callers like
 | `OpenSSF Scorecard` (`.github/workflows/scorecard.yml`) | weekly, Monday 06:00 UTC | Recurring supply-chain security posture scan of `master` |
 | `Stale Issues` (`.github/workflows/stale.yml`) | daily, midnight UTC | Sweeps and labels/closes stale issues repo-wide |
 | `Mission Freshness Audit` (`.github/workflows/mission-freshness-audit.yml`) | weekly, Monday 07:30 UTC | Compares every `fixes/cncf-install` mission's pinned install version against its upstream chart index or latest GitHub release and reports per-tier drift counts (#3975, #4021); always exits 0 — it reports, it does not gate, and until the spec 6 filing step lands it files no issue on its own: the counts reach only the run's step summary and report artifact |
+| `Startup Failure Patrol` (`.github/workflows/startup-failure-patrol.yml`) | daily, 08:13 UTC | The only detector for correlated `pull_request_target` `startup_failure` bursts (spec 1, from #3980): queries the Actions API on a 26-hour lookback via `scripts/startup-failure-patrol.mjs` and files/comments on one deduplicated burst-tracking issue |
+| `Alert Workflow Canary` (`.github/workflows/alert-canary.yml`) | daily, 06:30 UTC | Liveness canary for this alert workflow itself (spec 5): alarms when the alert workflow has not run in 24 hours — the never-runs mode no other layer can see |
 
 The same silent-failure gap applies to the two security-scan workflows above,
 even though they don't publish or gate mission content — a broken CodeQL or
@@ -30,7 +32,7 @@ failure in this repo (`startup_failure` due to an invalid `secrets:` token
 passed to `reusable-stale.yml`, see #3057/#3071) — a repeat of that failure
 mode today would again go unnoticed beyond the Actions tab.
 
-**Fixed**: all eleven workflows in the table above now page a maintainer
+**Fixed**: every workflow in the table above now pages a maintainer
 automatically. `.github/workflows/scheduled-workflow-failure-issue.yml`
 ("Open Issue on Scheduled Workflow Failure", added in
 [#3719](https://github.com/kubestellar/console-kb/pull/3719) and extended
@@ -41,7 +43,9 @@ and files (or comments on) a `kind/bug` + `lifecycle/frozen` tracking issue
 whenever `conclusion == 'failure'` — confirmed on current `master`: its
 `on.workflow_run.workflows` list contains every workflow name in this
 table plus `Mission Freshness Audit` (added by
-[#4021](https://github.com/kubestellar/console-kb/pull/4021)).
+[#4021](https://github.com/kubestellar/console-kb/pull/4021)),
+`Startup Failure Patrol` and `Alert Workflow Canary` (added with the
+workflows themselves, 2026-12-07).
 A red run is therefore no longer visible only via the Actions tab; it
 produces a tracked GitHub issue within minutes. This runbook's manual
 detection steps below remain useful as a fallback (e.g. to corroborate an
@@ -176,8 +180,11 @@ stops being a transient to wait out and becomes an outage to escalate
 `startup_failure` arm cannot see these runs - GitHub does not start a
 `workflow_run`-triggered run for a source run that never started jobs,
 so no payload can ever reach that arm; verified 2026-12-04, see
-Prevention below. The manual check below is the only working detection
-today):
+Prevention below. The working detector is the scheduled
+`startup-failure-patrol.yml` (Prevention spec 1, landed 2026-12-07):
+it queries the Actions API daily on a 26-hour lookback and files one
+deduplicated burst-tracking issue. The manual check below remains the
+way to audit a window between patrol runs, or to triage a firing):
 
 ```bash
 gh run list --repo kubestellar/console-kb --workflow=pr-verifier.yml \
@@ -526,8 +533,10 @@ An auto-filed `kind/bug` issue titled `Workflow failure: <name>` (see
 "Prevention" above) is the primary signal and normally arrives before any
 manual check below is needed. Use the manual history check as a fallback —
 to corroborate an auto-filed issue, to catch a failure in
-`mission-safety-scan.yml` (not covered by the automated alert), or in the
-unlikely case the alerting workflow itself failed silently:
+`mission-safety-scan.yml` (not covered by the automated alert), or to
+triage a firing of the `alert-canary.yml` liveness check (which now
+watches the unlikely case of the alerting workflow itself failing
+silently):
 
 Manually check each workflow's recent run history (requires repo read
 access, run from a checkout or via `gh`):
@@ -535,7 +544,8 @@ access, run from a checkout or via `gh`):
 ```bash
 for wf in build-index.yml validate-schema.yml cncf-mission-gen.yml \
           cncf-install-gen.yml scan-missions.yml platform-install-gen.yml fuzz.yml \
-          codeql.yml scorecard.yml stale.yml mission-freshness-audit.yml; do
+          codeql.yml scorecard.yml stale.yml mission-freshness-audit.yml \
+          startup-failure-patrol.yml alert-canary.yml; do
   echo "== $wf =="
   gh run list --repo kubestellar/console-kb --workflow "$wf" --limit 3 \
     --json status,conclusion,createdAt,url
@@ -550,7 +560,9 @@ past its expected cadence (e.g. no `cncf-mission-gen.yml` run in the last
 ~30 hours, no `stale.yml` run in the last ~30 hours, no
 `cncf-install-gen.yml` run in the last ~8 days, or no
 `validate-schema.yml`/`scan-missions.yml`/`scorecard.yml` run in the last
-~8 days, or no `mission-freshness-audit.yml` run in the last ~8 days),
+~8 days, or no `mission-freshness-audit.yml` run in the last ~8 days,
+or no `startup-failure-patrol.yml`/`alert-canary.yml` run in the last
+~30 hours),
 which indicates the schedule trigger itself stopped firing. A
 `startup_failure` conclusion (not just `failure`) is also a confirmed
 incident — this is exactly how `stale.yml` failed previously (#3057).
@@ -608,8 +620,9 @@ One further class sits outside that alert's reach:
 
 - The `pull_request_target` burst class documented in the section above
   ("Incident class: correlated `startup_failure` bursts across all four
-  `pull_request_target` workflows") **remains uncovered despite the
-  `startup_failure` arm merged in #3972**. That change added the four
+  `pull_request_target` workflows") **was uncovered despite the
+  `startup_failure` arm merged in #3972, until the patrol landed
+  2026-12-07**. That change added the four
   `pull_request_target` workflow names to the `workflow_run` watch list
   and a `conclusion == 'startup_failure'` arm to the job gate, but the
   arm is unreachable in practice: GitHub never starts a
@@ -623,27 +636,31 @@ One further class sits outside that alert's reach:
   `Workflow failure:` issues were filed. Green watched completions
   produced alert runs within 30s about 72% of the time;
   `startup_failure` completions effectively never did (1/26, that one
-  explained by a same-moment green completion). A working detector
-  needs a scheduled patrol that queries the Actions API (`gh run list`
-  reports `startup_failure` conclusions reliably); tracked as
-  [#3980](https://github.com/kubestellar/console-kb/issues/3980) with
-  the exact workflow text for the workflows lane; that text now also
-  lives in this runbook, in "Prevention (specs tracked, not
-  implemented)" below, so it survives the issue's closure.
+  explained by a same-moment green completion). The working detector is
+  the scheduled patrol that queries the Actions API, specified as
+  [#3980](https://github.com/kubestellar/console-kb/issues/3980) and
+  landed as `.github/workflows/startup-failure-patrol.yml` (Prevention
+  spec 1 below, applied 2026-12-07 by a workflows-capable lane): it
+  calls the tested `list-runs`/`patrol-body` modes of
+  `scripts/startup-failure-patrol.mjs` daily on a 26-hour lookback and
+  files or comments on one deduplicated
+  `Workflow failure: pull_request_target startup_failure burst` issue,
+  so this class now has a detector the alert can never provide.
 - The alerting workflow's own silent failure. It is itself a workflow
   with no meta-alert; if it ever stops running, every protection above
-  disappears quietly. The fallback is the manual history check in this
-  runbook's Detection section. **The tested half of a liveness canary
-  for this mode has landed**: `scripts/workflow-failure-notify.mjs`
-  gained the `canary-run-count` and `canary-body` modes (pure helpers in
+  disappears quietly. **Both halves of the liveness canary for this
+  mode have landed**: `scripts/workflow-failure-notify.mjs` gained the
+  `canary-run-count` and `canary-body` modes (pure helpers in
   `scripts/lib/alert-canary.mjs`, pinned by
   `scripts/__tests__/alert-canary.test.mjs` and
-  `scripts/__tests__/workflow-failure-notify-canary-cli.test.mjs`), the
-  same two-half shape the startup-failure patrol took (spec 1 below:
-  script + tests first, workflow wiring after). The remaining half is
-  spec 5 below, a second liveness step in a scheduled canary workflow;
-  until it lands, the manual history check stays the only detector for
-  a never-runs alert.
+  `scripts/__tests__/workflow-failure-notify-canary-cli.test.mjs`), and
+  `.github/workflows/alert-canary.yml` (Prevention spec 5 below,
+  applied 2026-12-07 by a workflows-capable lane) runs them daily: zero
+  runs of the alert workflow in its 24-hour window files (or comments
+  on) a `Workflow failure: Open Issue on Scheduled Workflow Failure`
+  issue and reds the canary job, so a never-runs alert now has a
+  detector. The manual history check in this runbook's Detection
+  section remains the fallback for triaging a firing.
 
 ## Prevention (specs tracked, not implemented by this runbook)
 
@@ -657,7 +674,22 @@ names its origin issue for the full rationale and evidence.
 
 ### Spec 1: hourly Actions-API `startup_failure` patrol (from #3980)
 
-The only reliable detection surface for `startup_failure` is querying
+**Landed 2026-12-07** (the workflow-file half of #4048's split, applied
+by a workflows-capable lane): `.github/workflows/startup-failure-patrol.yml`
+exists and wires the tested `list-runs`/`patrol-body` modes of
+`scripts/startup-failure-patrol.mjs` exactly as the spec's shape
+prescribes - the one deliberate deviation is the cadence: daily at
+08:13 UTC on the script's 26-hour lookback rather than hourly, matching
+the sibling repos' landed patrols (kubestellar/homebrew-tap,
+kubestellar/console-marketplace, kubestellar/kubestellar-mcp) instead
+of this spec's earlier hourly proposal; a 26-hour window on a daily
+cadence still never misses a burst that straddles two patrol runs. The
+prose and YAML that follow describe the pre-landing spec and are kept
+as the record of what this spec closed and why the patrol is shaped
+the way it is.
+
+Before the patrol landed, the only reliable detection surface for
+`startup_failure` was querying
 the Actions API on a schedule. Add `.github/workflows/startup-failure-patrol.yml`:
 
 ```yaml
@@ -983,10 +1015,19 @@ remove or comment the dead arms in the same change.
 
 ### Spec 5: daily liveness canary for the alert workflow itself (from the "alerting workflow's own silent failure" bullet)
 
-The alert workflow (`scheduled-workflow-failure-issue.yml`, "Open Issue
-on Scheduled Workflow Failure") is the only automated detector for a
-job-level `failure` of every workflow in the Scope table above, and its
-own never-runs mode is invisible to every layer this repository has: a
+**Landed 2026-12-07** (the workflow-file half of the tested script half
+#4048's siblings landed, applied by a workflows-capable lane):
+`.github/workflows/alert-canary.yml` exists and follows the shape below
+verbatim - daily 06:30 UTC, `canary-run-count` window guard, dedup by
+the alert's own title shape, `canary-body` for the alarm text, exit 1
+when the alert looks dead. The prose and YAML that follow describe the
+pre-landing spec and are kept as the record of what this spec closed.
+
+Before the canary landed, the alert workflow
+(`scheduled-workflow-failure-issue.yml`, "Open Issue
+on Scheduled Workflow Failure") was the only automated detector for a
+job-level `failure` of every workflow in the Scope table above, with its
+own never-runs mode invisible to every layer this repository had: a
 `workflow_run`-triggered arm only fires when a source run completes, so
 zero source runs means zero signal, forever. Both sibling repositories
 already run this canary (kubestellar/homebrew-tap

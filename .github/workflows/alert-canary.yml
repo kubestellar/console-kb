@@ -1,0 +1,95 @@
+# Canary for scheduled-workflow-failure-issue.yml. That workflow cannot
+# safely watch itself (self-listing in workflow_run.workflows
+# re-triggers on every completion, including its own skipped runs), so
+# this independently scheduled workflow checks it has run at all
+# recently. The alert triggers on every workflow_run completion, and
+# its runs are overwhelmingly `skipped` (the if: gate rejects the vast
+# majority of source completions), so ANY run in the window - whatever
+# its conclusion - proves the trigger is alive; zero means it stopped
+# firing (disabled, broken trigger list, watch-list/`name:` mismatch).
+#
+# This is the workflow half of the runbook's Prevention spec 5 (origin
+# #3980's liveness finding, spec written for the tested script half
+# that #4048's siblings landed): the count query and the alarm body
+# are the tested `canary-run-count` / `canary-body` modes of
+# scripts/workflow-failure-notify.mjs (pinned by
+# scripts/__tests__/alert-canary.test.mjs and
+# scripts/__tests__/workflow-failure-notify-canary-cli.test.mjs);
+# only the alarm orchestration - the window guard, dedup by title
+# search against the alert's own `Workflow failure: <name>` shape, and
+# the exit 1 that reds this job when the alert looks dead - is inline
+# here. Both sibling repositories run the same canary
+# (kubestellar/homebrew-tap and kubestellar/kubestellar-mcp each ship
+# an alert-canary.yml).
+#
+# The dedup title reuses the alert's own title shape so the liveness
+# issue dedups against any existing tracker for the alert workflow by
+# the same title search the alert uses, and the issue is labeled
+# workflow-failure,kind/bug,lifecycle/frozen so stale.yml cannot
+# auto-close an unresolved liveness tracker.
+name: Alert Workflow Canary
+
+on:
+  schedule:
+    - cron: '30 6 * * *'
+  workflow_dispatch:
+
+permissions: read-all  # default read; writes scoped to job below
+
+jobs:
+  canary:
+    permissions:
+      actions: read   # needed: list the alert workflow's runs
+      issues: write   # needed: comment on / open the liveness issue
+      contents: read  # needed: checkout for the notify script
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check alert workflow ran in last 24h
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+        # Count query delegated to the tested canary-run-count mode of
+        # scripts/workflow-failure-notify.mjs: queries `gh run list`
+        # scoped to scheduled-workflow-failure-issue.yml with a
+        # server-side length projection, prints one run_count=<N> line,
+        # and exits 1 on a failed query - so a dead query reds this job
+        # instead of leaving COUNT empty for the `-gt 0` guard below
+        # (the empty-string false-alarm path an inline query would take).
+        # Any conclusion counts: the alert's runs are overwhelmingly
+        # `skipped`, so a conclusion filter cannot answer "did it run".
+        run: |
+          COUNT=$(node scripts/workflow-failure-notify.mjs canary-run-count)
+          COUNT=${COUNT#run_count=}
+          echo "Alert workflow runs in the last 24h: $COUNT"
+          if [ "$COUNT" -gt 0 ]; then
+            exit 0
+          fi
+
+          # Dedup + body rendering: the same check-existing-issue shape
+          # the alert workflow itself uses (gh issue list --state open
+          # --label workflow-failure --search in:title), then the tested
+          # canary-body mode for the alarm text.
+          WORKFLOW_NAME="Open Issue on Scheduled Workflow Failure"
+          TITLE="Workflow failure: $WORKFLOW_NAME"
+          export WORKFLOW_NAME
+          EXISTING=$(gh issue list --repo "$REPOSITORY" --state open \
+            --label workflow-failure \
+            --search "in:title \"$TITLE\"" \
+            --json number,title \
+            --jq "[.[] | select(.title == \"$TITLE\")] | .[0].number // empty")
+          BODY=$(node scripts/workflow-failure-notify.mjs canary-body)
+          if [ -n "$EXISTING" ]; then
+            gh issue comment "$EXISTING" --repo "$REPOSITORY" --body "$BODY"
+          else
+            gh label create workflow-failure --repo "$REPOSITORY" \
+              --description "Automated: scheduled workflow failed" \
+              --color d93f0b 2>/dev/null || true
+            gh issue create --repo "$REPOSITORY" --title "$TITLE" \
+              --label "workflow-failure,kind/bug,lifecycle/frozen" --body "$BODY"
+          fi
+          exit 1
