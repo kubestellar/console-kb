@@ -270,6 +270,33 @@ accidentally committed in #3159).
      - Any special prerequisites or environment requirements
      - Link to any related issues
 
+#### Splitting a fix into a script half and a workflow half
+
+Many automation fixes in this repository split naturally into a pushable
+**script half** (`scripts/*.mjs`, its tests, docs) and a **workflow half** (an
+edit to `.github/workflows/*.yml` that needs a workflows-capable lane or a
+maintainer, because the App tier most automation lanes run on cannot push
+workflow files). When your PR lands only the script half:
+
+- **Never close the tracker issue.** Use `Refs #N (workflow half remains;
+  needs workflows lane)` in the PR body, not `Closes #N` / `Fixes #N`.
+  GitHub's closing keywords are file-blind: a scripts-only merge closes the
+  issue exactly like a complete fix does, and the workflow half's exact
+  replacement YAML is then readable only inside a closed issue. This has
+  orphaned specs three times already (#3980, #4030, #4063), each time by one
+  word of drift in an otherwise-correct PR body that stated the workflow half
+  remained.
+- **Carry the spec in-repo**: the workflow half's exact YAML belongs in the
+  tracker issue body (or the runbook's "Prevention (specs tracked, not
+  implemented)" section, the convention `runbooks/incident-response-scheduled-workflow-failure.md`
+  established), never only in a PR body — PRs merge, issues close, runbooks
+  stay. A closed issue is not a durable home for a spec (#3992).
+- `scripts/__tests__/workflow-half-tracker-drift.test.mjs` pins this rule:
+  while any of the three known workflow halves (the patrol workflow, the
+  alert canary, the freshness tier-body filing step) has no workflow file
+  invoking its tested mode, that half's spec must stay pointed at from an
+  open tracker or a runbook spec section the docs name.
+
 **Example PR description:**
 
 ```markdown
