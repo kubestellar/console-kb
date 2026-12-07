@@ -534,6 +534,32 @@ misclassification PR
 the script), uploads the JSON report as an artifact, and posts the
 `mission-freshness-audit-summary` tier counts to the step summary.
 
+The audit's finding-delivery half is only half-wired. Issue
+[#3975](https://github.com/kubestellar/console-kb/issues/3975)'s
+proposed action step 3 asked for "a weekly workflow running the audit
+**and filing one issue per tier when the counts grow**"; the workflow
+that landed runs the audit and stops at the step summary and the report
+artifact - places no one is paged on - and the filing half was left as
+"a future enhancement" with no open tracker when #3975 closed. A
+catalog that rots between two Mondays therefore produces no automated
+signal of any kind: the audit always exits 0 by design (it reports, it
+does not gate), and the alert workflow watching it covers the audit
+*dying*, not the audit *finding something*. **The tested script half
+has landed**: `scripts/mission-freshness-audit.mjs` gained a
+`tier-body` mode that renders the per-tier tracking issue/comment body
+from the JSON report the workflow already writes (`tier-body
+--report <path>`, with `REPOSITORY` required and `NOW` /
+`AUDIT_RUN_URL` optional; exit 1 on a missing env var, an unreadable
+report, or JSON that is not an audit report, so a broken render fails
+the calling step instead of filing an empty body), covered by
+`scripts/__tests__/mission-freshness-audit-tier-body.test.mjs`. The
+workflow half - a step filing or commenting on one deduplicated
+open issue titled with the `Catalog freshness:` prefix, labeled
+`kind/bug,lifecycle/frozen` so `stale.yml` cannot auto-close an
+unresolved rot tracker - is not yet invoked by any workflow; that edit
+needs a workflows-capable lane or a maintainer, the same hand-off
+shape the alert-canary's spec 5 and the patrol's spec 1 use.
+
 The section 2 "fifth known exception" above (`mission-content-validation.yml`
 never validating `runbooks/**` on PRs, despite triggering on it) also
 requires editing that workflow's `git diff` pathspec to include
