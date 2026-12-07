@@ -2,6 +2,15 @@
 
 This document describes the branch protection settings recommended for the `console-kb` repository to maintain code quality and security.
 
+> **Superseded by [`docs/BRANCH_PROTECTION.md`](../BRANCH_PROTECTION.md).** That document is the
+> canonical, actively maintained reference for the recommended `master` branch protection rules —
+> in particular its **required status checks** list, which this file's original three-check list
+> (`actionlint`, `codeql`, `quality-check`) predates. Four of the seven checks now recommended
+> (`Mission Safety Scan`, `Validate Mission Schema`, `Mission Content Validation`, `Scripts Tests`)
+> were added after this file was written (#3229, #3698), and a reader configuring protection from
+> this copy alone would miss them. Read [`docs/BRANCH_PROTECTION.md`](../BRANCH_PROTECTION.md)
+> for the current settings and the rationale behind each check.
+
 ## Overview
 
 Branch protection ensures that all changes to the repository are properly reviewed and tested before merging. This is critical for maintaining the integrity of the knowledge base content and CI/CD automation.
@@ -17,10 +26,10 @@ Branch protection ensures that all changes to the repository are properly review
 ### Require Status Checks to Pass
 - **Enabled**: Yes
 - **Require branches to be up to date before merging**: Yes
-- **Required status checks**:
-  - `actionlint` (workflow validation)
-  - `codeql` (security analysis)
-  - `quality-check` (knowledge base quality enforcement)
+- **Required status checks**: the seven checks listed in
+  [`docs/BRANCH_PROTECTION.md`](../BRANCH_PROTECTION.md) — CodeQL, actionlint,
+  `Mission Safety Scan`, `Validate Mission Schema`, `KB Quality Enforcement`,
+  `Mission Content Validation`, and `Scripts Tests`.
 
 ### Additional Protection
 - **Require code owner reviews**: Yes (for files in CODEOWNERS)
