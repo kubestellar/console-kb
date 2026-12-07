@@ -163,9 +163,14 @@ export function main(mode, env = process.env) {
       const repository = requireEnv('REPOSITORY', env)
       const windowHours = canaryWindowHours(env)
       const ghBin = env.GH || 'gh'
-      // The server-side --jq window comparison is baked into COUNT_JQ by
-      // the lib half (buildCountArgv); the boundary instant is computed
-      // here so the run count and any diagnostics share one clock.
+      // The boundary instant is computed here so the run count and any
+      // diagnostics share one clock, and is baked into the --jq
+      // projection by the lib half (buildCountArgv → countJq): a run
+      // older than the cutoff does not count, so the count can actually
+      // reach 0 when the alert workflow is dead (#4077: without the
+      // window comparison, gh's newest-100 page counts 100 historical
+      // runs forever and the canary reads pass while the alert is
+      // offline).
       const sinceIso = windowCutoffIso(windowHours)
       let count
       try {
@@ -175,7 +180,7 @@ export function main(mode, env = process.env) {
         // consumes. argv is env-bounded (REPOSITORY plus a constant
         // projection) and is ledgered at this line in
         // .github/exec-sites.txt.
-        const argv = buildCountArgv(repository)
+        const argv = buildCountArgv(repository, sinceIso)
         const [, ...ghArgs] = argv
         count = execFileSync(ghBin, ghArgs, { encoding: 'utf8' }).trim()
         if (!/^\d+$/.test(count)) {

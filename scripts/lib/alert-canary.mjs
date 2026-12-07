@@ -54,22 +54,44 @@ export const ALERT_WORKFLOW_FILE = 'scheduled-workflow-failure-issue.yml'
  * being short enough that a dead trigger is caught the same day. */
 export const DEFAULT_WINDOW_HOURS = 24
 
-/** The `--jq` projection for the `gh run list` query: a single integer,
- * the count of runs whose `createdAt` falls inside the window. Server-
- * side projection keeps the child's stdout to one line regardless of
- * how many runs the window holds (the raw 100-run page is megabytes
- * against a number; see the patrol's #4049 maxBuffer class). */
-export const COUNT_JQ = '. | length'
+/**
+ * The `--jq` projection for the `gh run list` query: a single integer,
+ * the count of runs whose `createdAt` falls inside the window (a run
+ * older than `sinceIso` does not count, whatever its position in the
+ * newest-`--limit` page). Server-side projection keeps the child's
+ * stdout to one line regardless of how many runs the window holds (the
+ * raw 100-run page is megabytes against a number; see the patrol's
+ * #4049 maxBuffer class).
+ *
+ * The window comparison is load-bearing (#4077): without it the count
+ * is the newest page's length and reads 100 for any workflow with 100
+ * historical runs, alive or dead, so the canary can never see the
+ * never-runs modes it exists for. `sinceIso` must come from
+ * `windowCutoffIso` (second precision, no milliseconds) so the string
+ * comparison against gh's `createdAt` values cannot mis-order.
+ *
+ * @param {string} sinceIso - the window's lower bound, an ISO-8601
+ *   UTC instant at second precision (windowCutoffIso's output)
+ * @returns {string} the jq expression
+ */
+export function countJq(sinceIso) {
+  return `[.[] | select(.createdAt >= "${sinceIso}")] | length`
+}
 
 /**
  * Builds the `gh run list` argv for the canary's count query.
  *
  * @param {string} repository - e.g. "kubestellar/console-kb"
+ * @param {string} [sinceIso] - the window's lower bound; REQUIRED for
+ *   a meaningful liveness count. When omitted the argv keeps the old
+ *   windowless projection (`. | length`) purely for backward
+ *   compatibility with existing callers; every liveness caller must
+ *   pass `windowCutoffIso`'s output or the count cannot go false.
  * @param {string} [workflowFile] - defaults to ALERT_WORKFLOW_FILE
  * @param {number} [limit] - the `--limit` ceiling (default 100)
  * @returns {string[]} the argv, with the `gh` binary as argv[0]
  */
-export function buildCountArgv(repository, workflowFile = ALERT_WORKFLOW_FILE, limit = 100) {
+export function buildCountArgv(repository, sinceIso, workflowFile = ALERT_WORKFLOW_FILE, limit = 100) {
   return [
     'gh',
     'run',
@@ -83,7 +105,7 @@ export function buildCountArgv(repository, workflowFile = ALERT_WORKFLOW_FILE, l
     '--json',
     'createdAt',
     '--jq',
-    COUNT_JQ,
+    sinceIso === undefined ? '. | length' : countJq(sinceIso),
   ]
 }
 

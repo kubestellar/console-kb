@@ -11,8 +11,12 @@
  * is a false all-clear for the alert workflow's own liveness):
  *   1. canary-run-count queries `gh run list --repo <REPOSITORY>
  *      --workflow scheduled-workflow-failure-issue.yml --limit 100
- *      --json createdAt --jq '. | length'` - the alert workflow, not
- *      any other workflow, is the watched one;
+ *      --json createdAt --jq '[.[] | select(.createdAt >= "<cutoff>")] | length'`
+ *      - the alert workflow, not any other workflow, is the watched
+ *      one, and the projection applies the 24h window (#4077: without
+ *      the comparison the count is the newest-100 page's length and
+ *      reads 100 for a workflow with 100 historical runs, dead or
+ *      not);
  *   2. a successful query prints exactly one `run_count=<N>` line and
  *      exits 0 (zero runs included: an empty window is the detected
  *      state, the alarm branch's job to act on, not this mode's);
@@ -20,7 +24,7 @@
  *      count - a dead query must red the canary step, not read as a
  *      clean or stale window;
  *   4. a query whose stdout is not a bare count fails the same way
- *      (the `. | length` projection's output shape is load-bearing);
+ *      (the count projection's output shape is load-bearing);
  *   5. missing REPOSITORY fails fast with exit 1;
  *   6. a malformed WINDOW_HOURS fails fast instead of widening or
  *      narrowing the window;
@@ -91,8 +95,12 @@ describe('workflow-failure-notify.mjs canary-run-count CLI', () => {
     expect(result.stdout).not.toContain('warning')
   })
 
-  it('scopes the query to the alert workflow file with a 100-run limit and a count projection', () => {
-    const stub = stubGh('0\n', 0, 'argv')
+  it('scopes the query to the alert workflow file with a 100-run limit and a windowed count projection', () => {
+    // Not stub name 'argv' (the default-shape call below the describe
+    // uses elsewhere): that name collides with the stub's own
+    // "${dir}/argv" capture target, and the longer windowed --jq line
+    // makes dash re-read the overwritten tail ("exit: Illegal number").
+    const stub = stubGh('0\n', 0, 'argv-capture')
     const result = runScript('canary-run-count', {
       REPOSITORY: 'kubestellar/console-kb',
       GH: stub.gh,
@@ -104,7 +112,10 @@ describe('workflow-failure-notify.mjs canary-run-count CLI', () => {
     expect(argv).toContain('--workflow scheduled-workflow-failure-issue.yml')
     expect(argv).toContain('--limit 100')
     expect(argv).toContain('--json createdAt')
-    expect(argv).toContain('--jq . | length')
+    // #4077: the projection must compare createdAt against the window
+    // cutoff, not count the whole newest-100 page.
+    expect(argv).toMatch(/--jq \[\.\[\] \| select\(\.createdAt >= "[0-9T:Z-]+"\)\] \| length/)
+    expect(argv).not.toContain('--jq . | length')
   })
 
   it('keeps a zero-run window at exit 0: an empty window is the alarm branch\'s input, not a query failure', () => {
@@ -112,6 +123,51 @@ describe('workflow-failure-notify.mjs canary-run-count CLI', () => {
     const result = runScript('canary-run-count', {
       REPOSITORY: 'kubestellar/console-kb',
       GH: stub.gh,
+    })
+    expect(result.status).toBe(0)
+    expect(result.stdout).toBe('run_count=0\n')
+  })
+
+  it('#4077: a page of 100 runs all older than the window counts 0, not 100 (red-first: the windowless projection returned 100)', () => {
+    // A stub that actually evaluates the --jq expression the CLI
+    // passes, against a newest-100 page whose runs all predate the
+    // 24h window - the exact page a repository with 100 historical
+    // runs serves once the alert workflow has stopped running. The
+    // windowless projection counted this page as 100 (pass); the
+    // windowed projection must count 0 (the stale/alarm branch).
+    const dir = mkdtempSync(join(tmpdir(), 'stub-window-'))
+    const ghPath = join(dir, 'gh')
+    const page = join(dir, 'page.json')
+    writeFileSync(
+      page,
+      JSON.stringify(
+        Array.from({ length: 100 }, (_, i) => ({
+          createdAt: `2026-12-05T${String(10 + (i % 14)).padStart(2, '0')}:00:00Z`,
+        })),
+      ),
+    )
+    writeFileSync(
+      ghPath,
+      [
+        '#!/bin/sh',
+        'case "$1 $2" in',
+        '  "run list") ;;',
+        '  *) echo "unexpected gh invocation: $*" >&2; exit 99 ;;',
+        'esac',
+        'jq_args=""',
+        'capture=0',
+        'for a in "$@"; do',
+        '  if [ "$capture" = 1 ]; then jq_args="$a"; capture=0; fi',
+        '  [ "$a" = "--jq" ] && capture=1',
+        'done',
+        `printf '%s' "$(jq -r "$jq_args" < "${page}")"`,
+        'exit 0',
+      ].join('\n'),
+    )
+    chmodSync(ghPath, 0o755)
+    const result = runScript('canary-run-count', {
+      REPOSITORY: 'kubestellar/console-kb',
+      GH: ghPath,
     })
     expect(result.status).toBe(0)
     expect(result.stdout).toBe('run_count=0\n')
