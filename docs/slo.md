@@ -246,14 +246,26 @@ mission content is an expected, frequent `failure` on this PR-only gate,
 not an incident. The correct signal is GitHub's distinct
 `conclusion == 'startup_failure'` value, which only occurs when the job
 never ran at all (the same failure class documented for `pr-verifier.yml`
-below), never when the scan step itself ran and found a violation. Either
-way, implementing it means editing `.github/workflows/*.yml`, which needs
-`workflows` permission this contribution's credentials do not have; filed
-as [#3774](https://github.com/kubestellar/console-kb/issues/3774) (closed
-by its docs-only companion; the exact two-line diff now lives in the
-scheduled-workflow-failure runbook's ["Prevention (specs tracked, not
+below), never when the scan step itself ran and found a violation. But
+no `workflow_run`-triggered arm can see that signal: GitHub never
+dispatches a `workflow_run`-triggered run for a source run that failed
+at startup (verified 2026-12-04 against #3972's identical arm — 81
+alert runs, all skipped, against 22 `startup_failure` completions, zero
+issues), and the landed patrol scopes to `pull_request_target` runs
+only (`PATROL_EVENT` in `scripts/lib/startup-failure-patrol.mjs`), so
+this one PR-only gate stays outside it. The startup failures of
+`mission-safety-scan.yml` therefore remain manually detected via the
+scheduled-workflow-failure runbook's Detection section; the record of
+the gap, the dead arm and the two live coverage options (widen the
+patrol's scope, or record an acceptance of manual detection for this
+one gate) is that runbook's ["Prevention (specs tracked, not
 implemented)"](../runbooks/incident-response-scheduled-workflow-failure.md#prevention-specs-tracked-not-implemented-by-this-runbook)
-section, spec 4), instead of included in this docs-only change.
+section, spec 4 (originally filed as
+[#3774](https://github.com/kubestellar/console-kb/issues/3774), closed
+by its docs-only companion; refreshed by
+[#4070](https://github.com/kubestellar/console-kb/issues/4070), which
+marked the arm half superseded by the patrol and refreshed the
+watch-list block to the live 16-entry list).
 
 `stale.yml` (daily, `0 0 * * *`) is covered by the same alert for
 job-level `failure` and is

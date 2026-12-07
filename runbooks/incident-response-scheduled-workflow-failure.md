@@ -612,9 +612,16 @@ would incorrectly alert on every routine content rejection. That gap is
 tracked as `[operations]`/`[telemetry]` issue
 [#3774](https://github.com/kubestellar/console-kb/issues/3774) (closed
 by its docs-only companion, so the spec's durable home is "Prevention
-(specs tracked, not implemented)" below, spec 4) with the exact
-`startup_failure`-gated diff, still blocked on `workflows`
-permission these contribution credentials don't have.
+(specs tracked, not implemented)" below, spec 4; refreshed by
+[#4070](https://github.com/kubestellar/console-kb/issues/4070) after the
+2026-12-04 verification showed the arm it originally specified can
+never fire — GitHub never dispatches a `workflow_run`-triggered run for
+a source run that failed at startup, the same dead-arm evidence
+`#3972`'s arm recorded — so the spec now marks that half superseded by
+the patrol, spec 1, and keeps only the watch-list addition as live).
+The startup failures of this one PR-only gate remain manually detected
+via the Detection section below until the patrol's scope is widened or
+an acceptance is recorded.
 
 One further class sits outside that alert's reach:
 
@@ -953,15 +960,55 @@ existing alert do its job.
 
 ### Spec 4: `mission-safety-scan.yml` `startup_failure` arm (from #3774)
 
-`mission-safety-scan.yml` runs `on: pull_request` only, so neither the
-`event == 'schedule'` arm nor the `build-index.yml`-style name special
-case covers it, and gating it on plain `conclusion == 'failure'` would
-wrongly alert on every routine content rejection. The correct signal
-is GitHub's distinct `conclusion == 'startup_failure'` value. Two
-edits in `.github/workflows/scheduled-workflow-failure-issue.yml`:
+**The arm half of this spec is superseded by spec 1 (the patrol,
+landed 2026-12-07) and must not be applied.** The spec was written
+before the 2026-12-04 verification
+(#3980's window, against #3972's identical arm) that GitHub never
+dispatches a `workflow_run`-triggered run for a source run that failed
+at startup: the arm's condition below is never evaluated against a
+`startup_failure` payload, so adding it lands dead logic while reading
+as coverage. #3972's arm — merged, verified 2026-12-04 producing 81
+alert runs, all skipped, against 22 `startup_failure` completions and
+zero issues — is still present in the live gate as inert text (its
+removal is noted in the caveat below). The working `startup_failure`
+detector is the patrol (spec 1, landed 2026-12-07), which queries the
+Actions API where the conclusion is visible. The spec is kept as the
+record of the gap and of why this gate cannot be covered the way the
+scheduled fleet is.
 
-1. Add `"Mission Safety Scan"` to the `on.workflow_run.workflows` list
-   (after `"Build Mission Index"`):
+The gap itself is unchanged and real: `mission-safety-scan.yml` runs
+`on: pull_request` only, so neither the `event == 'schedule'` arm nor
+the `build-index.yml`-style name special case covers it, and gating it
+on plain `conclusion == 'failure'` would wrongly alert on every routine
+content rejection (its three `failure` runs in the last 100 — 47266287714,
+47266712621, 47267217533, all 2026-12-04 — are genuine scan rejections
+of bad mission content, each "Install mission has no actual install
+commands" or a curl-to-shell warning, the expected and frequent shape).
+The correct discriminator for this gate is GitHub's distinct
+`conclusion == 'startup_failure'` value — but no `workflow_run`-triggered
+arm can see it (the verification above), and the landed patrol scopes to
+`pull_request_target` runs only (`PATROL_EVENT` in
+`scripts/lib/startup-failure-patrol.mjs` is `'pull_request_target'`;
+widening it to include `pull_request` events would pull every
+`startup_failure` of every PR gate into the burst tracker and needs its
+own scope decision plus a workflows-capable lane for the workflow half).
+`mission-safety-scan.yml` startup failures therefore remain
+manually detected via this runbook's Detection section (the fallback
+history-check loop includes it) until the owner either extends the
+patrol's scope or records an acceptance of the manual detection for
+this one PR-only gate.
+
+What is still live from the original spec is its watch-list addition:
+`"Mission Safety Scan"` on `scheduled-workflow-failure-issue.yml`'s
+`on.workflow_run.workflows` list is harmless and forward-compatible
+(it does not affect the `failure` arms' scoping; a plain `failure` of
+this workflow stays excluded by the gate's event/name arms). The block
+below is the **current** live list plus that entry — splicing it must
+not drop the six entries added since the spec was written (`Scripts
+Tests`, `Mission Freshness Audit`, `Startup Failure Patrol`, `Alert
+Workflow Canary`, and the four `pull_request_target` names from #3972's
+arm; `scheduled-fleet-inventory-drift.test.mjs` fails the build if any
+scheduled workflow leaves the list):
 
 ```yaml
     workflows:
@@ -974,20 +1021,20 @@ edits in `.github/workflows/scheduled-workflow-failure-issue.yml`:
       - "Scan Mission Files"
       - "Validate Mission Schema"
       - "Fuzzing"
+      - "Scripts Tests"
       - "Build Mission Index"
+      - "Mission Freshness Audit"
+      - "Startup Failure Patrol"
+      - "Alert Workflow Canary"
+      - "PR Verifier"
+      - "Greetings"
+      - "AI Fix with Copilot"
+      - "Copilot PR Automation"
       - "Mission Safety Scan"
 ```
 
-2. Replace the job's `if:` condition:
-
-```yaml
-    if: >-
-      github.event.workflow_run.conclusion == 'failure' &&
-      (github.event.workflow_run.event == 'schedule' ||
-       github.event.workflow_run.name == 'Build Mission Index')
-```
-
-with:
+The original edit-2 arm text, kept as the record of what was proposed
+and why it is dead (do not apply; see the supersession note above):
 
 ```yaml
     if: >-
@@ -998,20 +1045,21 @@ with:
        github.event.workflow_run.conclusion == 'startup_failure')
 ```
 
-No other changes needed: the existing `workflow-failure-notify.mjs`
-comment/issue rendering, dedup-by-open-issue check, and
-`workflow-failure,kind/bug,lifecycle/frozen` labeling all work
-unchanged for this case.
+No other changes needed for the watch-list addition: the existing
+`workflow-failure-notify.mjs` comment/issue rendering, dedup-by-open-issue
+check, and `workflow-failure,kind/bug,lifecycle/frozen` labeling all
+work unchanged.
 
-**Caveat for the applier:** spec 1 supersedes the `startup_failure`
-arms in specs 2 and 4 in the sense that GitHub never dispatches a
-`workflow_run` run for a `startup_failure` source (verified 2026-12-04,
-#3980), so those arms are dead logic the same way #3972's was. Apply
-the patrol (spec 1) as the primary detector; treat the arm additions
-in specs 2 and 4 as harmless but inert unless GitHub's behavior
-changes, and prefer their name/watch-list additions (which do work for
-`failure` conclusions) over their arm text. When the patrol lands,
-remove or comment the dead arms in the same change.
+**Caveat for the applier:** spec 1 supersedes every `startup_failure`
+arm in this section — GitHub never dispatches a `workflow_run` run for
+a `startup_failure` source (verified 2026-12-04, #3980), so those arms
+are dead logic the same way #3972's was. Apply the patrol (spec 1) as
+the primary detector; treat any arm addition here as harmless but
+inert unless GitHub's behavior changes, and prefer the name/watch-list
+additions (which do work for `failure` conclusions) over arm text.
+Spec 4 states its own supersession above; #3972's arm remains in the
+live gate as inert text (removing it needs a workflows-capable lane;
+when one next edits the gate, drop it in the same change).
 
 ### Spec 5: daily liveness canary for the alert workflow itself (from the "alerting workflow's own silent failure" bullet)
 
