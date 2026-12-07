@@ -103,7 +103,10 @@ describe('workflow-half tracker drift guards', () => {
         if (wired) {
           // The workflow half landed: the spec's job is done. This
           // suite stops asserting anything about the spec home; the
-          // sibling doc-drift suites own the docs flip.
+          // sibling doc-drift suites own the docs flip. The patrol
+          // (spec 1) and the canary (spec 5) landed 2026-12-07, so
+          // their halves take this branch; the tier-body half (spec
+          // lives in closed #4063) still asserts its spec home.
           expect(wired).toBe(true)
           return
         }

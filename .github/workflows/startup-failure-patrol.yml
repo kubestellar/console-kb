@@ -1,0 +1,176 @@
+# The scheduled Actions-API patrol for the correlated `pull_request_target`
+# `startup_failure` burst class (runbooks/incident-response-scheduled-
+# workflow-failure.md, "Incident class: correlated `startup_failure` bursts
+# across all four `pull_request_target` workflows", Prevention spec 1 from
+# #3980). A `workflow_run`-triggered arm can never observe a
+# `startup_failure` source run - GitHub does not start the downstream run
+# for such a source (proven in kubestellar/console-kb#3980: 81 alert runs,
+# all skipped, against 22 startup_failure completions; re-verified
+# 2026-12-04 at 98 of 98) - so scheduled-workflow-failure-issue.yml cannot
+# be extended to cover the class. This patrol is the only viable detector:
+# a cron workflow that queries the Actions API over a lookback window and
+# files a deduplicated issue, exactly what the runbook's response step 4
+# proposes.
+#
+# This is the workflow half of the two-half split #4048 established: the
+# query, lookback filter and body rendering landed first as the tested
+# script half (scripts/startup-failure-patrol.mjs +
+# scripts/lib/startup-failure-patrol.mjs, pinned by
+# scripts/__tests__/startup-failure-patrol.test.mjs), and this file only
+# wires those tested modes - list-runs writes the TSV, patrol-body renders
+# the issue/comment markdown from it. The orchestration left inline here
+# is dedup by title search against the stable title below, the same shape
+# workflow-failure-issue.yml's check step uses. Sibling repositories run
+# the same patrol (kubestellar/homebrew-tap, kubestellar/console-marketplace
+# and kubestellar/kubestellar-mcp each ship a startup-failure-patrol).
+#
+# Labels on auto-filed issues mirror the alert workflow's
+# `workflow-failure,kind/bug,lifecycle/frozen` so stale.yml cannot
+# auto-close an unresolved burst-tracking issue mid-burst.
+#
+# Deliberately not gated on `conclusion == 'failure'`: the burst class's
+# runs conclude `startup_failure`, which the alert workflow's gate can
+# never see. This patrol exists for that class only; ordinary scheduled
+# or push failures keep going through workflow-failure-issue.yml
+# unchanged. A failed query reds this job (list-runs exits 1 on a failed
+# query) instead of reporting a false all-clear.
+name: Startup Failure Patrol
+
+on:
+  schedule:
+    # Daily, offset from the 05:30-06:00 UTC batch (codeql 05:30,
+    # cncf-mission-gen/platform-install-gen/fuzz 06:00, scorecard Monday
+    # 06:00, mission-freshness-audit Monday 07:30) and from the alert
+    # canary's 06:30 window, so the patrol does not contend with the
+    # same-window runners. The 26-hour lookback (the script's default)
+    # means a daily cadence never misses a burst that straddles two
+    # patrol runs.
+    - cron: '13 8 * * *'
+  workflow_dispatch:
+
+permissions: read-all  # default read; writes scoped to job below
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  patrol:
+    permissions:
+      actions: read   # needed: query this repository's workflow runs
+      issues: write   # needed: comment on / open the burst-tracking issue
+      contents: read  # needed: checkout for the patrol script
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: List startup_failure runs in the lookback window
+        id: list
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+        # Delegated to the tested list-runs mode of
+        # scripts/startup-failure-patrol.mjs (pinned by
+        # scripts/__tests__/startup-failure-patrol.test.mjs): queries the
+        # Actions API with a server-side --jq projection (#4049: the raw
+        # 2026-12-04/05 burst page was 1,085,760 bytes and exceeded the
+        # 1 MiB default maxBuffer), filters to the burst class (event
+        # pull_request_target) and the 26-hour lookback, and prints one
+        # TSV line per run: <run-id>\t<workflow-name>\t<created-at>\t<branch>.
+        # Prints nothing (exit 0) when the window is clean. Exits 1 on a
+        # failed query so a dead patrol fails the job instead of
+        # reporting a false all-clear.
+        run: |
+          RUNS=$(node scripts/startup-failure-patrol.mjs list-runs)
+          printf 'run_count=%s\n' "$(printf '%s' "$RUNS" | grep -c . || true)" >> "$GITHUB_OUTPUT"
+          printf '%s\n' "$RUNS" > "$GITHUB_WORKSPACE/patrol-runs.tsv"
+
+      - name: Check for existing open issue
+        if: steps.list.outputs.run_count != '0'
+        id: check
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+        # Dedup against the stable title below with the same
+        # search-then-select shape workflow-failure-issue.yml's check
+        # step uses, so repeated patrol runs during one burst comment
+        # one issue instead of filing one per day.
+        run: |
+          LABEL="workflow-failure"
+          SEARCH_TITLE="Workflow failure: pull_request_target startup_failure burst"
+          export SEARCH_TITLE
+
+          EXISTING=$(gh issue list \
+            --repo "$REPOSITORY" \
+            --state open \
+            --label "$LABEL" \
+            --search "in:title \"${SEARCH_TITLE}\"" \
+            --json number,title \
+            --jq '.[] | select(.title == env.SEARCH_TITLE) | .number' \
+          )
+
+          if [ -n "$EXISTING" ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "issue_number=$EXISTING" >> "$GITHUB_OUTPUT"
+            echo "Found existing issue #${EXISTING}"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Comment on existing issue
+        if: steps.list.outputs.run_count != '0' && steps.check.outputs.exists == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          ISSUE_NUMBER: ${{ steps.check.outputs.issue_number }}
+          PATROL_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        # Body rendering delegated to the tested patrol-body mode rather
+        # than inlined here, so the markdown contract (run table,
+        # mdEscapeField hardening of the attacker-chosen head_branch) survives
+        # workflow edits.
+        run: |
+          BODY_FILE="$GITHUB_WORKSPACE/startup-failure-patrol-comment.md"
+          node scripts/startup-failure-patrol.mjs patrol-body \
+            < "$GITHUB_WORKSPACE/patrol-runs.tsv" > "$BODY_FILE"
+
+          gh issue comment "$ISSUE_NUMBER" \
+            --repo "$REPOSITORY" \
+            --body-file "$BODY_FILE"
+
+          rm -f "$BODY_FILE"
+
+      - name: Ensure label exists
+        if: steps.list.outputs.run_count != '0' && steps.check.outputs.exists == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          gh label create "workflow-failure" \
+            --repo "$REPOSITORY" \
+            --description "Automated: scheduled workflow failed" \
+            --color "d93f0b" \
+            2>/dev/null || true
+
+      - name: Open new issue
+        if: steps.list.outputs.run_count != '0' && steps.check.outputs.exists == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          PATROL_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          BODY_FILE="$GITHUB_WORKSPACE/startup-failure-patrol-issue.md"
+          TITLE="Workflow failure: pull_request_target startup_failure burst"
+
+          node scripts/startup-failure-patrol.mjs patrol-body \
+            < "$GITHUB_WORKSPACE/patrol-runs.tsv" > "$BODY_FILE"
+
+          gh issue create \
+            --repo "$REPOSITORY" \
+            --title "$TITLE" \
+            --label "workflow-failure,kind/bug,lifecycle/frozen" \
+            --body-file "$BODY_FILE"
+
+          rm -f "$BODY_FILE"

@@ -308,14 +308,17 @@ that failed at startup, so the arm's condition is never evaluated. In
 the ~3.5 hours after #3972 merged, 22 `startup_failure` completions of
 the four watched workflows produced zero alert issues (all 81 alert
 runs in the window skipped, each traceable to a non-`startup_failure`
-completion). The gap this paragraph tracks remains open; a scheduled
+completion). The gap this paragraph tracked is now closed: the scheduled
 Actions-API patrol that can actually see the `startup_failure`
-conclusion is specified in
+conclusion, specified in
 [`runbooks/incident-response-scheduled-workflow-failure.md`'s "Prevention
 (specs tracked, not implemented)"](../runbooks/incident-response-scheduled-workflow-failure.md#prevention-specs-tracked-not-implemented-by-this-runbook),
 spec 1 (origin: issue
 [#3980](https://github.com/kubestellar/console-kb/issues/3980), whose
-docs-only companion closed it).
+docs-only companion closed it), landed 2026-12-07 as
+`.github/workflows/startup-failure-patrol.yml` from a workflows-capable
+lane, calling the tested `list-runs`/`patrol-body` modes of
+`scripts/startup-failure-patrol.mjs` daily on a 26-hour lookback.
 
 This silent-failure gap is not limited to cron-triggered workflows: `PR
 Verifier` (`.github/workflows/pr-verifier.yml`, triggered on
@@ -340,17 +343,22 @@ fifth recorded `startup_failure` incident for this workflow since
 for the retrospective on why none of the first four incidents produced a
 safeguard against this recurring failure class before #3441 finally broke
 the cycle. The underlying silent-failure gap (no alert distinguishing a
-`startup_failure` from a healthy run) remains open for every workflow:
-the `startup_failure` arm added to
+`startup_failure` from a healthy run) is closed for the burst class by
+the patrol, and open for every other workflow: the `startup_failure`
+arm added to
 `scheduled-workflow-failure-issue.yml` by #3972 cannot fire, because a
 `workflow_run`-triggered workflow is never started for a source run
 that failed at startup (see above and the runbook's Prevention
-section); the working alternative is the hourly Actions-API patrol
+section); the working alternative, the scheduled Actions-API patrol
 specified in the same runbook's ["Prevention (specs tracked, not
 implemented)"](../runbooks/incident-response-scheduled-workflow-failure.md#prevention-specs-tracked-not-implemented-by-this-runbook)
 section, spec 1 (origin: issue
 [#3980](https://github.com/kubestellar/console-kb/issues/3980), whose
-docs-only companion closed it).
+docs-only companion closed it), landed 2026-12-07 as
+`.github/workflows/startup-failure-patrol.yml` from a workflows-capable
+lane: it calls the tested `list-runs`/`patrol-body` modes of
+`scripts/startup-failure-patrol.mjs` daily on a 26-hour lookback and
+files or comments on one deduplicated burst-tracking issue.
 
 A third alert blind spot was confirmed on 2026-12-04 (instances back to
 2026-11-08): push-triggered failures of `Fuzzing` and `Scripts Tests` on
@@ -434,9 +442,8 @@ source run completes - so the mode where the alert itself never runs
 a workflow's `name:`) is invisible to every layer this repository has,
 including the alert. Both sibling repositories run a liveness canary for
 this mode (`kubestellar/homebrew-tap` and `kubestellar/kubestellar-mcp`
-each ship an `alert-canary.yml`); this repository has none, and the
-runbook's Detection section (the manual history check) is the only
-detector. **The tested script half has landed**:
+each ship an `alert-canary.yml`); and since 2026-12-07 this repository
+ships one too. **Both halves have landed**:
 `scripts/workflow-failure-notify.mjs` gained `canary-run-count` (one
 `run_count=<N>` line from a `gh run list` count scoped to the alert
 workflow, any conclusion counting, exit 1 on a failed query so a dead
@@ -444,13 +451,15 @@ query can never read as a clean or stale window) and `canary-body` (the
 single-line alarm body), with pure helpers in
 `scripts/lib/alert-canary.mjs` and coverage in
 `scripts/__tests__/alert-canary.test.mjs` /
-`scripts/__tests__/workflow-failure-notify-canary-cli.test.mjs`. The
-workflow half - a daily canary workflow calling those modes - is
-specified in the same runbook's ["Prevention (specs tracked, not
+`scripts/__tests__/workflow-failure-notify-canary-cli.test.mjs`, and
+`.github/workflows/alert-canary.yml` (the same runbook's ["Prevention
+(specs tracked, not
 implemented)"](../runbooks/incident-response-scheduled-workflow-failure.md#prevention-specs-tracked-not-implemented-by-this-runbook)
-section, spec 5; that edit needs a workflows-capable lane or a
-maintainer, the same hand-off shape the patrol's spec 1 and the
-coverage-arm's spec 2 both use.
+section, spec 5) landed 2026-12-07 from a workflows-capable lane: it
+runs daily at 06:30 UTC, and zero alert-workflow runs in its 24-hour
+window files (or comments on) a liveness issue and reds the canary
+job. The runbook's Detection section (the manual history check)
+remains the fallback for triaging a firing.
 
 Separately, the section 2 "known exception" above (`cncf-mission-gen.yml`'s
 `--admin` auto-merge bypassing `Mission Safety Scan` and `Validate Mission Schema`)
@@ -557,8 +566,9 @@ workflow half - a step filing or commenting on one deduplicated
 open issue titled with the `Catalog freshness:` prefix, labeled
 `kind/bug,lifecycle/frozen` so `stale.yml` cannot auto-close an
 unresolved rot tracker - is not yet invoked by any workflow; that edit
-needs a workflows-capable lane or a maintainer, the same hand-off
-shape the alert-canary's spec 5 and the patrol's spec 1 use.
+needs a workflows-capable lane or a maintainer, the hand-off shape the
+alert-canary's spec 5 and the patrol's spec 1 used before both landed
+2026-12-07.
 
 The section 2 "fifth known exception" above (`mission-content-validation.yml`
 never validating `runbooks/**` on PRs, despite triggering on it) also
