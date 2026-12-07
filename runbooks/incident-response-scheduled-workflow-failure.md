@@ -20,7 +20,7 @@ failure mode in event-triggered reusable-workflow callers like
 | `CodeQL Security Analysis` (`.github/workflows/codeql.yml`) | nightly, 05:30 UTC | Recurring JavaScript/TypeScript security scan of `master` |
 | `OpenSSF Scorecard` (`.github/workflows/scorecard.yml`) | weekly, Monday 06:00 UTC | Recurring supply-chain security posture scan of `master` |
 | `Stale Issues` (`.github/workflows/stale.yml`) | daily, midnight UTC | Sweeps and labels/closes stale issues repo-wide |
-| `Mission Freshness Audit` (`.github/workflows/mission-freshness-audit.yml`) | weekly, Monday 07:30 UTC | Compares every `fixes/cncf-install` mission's pinned install version against its upstream chart index or latest GitHub release and reports per-tier drift counts (#3975, #4021); always exits 0 — it reports, it does not gate |
+| `Mission Freshness Audit` (`.github/workflows/mission-freshness-audit.yml`) | weekly, Monday 07:30 UTC | Compares every `fixes/cncf-install` mission's pinned install version against its upstream chart index or latest GitHub release and reports per-tier drift counts (#3975, #4021); always exits 0 — it reports, it does not gate, and until the spec 6 filing step lands it files no issue on its own: the counts reach only the run's step summary and report artifact |
 
 The same silent-failure gap applies to the two security-scan workflows above,
 even though they don't publish or gate mission content — a broken CodeQL or
@@ -1098,3 +1098,89 @@ Notes for the applier:
   bullet above (the tested-half note) and the corresponding
   `docs/slo.md` paragraph in the same change: both must flip from
   "manual history check is the only detector" to naming the canary.
+
+### Spec 6: `mission-freshness-audit.yml` tier-growth issue-filing step (from #3975 step 3, via #4063)
+
+Not yet landed. The tested script half exists on `master`:
+`scripts/mission-freshness-audit.mjs`'s `tier-body` mode
+(`scripts/__tests__/mission-freshness-audit-tier-body.test.mjs`), which
+renders the per-tier tracking issue/comment body from the JSON report
+the audit workflow already writes (`--report-out /tmp/freshness.json`,
+uploaded as the `mission-freshness-report` artifact). No executed line
+of any workflow invokes the mode yet, so the audit's findings reach
+only the run's step summary and that artifact - places nothing is
+paged on. This spec is the durable in-repo home for the filing-step
+YAML: it was first carried inside issue #4063, which was closed one
+second after its script-half PR #4064 merged (the #4065
+closing-keyword drift class), and a closed issue is not a durable home
+for a spec. This section moves the spec beside the runbook's other
+specs so a workflows-capable lane can apply it mechanically without
+archaeology, the same recovery #4067 performed for specs 1 and 5 after
+#4065 documented the drift.
+
+Add one step to `.github/workflows/mission-freshness-audit.yml`, after
+the `Write freshness audit summary` step, and grant the job the
+permissions the step needs (`issues: write` alongside the job's
+existing `contents: read`; the file-level `permissions:` stays
+`contents: read`):
+
+```yaml
+      - name: File or comment the tier-growth issue
+        if: always() && steps.audit.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          AUDIT_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ ! -f /tmp/freshness.json ]; then
+            echo "no report artifact; skipping"
+            exit 0
+          fi
+          node scripts/mission-freshness-audit.mjs tier-body \
+            --report /tmp/freshness.json > tier-body.md
+          TITLE="Catalog freshness: broken=$(jq -r '.counts.broken' /tmp/freshness.json) stale-chart=$(jq -r '.counts["stale-chart"]' /tmp/freshness.json) unknown=$(jq -r '.counts.unknown' /tmp/freshness.json)"
+          EXISTING=$(gh issue list --repo "$REPOSITORY" --state open \
+            --search 'in:title "Catalog freshness:"' --json number,title \
+            | jq -r '.[] | select(.title | startswith("Catalog freshness:")) | .number' | head -n1)
+          if [ -n "$EXISTING" ]; then
+            gh issue comment "$EXISTING" --repo "$REPOSITORY" --body-file tier-body.md
+          else
+            gh issue create --repo "$REPOSITORY" \
+              --title "$TITLE" \
+              --label "kind/bug,lifecycle/frozen" \
+              --body-file tier-body.md
+          fi
+```
+
+Notes for the applier:
+
+- The step needs `steps.audit.outcome` to be readable, so the
+  `Run freshness audit` step must carry `id: audit`; it has none today.
+  The `if: always() &&` prefix keeps the step running even when a
+  later step (artifact upload, summary render) is skipped or fails,
+  while the `outcome == 'success'` guard prevents filing from a report
+  the audit never finished writing.
+- The `Run freshness audit` step sets `GITHUB_TOKEN` for the script's
+  authenticated `releases/latest` fallback, but not `REPOSITORY` or
+  `AUDIT_RUN_URL`; the filing step carries its own env block because
+  `tier-body` requires `REPOSITORY` (exit 1 without it, by design).
+- Dedup is by open-issue title prefix (`Catalog freshness:`), the same
+  title-anchored dedup the alert workflow (spec 2's alert) and the
+  patrol use, so weekly runs during growth comment one issue instead
+  of filing one per week. Consider posting a clean-window body when a
+  run reports all action tiers zero (the tap patrol's
+  `clean-window-body` is the reference shape) so the tracker gets its
+  all-clear instead of waiting forever.
+- The `lifecycle/frozen` label keeps `stale.yml` from auto-closing an
+  unresolved rot tracker (the tap learned this the hard way,
+  homebrew-tap#838).
+- `jq` is preinstalled on `ubuntu-latest`; the counts in the title
+  come from the same report the body renders, so they cannot disagree.
+- When this lands, the doc-drift suite added with the script half
+  flips in the same change: its wiring assertions detect the
+  `tier-body` invocation in any workflow file and require the
+  not-yet-wired wording in `docs/slo.md` to be dropped in the same PR
+  (`scripts/__tests__/mission-freshness-audit-tier-body-doc-drift.test.mjs`
+  and the tier-body arm of
+  `scripts/__tests__/workflow-half-tracker-drift.test.mjs` both carry
+  the flip in tests).
