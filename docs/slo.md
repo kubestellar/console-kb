@@ -290,11 +290,11 @@ same minute. Two bursts are on record: 2026-11-09 (three windows across
 #3954-#3959, 24 runs). Neither burst was visible to the alert as it
 stood then: its gate was `conclusion == 'failure'` only, and these runs
 conclude `startup_failure`. The 2026-12-04 window then **did not
-close**: at last verification (2026-12-06 06:53 UTC) it had been open
-52.0 hours with 327 `startup_failure` runs (PR Verifier 115,
-Greetings 57, AI Fix with Copilot 57, Copilot PR Automation 98), zero
+close**: at last verification (2026-12-07 19:55 UTC) it had been open
+89.0 hours with 450 `startup_failure` runs (PR Verifier 156,
+Greetings 79, AI Fix with Copilot 79, Copilot PR Automation 136), zero
 `pull_request_target` successes on any of the four since 2026-12-02
-06:02:28 UTC (96.9 hours before that verification), and 48 PRs merged
+06:02:28 UTC (133.9 hours before that verification), and 72 PRs merged
 with no verify check - while the same
 workflows' files kept working on other events (`Greetings` succeeded on
 `issues` throughout) and a mid-outage change to `pr-verifier.yml`
@@ -331,6 +331,14 @@ docs-only companion closed it), landed 2026-12-07 as
 `.github/workflows/startup-failure-patrol.yml` from a workflows-capable
 lane, calling the tested `list-runs`/`patrol-body` modes of
 `scripts/startup-failure-patrol.mjs` daily on a 26-hour lookback.
+First-slot state (verified 2026-12-07 19:55 UTC): both halves of the
+split landed 12:12 UTC that day and neither has run yet; the first
+cron slots are 2026-12-08 (06:30 UTC for the alert canary, 08:13 UTC
+for the patrol), so until the first patrol run the manual history
+check in the runbook's Detection section remains the only live
+detector - the landed files are not yet detection-in-force, and the
+first patrol run will open the fresh burst-tracking tracker that
+then carries the running count record.
 
 This silent-failure gap is not limited to cron-triggered workflows: `PR
 Verifier` (`.github/workflows/pr-verifier.yml`, triggered on
