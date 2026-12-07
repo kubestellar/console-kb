@@ -553,8 +553,8 @@ artifact - places no one is paged on - and the filing half was left as
 catalog that rots between two Mondays therefore produces no automated
 signal of any kind: the audit always exits 0 by design (it reports, it
 does not gate), and the alert workflow watching it covers the audit
-*dying*, not the audit *finding something*. **The tested script half
-has landed**: `scripts/mission-freshness-audit.mjs` gained a
+*dying*, not the audit *finding something*. **The tested script half has landed**:
+`scripts/mission-freshness-audit.mjs` gained a
 `tier-body` mode that renders the per-tier tracking issue/comment body
 from the JSON report the workflow already writes (`tier-body
 --report <path>`, with `REPOSITORY` required and `NOW` /
@@ -568,7 +568,12 @@ open issue titled with the `Catalog freshness:` prefix, labeled
 unresolved rot tracker - is not yet invoked by any workflow; that edit
 needs a workflows-capable lane or a maintainer, the hand-off shape the
 alert-canary's spec 5 and the patrol's spec 1 used before both landed
-2026-12-07.
+2026-12-07. The exact filing-step YAML now lives in the incident-response
+runbook's "Prevention (specs tracked, not implemented by this runbook)"
+section, spec 6 (the durable in-repo spec home the #4065
+closing-keyword drift demanded; before it, the spec was readable only
+inside closed #4063, and a closed issue is not a durable home for a
+spec).
 
 The section 2 "fifth known exception" above (`mission-content-validation.yml`
 never validating `runbooks/**` on PRs, despite triggering on it) also
