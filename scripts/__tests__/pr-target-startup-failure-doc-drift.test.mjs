@@ -90,20 +90,20 @@ describe('pull_request_target startup_failure burst runbook drift guards', () =>
     // - a reader computing duration from the row's own timestamps
     // found a 2.6x discrepancy. The pinned string now names both
     // clocks so the conflation cannot return.
-    // The figures below are the 2026-12-06 06:53 UTC verification.
+    // The figures below are the 2026-12-07 19:55 UTC verification.
     expect(runbook).toContain(
-      '2026-12-04 02:55:46 - **still open** at last verification (2026-12-06 06:53 UTC; window 52.0h, and 96.9h since the last `pull_request_target` success on any of the four',
+      '2026-12-04 02:55:46 - **still open** at last verification (2026-12-07 19:55 UTC; window 89.0h, and 133.9h since the last `pull_request_target` success on any of the four',
     )
     expect(runbook).toContain('two different clocks, do not conflate them')
-    expect(runbook).toContain('327 `startup_failure` runs total (PR Verifier 115, Greetings 57, AI Fix with Copilot 57, Copilot PR Automation 98; 250 at the 06:50 UTC verification this row first recorded, 282 at the 17:20 UTC one, 299 at the 01:48 UTC one, 313 at the 05:31 UTC one)')
+    expect(runbook).toContain('450 `startup_failure` runs total (PR Verifier 156, Greetings 79, AI Fix with Copilot 79, Copilot PR Automation 136; 250 at the 06:50 UTC verification this row first recorded, 282 at the 17:20 UTC one, 299 at the 01:48 UTC one, 313 at the 05:31 UTC one, 327 at the 06:53 UTC one, 446 at the 2026-12-07 18:40 UTC one)')
     expect(runbook).toContain(
       'the last `pull_request_target` **success** on any of the four was 2026-12-02 06:02:28 (PR Verifier 46821558284, Greetings 46821558811)',
     )
-    expect(runbook).toContain('48 PRs merged in the window with zero verify feedback')
+    expect(runbook).toContain('72 PRs merged in the window with zero verify feedback')
     // The Greetings issues-event control is what isolates the cause to
     // the event; it must stay paired with the open-window row.
     expect(runbook).toContain(
-      '`Greetings` also still succeeds on the `issues` event (31 successes since the window opened',
+      '`Greetings` also still succeeds on the `issues` event (47 successes since the window opened',
     )
   })
 
@@ -137,13 +137,13 @@ describe('pull_request_target startup_failure burst runbook drift guards', () =>
   it('bounds the "confirm the burst is over" mitigation step for windows that stay open', () => {
     // The original mitigation assumed a short window and had no
     // escalation criterion for one that does not close; the 2026-12-04
-    // window passed 52h (window duration, not the since-last-success
+    // window passed 89h (window duration, not the since-last-success
     // clock). The runbook must keep the bound (escalate rather than
     // wait) and the impact measurement for a long window.
     expect(runbook).toContain('**Bound this check**')
-    expect(runbook).toContain('the open 2026-12-04 window passed 52h')
+    expect(runbook).toContain('the open 2026-12-04 window passed 89h')
     expect(runbook).toContain(
-      'the open 2026-12-04 window ran past 52\n  hours with 48 PRs merged and no verify check on any of them',
+      'the open 2026-12-04 window ran past 89\n  hours with 72 PRs merged and no verify check on any of them',
     )
     expect(runbook).toContain(
       'it will not close on its\n   own schedule, and step 4\'s escalation applies',
@@ -202,6 +202,56 @@ describe('pull_request_target startup_failure burst runbook drift guards', () =>
     expect(patrol).toContain('startup-failure-patrol.mjs patrol-body')
   })
 
+  it('records the first-slot state: landed halves that have not yet run, first cron slots, and the tracker contract', () => {
+    // Both workflow halves landed 2026-12-07 12:12 UTC (PR #4068) and
+    // neither had run at the 2026-12-07 19:55 UTC verification
+    // (total_count: 0 on both; first cron slots Dec 8, 06:30 canary /
+    // 08:13 patrol). Until the first patrol run the manual check is
+    // the only live detector, and a triager must not read "landed" as
+    // "detecting". The first patrol run will OPEN a fresh tracker (no
+    // open issue carries its exact dedup title) which then carries the
+    // running count record; burst-record PRs must cite it with Refs,
+    // never a closing keyword. Pin all of that so the docs cannot
+    // claim detection-in-force before the first run exists.
+    expect(runbook).toContain('**First-slot state, verified\n2026-12-07 19:55 UTC**')
+    expect(runbook).toContain('neither has run yet')
+    expect(runbook).toContain('2026-12-08 - 06:30 UTC for the alert canary, 08:13 UTC for the patrol')
+    expect(runbook).toContain('the manual check below remains the ONLY live detector')
+    expect(runbook).toContain('must\nnot mistake files-on-disk for detection-in-force')
+    expect(runbook).toContain('will OPEN a fresh tracker')
+    expect(runbook).toContain('burst-record PRs must cite that tracker with `Refs`, never a\nclosing keyword')
+    // The cron slots named must match the landed workflow files, so a
+    // schedule change forces this record to move with it.
+    const patrol = readFileSync(
+      join(WORKFLOWS_DIR, 'startup-failure-patrol.yml'),
+      'utf-8',
+    )
+    const canary = readFileSync(
+      join(WORKFLOWS_DIR, 'alert-canary.yml'),
+      'utf-8',
+    )
+    expect(patrol).toContain("cron: '13 8 * * *'")
+    expect(canary).toContain("cron: '30 6 * * *'")
+  })
+
+  it('records the no-feedback-loop fact for the two new workflows into the alert', () => {
+    // The alert's watch list names "Startup Failure Patrol" and
+    // "Alert Workflow Canary" (added by #4068), but its gate reaches
+    // them only through `failure AND schedule` (or a startup_failure
+    // conclusion, which schedule-event runs cannot produce). A healthy
+    // patrol never trips the gate; silence is not evidence of
+    // non-coverage, and nothing automated watches the patrol's own
+    // liveness. Pin the recorded reasoning so a future reader does not
+    // mistake the wiring for a feedback loop it does not have.
+    const alert = readFileSync(ALERT_WORKFLOW, 'utf-8')
+    expect(alert).toContain('Startup Failure Patrol')
+    expect(alert).toContain('Alert Workflow Canary')
+    expect(runbook).toContain('**Feedback loop into the alert, verified 2026-12-07**')
+    expect(runbook).toContain('a healthy patrol never trips the gate')
+    expect(runbook).toContain('is not evidence of\nnon-coverage')
+    expect(runbook).toContain('caught by nothing automated today')
+  })
+
   it('records the burst class in docs/slo.md follow-up section', () => {
     const slo = readFileSync(SLO, 'utf-8')
     expect(slo).toContain('A second alert blind spot was confirmed on 2026-12-04')
@@ -214,17 +264,22 @@ describe('pull_request_target startup_failure burst runbook drift guards', () =>
     expect(slo).toContain('The gap this paragraph tracked is now closed')
     expect(slo).toContain('.github/workflows/startup-failure-patrol.yml')
     expect(slo).toContain('is closed for the burst class by\nthe patrol, and open for every other workflow')
+    // First-slot state: the patrol's landing is not yet a detection
+    // record; the docs must say so until the first run exists.
+    expect(slo).toContain('First-slot state (verified 2026-12-07 19:55 UTC)')
+    expect(slo).toContain('neither has run yet')
+    expect(slo).toContain('remains the only live\ndetector')
     // The open 2026-12-04 window must be recorded with its measured
-    // facts, not only as a burst that happened: open 52.0h at last
+    // facts, not only as a burst that happened: open 89.0h at last
     // verification (window duration, with the since-last-success clock
-    // named separately), 327 runs, zero pull_request_target successes
-    // since 2026-12-02, 48 PRs merged with no verify check, and the
+    // named separately), 450 runs, zero pull_request_target successes
+    // since 2026-12-02, 72 PRs merged with no verify check, and the
     // mid-outage pr-verifier.yml change (46c4ddfc) that changed
     // nothing.
-    expect(slo).toContain('at last verification (2026-12-06 06:53 UTC) it had been open\n52.0 hours with 327 `startup_failure` runs (PR Verifier 115,\nGreetings 57, AI Fix with Copilot 57, Copilot PR Automation 98)')
-    expect(slo).toContain('(96.9 hours before that verification)')
+    expect(slo).toContain('at last verification (2026-12-07 19:55 UTC) it had been open\n89.0 hours with 450 `startup_failure` runs (PR Verifier 156,\nGreetings 79, AI Fix with Copilot 79, Copilot PR Automation 136)')
+    expect(slo).toContain('(133.9 hours before that verification)')
     expect(slo).toContain(
-      'and 48 PRs merged\nwith no verify check - while the same\nworkflows\' files kept working on other events (`Greetings` succeeded on\n`issues` throughout)',
+      'and 72 PRs merged\nwith no verify check - while the same\nworkflows\' files kept working on other events (`Greetings` succeeded on\n`issues` throughout)',
     )
     expect(slo).toContain('commit `46c4ddfc`, 2026-12-04 04:02:54 UTC')
   })
@@ -243,7 +298,13 @@ describe('pull_request_target startup_failure burst runbook drift guards', () =>
     // the two burst dates (window duration, not the since-last-success
     // clock).
     expect(readme).toContain(
-      'the 2026-12-04 window never closed: still open at 52.0h at last verification, 327 `startup_failure` runs, zero `pull_request_target` successes since 2026-12-02, 48 PRs merged with no verify check',
+      'the 2026-12-04 window never closed: still open at 89.0h at last verification, 450 `startup_failure` runs, zero `pull_request_target` successes since 2026-12-02, 72 PRs merged with no verify check',
+    )
+    // The index row must also carry the first-slot-pending record, so
+    // a reader of the index alone cannot mistake the landed patrol for
+    // a detector that has already run.
+    expect(readme).toContain(
+      'landed 2026-12-07 as `startup-failure-patrol.yml` but not yet run: first cron slot 2026-12-08 08:13 UTC',
     )
   })
 
