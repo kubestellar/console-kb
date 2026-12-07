@@ -130,6 +130,40 @@ describe('mission-safety-scan spec 4 (runbook) drift guards', () => {
     expect(spec4).toContain('pull_request_target')
   })
 
+  it('the Detection fallback loop names mission-safety-scan.yml, as the supersession note claims', () => {
+    // The supersession note says startup failures of this gate remain
+    // "manually detected via this runbook's Detection section (the
+    // fallback history-check loop includes it)". That parenthetical is
+    // the coverage claim for the one workflow no automated detector
+    // sees: if the loop drops the entry, the claim is false and an
+    // operator following the runbook verifies nothing. The
+    // scheduled-fleet-inventory suite cannot catch this (its loop
+    // assertion covers scheduled workflows only; this gate is
+    // on: pull_request), so this suite owns the pin. Asserted against
+    // the loop's own fenced block so a mention elsewhere in the
+    // runbook cannot satisfy it.
+    const detection = runbook.slice(
+      runbook.indexOf('## Detection'),
+      runbook.indexOf('## Immediate mitigation'),
+    )
+    const loop = detection.slice(
+      detection.indexOf('for wf in'),
+      detection.indexOf('; do'),
+    )
+    expect(loop, 'the Detection section must carry its for wf in loop').toContain('for wf in')
+    expect(
+      loop,
+      'the Detection fallback loop must name mission-safety-scan.yml — the spec 4 supersession note claims "(the fallback history-check loop includes it)" and this gate is outside every automated detector (#4073)',
+    ).toContain('mission-safety-scan.yml')
+    // Both directions: the claim must stay beside the loop it names,
+    // so a future edit cannot move the parenthetical onto some other
+    // check while the loop keeps the entry by accident.
+    expect(
+      spec4,
+      'the spec 4 supersession note must keep saying the fallback history-check loop includes mission-safety-scan.yml (that claim is what this suite pins to the loop)',
+    ).toContain('the fallback\nhistory-check loop includes it')
+  })
+
   it('the spec watch-list YAML block matches the live alert list plus its own addition', () => {
     // Entry-for-entry: the spec's block must be exactly the live list
     // with "Mission Safety Scan" appended. A stale block (the
