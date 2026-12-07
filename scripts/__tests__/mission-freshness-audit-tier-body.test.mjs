@@ -232,15 +232,25 @@ describe('mission-freshness-audit.mjs runCli tier-body (in-process)', () => {
   })
 
   it('exits 1 with no stdout when REPOSITORY is missing', async () => {
-    const stdout = makeStdout()
-    const code = await runCli({
-      argv: ['tier-body', '--report', '/tmp/unused.json'],
-      readFile: () => JSON.stringify(REPORT),
-      stdout,
-      env: {},
-    })
-    expect(code).toBe(1)
-    expect(stdout.text()).toBe('')
+    // The --report path lives in a private mkdtempSync dir, not a fixed
+    // /tmp name: CodeQL's js/insecure-temporary-file reads the path the
+    // argv feeds runCli's report path, and a fixed name in the shared
+    // temp dir is the exact shape it flags (252ec33a's lesson, re-hit
+    // here).
+    const dir = mkdtempSync(join(tmpdir(), 'freshness-tier-body-env-'))
+    try {
+      const stdout = makeStdout()
+      const code = await runCli({
+        argv: ['tier-body', '--report', join(dir, 'freshness.json')],
+        readFile: () => JSON.stringify(REPORT),
+        stdout,
+        env: {},
+      })
+      expect(code).toBe(1)
+      expect(stdout.text()).toBe('')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   it('exits 1 when --report is missing', async () => {
@@ -256,57 +266,80 @@ describe('mission-freshness-audit.mjs runCli tier-body (in-process)', () => {
   })
 
   it('exits 1 when the report file cannot be read', async () => {
-    const stdout = makeStdout()
-    const code = await runCli({
-      argv: ['tier-body', '--report', '/nonexistent/freshness.json'],
-      readFile: () => { throw new Error('ENOENT: no such file or directory') },
-      stdout,
-      env: { REPOSITORY: 'kubestellar/console-kb' },
-    })
-    expect(code).toBe(1)
-    expect(stdout.text()).toBe('')
+    // A path inside a private mkdtempSync dir that holds no report (not a
+    // fixed /tmp name: js/insecure-temporary-file reads the argv-fed
+    // path, 252ec33a's lesson).
+    const dir = mkdtempSync(join(tmpdir(), 'freshness-tier-body-read-'))
+    try {
+      const stdout = makeStdout()
+      const code = await runCli({
+        argv: ['tier-body', '--report', join(dir, 'missing-report.json')],
+        readFile: () => { throw new Error('ENOENT: no such file or directory') },
+        stdout,
+        env: { REPOSITORY: 'kubestellar/console-kb' },
+      })
+      expect(code).toBe(1)
+      expect(stdout.text()).toBe('')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   it('exits 1 when the report is not valid JSON', async () => {
-    const stdout = makeStdout()
-    const code = await runCli({
-      argv: ['tier-body', '--report', '/tmp/freshness.json'],
-      readFile: () => 'not json',
-      stdout,
-      env: { REPOSITORY: 'kubestellar/console-kb' },
-    })
-    expect(code).toBe(1)
-    expect(stdout.text()).toBe('')
+    const dir = mkdtempSync(join(tmpdir(), 'freshness-tier-body-json-'))
+    try {
+      const stdout = makeStdout()
+      const code = await runCli({
+        argv: ['tier-body', '--report', join(dir, 'freshness.json')],
+        readFile: () => 'not json',
+        stdout,
+        env: { REPOSITORY: 'kubestellar/console-kb' },
+      })
+      expect(code).toBe(1)
+      expect(stdout.text()).toBe('')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   it('exits 1 when the JSON is not an audit report (no results array)', async () => {
-    const stdout = makeStdout()
-    const code = await runCli({
-      argv: ['tier-body', '--report', '/tmp/freshness.json'],
-      readFile: () => JSON.stringify({ foo: 1 }),
-      stdout,
-      env: { REPOSITORY: 'kubestellar/console-kb' },
-    })
-    expect(code).toBe(1)
-    expect(stdout.text()).toBe('')
+    const dir = mkdtempSync(join(tmpdir(), 'freshness-tier-body-shape-'))
+    try {
+      const stdout = makeStdout()
+      const code = await runCli({
+        argv: ['tier-body', '--report', join(dir, 'freshness.json')],
+        readFile: () => JSON.stringify({ foo: 1 }),
+        stdout,
+        env: { REPOSITORY: 'kubestellar/console-kb' },
+      })
+      expect(code).toBe(1)
+      expect(stdout.text()).toBe('')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   it('honors AUDIT_RUN_URL and NOW from the env', async () => {
-    const stdout = makeStdout()
-    const code = await runCli({
-      argv: ['tier-body', '--report', '/tmp/freshness.json'],
-      readFile: () => JSON.stringify(REPORT),
-      stdout,
-      now: () => new Date('2026-12-07T07:31:00Z'),
-      env: {
-        REPOSITORY: 'kubestellar/console-kb',
-        NOW: '2027-01-04 07:31 UTC',
-        AUDIT_RUN_URL: 'https://github.com/kubestellar/console-kb/actions/runs/987',
-      },
-    })
-    expect(code).toBe(0)
-    const body = stdout.text()
-    expect(body).toContain('| **Detected** | 2027-01-04 07:31 UTC |')
-    expect(body).toContain('| **Audit run** | https://github.com/kubestellar/console-kb/actions/runs/987 |')
+    const dir = mkdtempSync(join(tmpdir(), 'freshness-tier-body-env2-'))
+    try {
+      const stdout = makeStdout()
+      const code = await runCli({
+        argv: ['tier-body', '--report', join(dir, 'freshness.json')],
+        readFile: () => JSON.stringify(REPORT),
+        stdout,
+        now: () => new Date('2026-12-07T07:31:00Z'),
+        env: {
+          REPOSITORY: 'kubestellar/console-kb',
+          NOW: '2027-01-04 07:31 UTC',
+          AUDIT_RUN_URL: 'https://github.com/kubestellar/console-kb/actions/runs/987',
+        },
+      })
+      expect(code).toBe(0)
+      const body = stdout.text()
+      expect(body).toContain('| **Detected** | 2027-01-04 07:31 UTC |')
+      expect(body).toContain('| **Audit run** | https://github.com/kubestellar/console-kb/actions/runs/987 |')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })
