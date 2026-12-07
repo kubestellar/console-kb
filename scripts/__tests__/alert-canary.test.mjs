@@ -26,10 +26,10 @@
 import { describe, it, expect } from 'vitest'
 import {
   ALERT_WORKFLOW_FILE,
-  COUNT_JQ,
   DEFAULT_WINDOW_HOURS,
   buildCountArgv,
   canaryStatus,
+  countJq,
   renderCanaryBody,
   windowCutoffIso,
 } from '../lib/alert-canary.mjs'
@@ -48,8 +48,9 @@ describe('ALERT_WORKFLOW_FILE', () => {
 })
 
 describe('buildCountArgv', () => {
-  it('scopes the query to the alert workflow with a 100-run limit and a single-count projection', () => {
-    const argv = buildCountArgv('kubestellar/console-kb')
+  it('scopes the query to the alert workflow with a 100-run limit and a windowed count projection', () => {
+    const since = '2026-12-06T17:00:00Z'
+    const argv = buildCountArgv('kubestellar/console-kb', since)
     expect(argv[0]).toBe('gh')
     expect(argv).toContain('run')
     expect(argv).toContain('list')
@@ -61,16 +62,33 @@ describe('buildCountArgv', () => {
     expect(argv).toContain('100')
     expect(argv).toContain('--json')
     expect(argv).toContain('createdAt')
-    // The projection must be a bare length, not a conclusion filter:
-    // the alert's runs are overwhelmingly `skipped`, so filtering on
-    // any conclusion cannot answer "did it run".
-    expect(argv).toContain(COUNT_JQ)
-    expect(COUNT_JQ).toBe('. | length')
+    // The projection must be a WINDOWED length, not a conclusion filter
+    // (#4077): the alert's runs are overwhelmingly `skipped`, so
+    // filtering on any conclusion cannot answer "did it run" — but
+    // without the createdAt >= cutoff comparison the count is the
+    // newest-100 page's length and reads 100 for a dead workflow too.
+    expect(argv).toContain(countJq(since))
+    expect(argv).not.toContain('. | length')
     expect(argv.filter((a) => a === '--workflow')).toHaveLength(1)
   })
 
+  it('bakes the cutoff into the projection so a run older than the window cannot count', () => {
+    const since = '2026-12-06T17:00:00Z'
+    expect(countJq(since)).toBe(
+      `[.[] | select(.createdAt >= "2026-12-06T17:00:00Z")] | length`,
+    )
+    // The comparison string must be second-precision (windowCutoffIso's
+    // shape): a millisecond-carrying boundary mis-orders against gh's
+    // createdAt strings.
+    expect(countJq(windowCutoffIso(24, new Date('2026-12-07T17:00:00.999Z')))).toContain(
+      '2026-12-06T17:00:00Z',
+    )
+    // A windowless argv (legacy callers only) keeps the old projection.
+    expect(buildCountArgv('kubestellar/console-kb')).toContain('. | length')
+  })
+
   it('honors an explicit workflow override and limit', () => {
-    const argv = buildCountArgv('kubestellar/console-kb', 'some-other.yml', 50)
+    const argv = buildCountArgv('kubestellar/console-kb', '2026-12-06T17:00:00Z', 'some-other.yml', 50)
     expect(argv).toContain('some-other.yml')
     expect(argv).toContain('50')
     expect(argv).not.toContain('100')
