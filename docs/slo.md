@@ -558,7 +558,13 @@ open issue titled with the `Catalog freshness:` prefix, labeled
 `kind/bug,lifecycle/frozen` so `stale.yml` cannot auto-close an
 unresolved rot tracker - is not yet invoked by any workflow; that edit
 needs a workflows-capable lane or a maintainer, the same hand-off
-shape the alert-canary's spec 5 and the patrol's spec 1 use.
+shape the alert-canary's spec 5 and the patrol's spec 1 use. The
+exact filing-step YAML now lives in the incident-response runbook's
+"Prevention (specs tracked, not implemented by this runbook)"
+section, spec 6 (the durable in-repo spec home the #4065
+closing-keyword drift demanded; before it, the spec was readable only
+inside closed #4063, and a closed issue is not a durable home for a
+spec).
 
 The section 2 "fifth known exception" above (`mission-content-validation.yml`
 never validating `runbooks/**` on PRs, despite triggering on it) also
