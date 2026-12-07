@@ -326,6 +326,14 @@ git commit -s -m "Your commit message"
 
 The `-s` flag adds a "Signed-off-by" line to your commit message automatically.
 
+## Review and Security Policy
+
+Beyond DCO sign-off, every change goes through the review requirements in
+[`docs/security/code-review-policy.md`](docs/security/code-review-policy.md) (code owner
+approvals, the `[HOTFIX]` path, and how branch protection enforces the policy), and the
+recommended `master` branch protection rules live in
+[`docs/BRANCH_PROTECTION.md`](docs/BRANCH_PROTECTION.md).
+
 ## Improving Existing Fixes
 
 Found a bug or improvement in an existing fix?
