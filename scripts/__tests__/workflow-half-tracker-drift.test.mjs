@@ -57,13 +57,16 @@ function workflowsInvoke(modeString) {
   return workflowBodies().some((body) => body.includes(modeString))
 }
 
-/** The three known split halves: mode string, runbook spec heading. */
+/** The known split halves: mode string, runbook spec heading, script needle. */
 const SPLIT_HALVES = [
   {
     name: 'startup-failure patrol',
     modeString: 'startup-failure-patrol.mjs list-runs',
     specHeading: '### Spec 1: hourly Actions-API `startup_failure` patrol (from #3980)',
     script: 'scripts/startup-failure-patrol.mjs',
+    // The CLI invocation names the script's own file, so the needle the
+    // script must contain is the bare mode, not the full command.
+    scriptNeedle: 'list-runs',
   },
   {
     name: 'alert-liveness canary',
@@ -72,10 +75,41 @@ const SPLIT_HALVES = [
     script: 'scripts/workflow-failure-notify.mjs',
   },
   {
+    name: 'search-state push-exhaustion guard',
+    modeString: 'PUSHED=false',
+    specHeading:
+      '### Spec 3: `search-state.json` push-retry exhaustion guard (from #3785)',
+    // Spec 3's replacement is pure workflow YAML (a PUSHED flag plus a
+    // final exit 1 inside the retry loop); there is no scripts/ mode to
+    // keep defined, so the script-liveness assertion is skipped.
+    script: null,
+  },
+  {
     name: 'freshness tier-body filing step',
     modeString: 'tier-body',
-    specHeading: null, // spec lives in closed #4063; docs/slo.md pins it
+    // Spec 6 lives in the runbook Prevention section (recovered from
+    // closed #4063); docs/slo.md also pins the not-yet-wired state.
+    specHeading: null,
+    headingFragment: 'tier-growth issue-filing step',
     script: 'scripts/mission-freshness-audit.mjs',
+  },
+  {
+    name: 'pre-filled label gate',
+    modeString: 'check-issue-labels.mjs --strict',
+    specHeading:
+      '### Spec 7: `scripts-tests.yml` pre-filled label-gate job (from #4055, via #4081)',
+    script: 'scripts/check-issue-labels.mjs',
+    // The invocation names the script's own file; the load-bearing part
+    // the script must keep defining is the strict mode itself.
+    scriptNeedle: '--strict',
+  },
+  {
+    name: 'patrol clean-window and summary steps',
+    modeString: 'startup-failure-patrol.mjs clean-window-body',
+    specHeading:
+      '### Spec 8: `startup-failure-patrol.yml` clean-window and patrol-summary steps (the patrol\'s two silent modes)',
+    script: 'scripts/startup-failure-patrol.mjs',
+    scriptNeedle: 'clean-window-body',
   },
 ]
 
@@ -83,6 +117,47 @@ describe('workflow-half tracker drift guards', () => {
   const contributing = readFileSync(CONTRIBUTING, 'utf8')
   const runbook = readFileSync(RUNBOOK, 'utf8')
   const slo = readFileSync(SLO, 'utf8')
+
+  it('every unlanded runbook spec section is enumerated in SPLIT_HALVES', () => {
+    // Derivation guard: the runbook's Prevention section is the spec
+    // inventory; a section without a "**Landed" banner is an unwired
+    // workflow half and must be enumerated here, so the per-half
+    // assertions cover it. Filing a new spec (or retiring a Landed
+    // banner) without extending this list is exactly the drift that
+    // left specs 3, 7, and 8 outside the umbrella while their prose
+    // still claimed complete coverage.
+    const specHeadings = [
+      ...runbook.matchAll(/^### Spec \d+:.*$/gm),
+    ].map((match) => match[0])
+    expect(specHeadings.length).toBeGreaterThan(0)
+    for (const heading of specHeadings) {
+      const section = runbook.slice(runbook.indexOf(heading))
+      // Skip sections whose status banner says their workflow half is
+      // done or retired: "**Landed" (applied) or a superseded banner
+      // (spec 4's arm half is retired in favor of spec 1's patrol).
+      const statusBanner = section.slice(
+        heading.length,
+        heading.length + 200,
+      )
+      const retired =
+        statusBanner.includes('**Landed') ||
+        statusBanner.includes('superseded by spec')
+      if (retired) continue
+      const enumerated = SPLIT_HALVES.some(
+        (half) =>
+          half.specHeading === heading ||
+          // The tier-body half's spec home is pinned via docs/slo.md
+          // rather than a runbook heading, so its entry carries a
+          // heading fragment to match the runbook section it guards.
+          (half.specHeading === null &&
+            heading.includes(half.headingFragment ?? '')),
+      )
+      expect(
+        enumerated,
+        `runbook spec "${heading}" has no Landed banner and no SPLIT_HALVES entry`,
+      ).toBe(true)
+    }
+  })
 
   it('CONTRIBUTING.md states the Refs-not-Closes rule for split PRs', () => {
     // The rule itself: a script-half PR must not close the tracker.
@@ -105,8 +180,9 @@ describe('workflow-half tracker drift guards', () => {
           // suite stops asserting anything about the spec home; the
           // sibling doc-drift suites own the docs flip. The patrol
           // (spec 1) and the canary (spec 5) landed 2026-12-07, so
-          // their halves take this branch; the tier-body half (spec
-          // lives in closed #4063) still asserts its spec home.
+          // their halves take this branch; the tier-body (spec 6),
+          // label-gate (spec 7), and patrol clean-window/summary
+          // (spec 8) halves still assert their spec homes.
           expect(wired).toBe(true)
           return
         }
@@ -128,11 +204,15 @@ describe('workflow-half tracker drift guards', () => {
       })
 
       it('keeps the tested mode defined in the script the spec cites', () => {
+        // Halves whose spec is pure workflow YAML (no script mode to
+        // keep defined) skip this assertion; every script-backed half
+        // must keep the mode its spec cites parseable.
+        if (!half.script) return
         const script = readFileSync(join(REPO_ROOT, half.script), 'utf8')
-        // The mode string must appear in its script (as a mode value
-        // or, for the patrol, the CLI invocation the spec carries).
-        const needle =
-          half.name === 'startup-failure patrol' ? 'list-runs' : half.modeString
+        // The mode the spec carries must appear in its script (as a
+        // mode value or, where the invocation names the script's own
+        // file, as the bare flag/mode the script must keep parsing).
+        const needle = half.scriptNeedle ?? half.modeString
         expect(script).toContain(needle)
       })
     })

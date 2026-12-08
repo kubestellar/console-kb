@@ -293,10 +293,12 @@ workflow files). When your PR lands only the script half:
   established), never only in a PR body — PRs merge, issues close, runbooks
   stay. A closed issue is not a durable home for a spec (#3992).
 - `scripts/__tests__/workflow-half-tracker-drift.test.mjs` pins this rule:
-  while any of the three known workflow halves (the patrol workflow, the
-  alert canary, the freshness tier-body filing step) has no workflow file
-  invoking its tested mode, that half's spec must stay pointed at from an
-  open tracker or a runbook spec section the docs name.
+  while any of the known workflow halves has no workflow file invoking its
+  tested mode, that half's spec must stay pointed at from an open tracker
+  or a runbook spec section the docs name. The suite enumerates every
+  half the runbook's Prevention section carries (specs 1, 5, 6, 7, 8), so
+  a new spec filed there extends the suite's `SPLIT_HALVES` list in the
+  same change; the two lists must not be allowed to diverge.
 
 **Example PR description:**
 
