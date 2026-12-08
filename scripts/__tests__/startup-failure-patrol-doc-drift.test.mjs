@@ -21,7 +21,13 @@ import { fileURLToPath } from 'node:url'
  *      mode), these assertions flip in the same change: the docs'
  *      not-yet-wired wording must be dropped and replaced by the
  *      landed-note shape, the same flip the alert-canary and spec-6
- *      suites enforce for their halves;
+ *      suites enforce for their halves. The slo.md flip assertions
+ *      read only THIS half's own paragraph (sliced between its
+ *      section anchor and the one that follows it): the freshness
+ *      tier-body half carries its own copy of the same hand-off
+ *      wording, and a whole-file pin let the patrol's own wiring PR
+ *      (#4096) redden the tier-body suite while this suite's wired
+ *      arm also demanded the tier-body paragraph's phrase be gone -
  *   3. the modes stay defined in the script the docs cite, so the
  *      citation cannot rot (the mode strings must appear in
  *      scripts/startup-failure-patrol.mjs).
@@ -45,6 +51,29 @@ const RUNBOOK = join(
 )
 const SLO = join(REPO_ROOT, 'docs', 'slo.md')
 const SCRIPT = join(REPO_ROOT, 'scripts', 'startup-failure-patrol.mjs')
+
+/**
+ * The patrol half's own slice of docs/slo.md: from this half's
+ * section anchor to the next section that follows it. The slo.md
+ * flip assertions read only this slice so that another half's
+ * paragraph (which carries its own copy of the same hand-off
+ * wording) cannot flip them - the PR #4096 collision class.
+ *
+ * Exits the test process loudly when either anchor is missing, the
+ * same contract the tier-body suite's slice uses: a moved heading
+ * must fail the suite, not silently widen the slice.
+ */
+function patrolParagraph(slo) {
+  const start = slo.indexOf('The startup-failure patrol has the same half-wired shape')
+  const end = slo.indexOf('The section 2 "fifth known exception" above')
+  if (start === -1 || end === -1 || end <= start) {
+    throw new Error(
+      'patrol paragraph anchors missing or out of order in docs/slo.md; ' +
+        'update patrolParagraph() when the section headings move',
+    )
+  }
+  return slo.slice(start, end)
+}
 
 /** True when any workflow file's executed body invokes the mode. */
 function workflowsInvoke(modeString) {
@@ -123,6 +152,12 @@ describe('startup-failure-patrol clean-window/summary doc drift guards', () => {
   })
 
   it('the docs match the wiring state: not-yet-wired wording only while no workflow invokes the modes', () => {
+    // Scoped to this half's own paragraph (see the header): the
+    // freshness tier-body half carries its own copy of the same
+    // hand-off wording, and a whole-file pin demanded the tier-body
+    // paragraph's phrase be gone the moment the patrol's wiring
+    // landed (the #4096 collision).
+    const para = patrolParagraph(slo)
     if (!cleanWindowWired && !summaryWired) {
       // Not yet wired: both docs must keep the not-yet-wired wording
       // and must not claim the workflow delivers the all-clear.
@@ -133,7 +168,7 @@ describe('startup-failure-patrol clean-window/summary doc drift guards', () => {
       // Wired: the not-yet-wired wording must have been dropped in
       // the same change that added the wiring steps.
       expect(runbook).not.toContain('is not yet\ninvoked by any workflow')
-      expect(slo).not.toContain('is not yet invoked by any workflow')
+      expect(para).not.toContain('is not yet invoked by any workflow')
     }
   })
 
