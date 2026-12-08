@@ -273,6 +273,38 @@ re-measurement as evidence - do not treat any brief closed state of
 #4095 as the window closing either; it closes on a patrol clean pass,
 not a wiring merge.
 
+**Post-merge verification 2026-12-08 21:30 UTC, the sixth collateral
+close**: the count-refresh record itself (PR #4104, merged 20:21:37Z)
+closed the tracker one second later at 20:21:38Z with **no closing
+keyword anywhere** - its body and its head's commit message cite the
+tracker with `Refs` only, and the head had been amended earlier that
+day specifically to strip a literal closing-keyword sequence out of
+its description of the #4096 close. The close rode the association
+the hive's sweep created at 19:55:39Z when it linked #4104 to the
+tracker over that `Refs` citation and labelled the issue
+covered-by-pr. This is the sixth instance of the class and its second
+distinct mechanism: the first mechanism is a relay-rewritten closing
+keyword in a merged PR body (#4096's close, and the shapes caught
+pre-merge on kubestellar/docs#7830), and the second is a sweep
+connection over a non-closing citation (#4079's
+closed-by-merged-pr close, and this one). Both mechanisms produce the
+same hazard: a tracker whose close condition is a patrol clean pass
+reads closed while the window is still open. The burst was verified
+live at the reopen: zero `pull_request_target` successes here since
+2026-12-02 06:02:28Z, the newest in-class failure PR Verifier
+48149205743 at 20:02:59Z (on the count-refresh PR's own branch push),
+and all five siblings firing within the previous 80 minutes (console
+21:28:37Z, console-marketplace 21:16:16Z, docs 21:11:10Z, homebrew-tap
+20:39:32Z, kubestellar-mcp 20:22:00Z). The tracker was reopened at
+21:28 UTC by the operations lane over that evidence. The repo-side
+guard is what this section already carries - the tracker-state
+contract that burst-record PRs cite the tracker with `Refs` and the
+drift suite's pins - but note its limit, which this instance proves:
+the guard makes the record honest, it cannot stop a close that
+requires no keyword. Any future close of a burst tracker while the
+window row above still says "still open" is a collateral close; check
+the window, not the issue state.
+
 **Closing the loop: the tracker's close condition.** The burst-tracking
 issue the patrol opens (or comments on) stays open until TWO conditions
 hold: the burst clears (no new in-class `startup_failure` runs), AND a
