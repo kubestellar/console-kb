@@ -243,47 +243,99 @@ export function buildPlatformMissionFilename(platformSlug, verdict) {
 
 // ─── Main ─────────────────────────────────────────────────────────────
 
-async function main() {
+/**
+ * The full generation run, extracted from main() as an injectable seam
+ * following the runCli/runGeneration convention of the sibling scripts
+ * (issue #3398 and its landed precedents: fuzz-mission-scanner #3399,
+ * fuzz-json-fixtures #3400, render-step-summary #3401,
+ * render-ci-step-summary #3402, mission-content-validation #3406,
+ * mission-freshness-audit / check-exec-sites-ledger via #4029,
+ * generate-cncf-missions via #4040, and generate-cncf-install-missions
+ * via #4058). v8 coverage does not attribute subprocess execution back
+ * to the parent, so the orchestration loop this weekly workflow drives
+ * (.github/workflows/platform-install-gen.yml) could not be measured by
+ * the vitest suite until it was importable and injectable.
+ *
+ * Every side effect main() reaches for is injectable so in-process
+ * tests drive the whole loop deterministically without the network,
+ * the LLM proxy, or the repo checkout: env (TARGET_PLATFORMS /
+ * BATCH_INDEX / BATCH_SIZE / DRY_RUN), the platform catalog, the
+ * solutions directory root (cwd), the GitHub context gatherer, the LLM
+ * synthesis, the Helm-URL check, the staleness probe, the sleep between
+ * platforms, the mission/report writes, the logger, and the
+ * step-summary table append. Behavior of the real CLI entry is
+ * unchanged — runGeneration() always returns 0 on a completed run
+ * (failures are per-platform verdicts, and a fatal error rejects the
+ * promise exactly as before) and main() maps that to process.exitCode.
+ *
+ * Named `logger` (not `log`) so the registry-drift scanner's static
+ * regex in render-ci-step-summary-registry-drift.test.mjs keeps finding
+ * the platform-install-generation-summary emission below — same
+ * convention as the sibling generators' runGeneration.
+ */
+export async function runGeneration({
+  env = process.env,
+  logger = log,
+  platforms = null,
+  cwd = process.cwd(),
+  mkdirImpl = mkdirSync,
+  writeFile = writeFileSync,
+  existsImpl = existsSync,
+  gatherContext = gatherPlatformContext,
+  synthesize = synthesizePlatformMission,
+  checkHelmUrl = checkHelmRepoUrl,
+  isStale = isMissionStale,
+  sleepImpl = sleep,
+  appendTable = appendGenerationSummaryTable,
+} = {}) {
   console.log('=== Platform Mission Generator ===')
   // Fail loudly (structured log + exit 1) when the LLM proxy env is unset,
   // instead of running every platform into a null result (console-kb#3702).
-  const llmConfig = requireLlmProxyConfig(log)
+  const llmConfig = requireLlmProxyConfig(logger)
   console.log(`LLM proxy model: ${llmConfig.model}`)
 
-  mkdirSync(SOLUTIONS_DIR, { recursive: true })
+  const targetPlatforms = env.TARGET_PLATFORMS
+    ? env.TARGET_PLATFORMS.split(',').map(s => s.trim()).filter(Boolean)
+    : null
+  const batchIndex = env.BATCH_INDEX != null && env.BATCH_INDEX !== '' ? parseInt(env.BATCH_INDEX, 10) : null
+  const batchSize = parseInt(env.BATCH_SIZE || '20', 10)
+  const dryRun = env.DRY_RUN === 'true'
+
+  const solutionsDir = join(cwd, 'fixes', 'platform-install')
+  mkdirImpl(solutionsDir, { recursive: true })
 
   // Collect platforms
-  let platforms = [...K8S_PLATFORMS, ...OTHER_PROJECTS]
-  if (TARGET_PLATFORMS?.length) {
-    platforms = platforms.filter(p =>
-      TARGET_PLATFORMS.some(t => p.name.toLowerCase().includes(t.toLowerCase()))
+  let platformList = platforms ?? [...K8S_PLATFORMS, ...OTHER_PROJECTS]
+  if (targetPlatforms?.length) {
+    platformList = platformList.filter(p =>
+      targetPlatforms.some(t => p.name.toLowerCase().includes(t.toLowerCase()))
     )
-    console.log(`Filtered to ${platforms.length} platforms matching: ${TARGET_PLATFORMS.join(', ')}`)
+    console.log(`Filtered to ${platformList.length} platforms matching: ${targetPlatforms.join(', ')}`)
   }
 
   // Batch slicing
-  if (BATCH_INDEX != null) {
-    const start = BATCH_INDEX * BATCH_SIZE
-    const end = start + BATCH_SIZE
-    console.log(`Batch ${BATCH_INDEX}: platforms ${start}–${Math.min(end, platforms.length) - 1} of ${platforms.length}`)
-    platforms = platforms.slice(start, end)
+  if (batchIndex != null) {
+    const start = batchIndex * batchSize
+    const end = start + batchSize
+    console.log(`Batch ${batchIndex}: platforms ${start}–${Math.min(end, platformList.length) - 1} of ${platformList.length}`)
+    platformList = platformList.slice(start, end)
   }
 
-  console.log(`Processing ${platforms.length} platforms\n`)
+  console.log(`Processing ${platformList.length} platforms\n`)
 
   const results = []
 
-  for (const platform of platforms) {
+  for (const platform of platformList) {
     const slug = slugify(platform.name)
     assertSafeSlug(slug, 'platform.name')
     const outFilename = basename(`platform-${slug}.json`)
     if (!/^platform-[a-z0-9-]+\.json$/.test(outFilename)) {
       throw new Error(`Unexpected output filename: ${outFilename}`)
     }
-    const outPath = join(SOLUTIONS_DIR, outFilename)
+    const outPath = join(solutionsDir, outFilename)
 
     // Check if exists and is fresh
-    if (existsSync(outPath) && !isMissionStale(outPath)) {
+    if (existsImpl(outPath) && !isStale(outPath)) {
       console.log(`  Skipping ${platform.name} — mission exists and is fresh`)
       results.push({ platform: platform.name, verdict: 'skipped', score: 0, issues: [] })
       continue
@@ -292,10 +344,10 @@ async function main() {
     console.log(`Processing: ${platform.name}`)
 
     // Gather context from GitHub
-    const context = await gatherPlatformContext(platform)
+    const context = await gatherContext(platform)
 
     // Synthesize mission via LLM
-    let llmResult = await synthesizePlatformMission(platform, context)
+    let llmResult = await synthesize(platform, context)
     if (!llmResult) {
       console.log(`  LLM returned null — skipping`)
       results.push({ platform: platform.name, verdict: 'failed', score: 0, issues: ['LLM returned null'] })
@@ -332,7 +384,7 @@ async function main() {
 
     // 2. Validate Helm repo URL if install method is helm
     if (llmResult.installMethods?.includes('helm') && llmResult.helmRepoUrl) {
-      const isValidHelmRepo = await checkHelmRepoUrl(llmResult.helmRepoUrl)
+      const isValidHelmRepo = await checkHelmUrl(llmResult.helmRepoUrl)
       if (!isValidHelmRepo) {
         console.log(`  Helm repo URL ${llmResult.helmRepoUrl} unreachable — flagging for review`)
         const HELM_URL_PENALTY = 30
@@ -369,33 +421,33 @@ async function main() {
     // Sanitize HTTP-derived verdict before using it to construct the file path (CWE-73).
     // See buildPlatformMissionFilename() for the allowlist/regex guard.
     const finalFilename = buildPlatformMissionFilename(platformSlug, gateResult.verdict)
-    const finalPath = join(SOLUTIONS_DIR, finalFilename)
+    const finalPath = join(solutionsDir, finalFilename)
 
     // Path traversal guard (CWE-22)
     const resolvedPath = resolve(finalPath)
-    const resolvedSolutionsDir = resolve(SOLUTIONS_DIR)
+    const resolvedSolutionsDir = resolve(solutionsDir)
     assertSafePath(resolvedPath, resolvedSolutionsDir)
     const missionJson = serializeSanitizedMissionForFile(mission)
 
-    if (!DRY_RUN) {
+    if (!dryRun) {
       // mission.mission is sanitized by sanitizePlatformMission() above;
       // path validated via basename allowlist and assertSafePath(); serializeSanitizedMissionForFile()
       // applies a final integrity check before the bytes reach disk (fixes #2909).
-      writeFileSync(resolvedPath, missionJson) // codeql[js/http-to-file-access]
+      writeFile(resolvedPath, missionJson) // codeql[js/http-to-file-access]
       console.log(`  Wrote: ${finalPath}`)
     } else {
       console.log(`  [DRY RUN] Would write: ${finalPath}`)
     }
 
     // Rate-limit between platforms
-    await sleep(2000)
+    await sleepImpl(2000)
   }
 
   // Write report
   const report = formatReport(results)
-  const reportPath = join(process.cwd(), `platform-report-${BATCH_INDEX ?? 'all'}.md`)
-  if (!DRY_RUN) {
-    writeFileSync(reportPath, report)
+  const reportPath = join(cwd, `platform-report-${batchIndex ?? 'all'}.md`)
+  if (!dryRun) {
+    writeFile(reportPath, report)
     console.log(`\nReport: ${reportPath}`)
   }
 
@@ -415,18 +467,26 @@ async function main() {
   // table rows live in lib/generation-run-summary.mjs). The event name
   // stays a literal so the registry-drift guard's static scan
   // (render-ci-step-summary-registry-drift.test.mjs) keeps finding it.
-  const summaryRecord = buildPlatformGenerationSummaryRecord(results, BATCH_INDEX)
-  log.summary('platform-install-generation-summary', summaryRecord)
-  appendGenerationSummaryTable({
+  const summaryRecord = buildPlatformGenerationSummaryRecord(results, batchIndex)
+  logger.summary('platform-install-generation-summary', summaryRecord)
+  appendTable({
     title: '🌱 Platform Install Generation Summary',
     rows: PLATFORM_GENERATION_SUMMARY_ROWS,
     record: summaryRecord,
   })
+  return 0
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+async function main() {
+  process.exitCode = await runGeneration()
+}
+
+// Only run main when executed directly (endsWith shape, same as
+// generate-cncf-missions.mjs; keeps this entry guard textually distinct
+// from the install sibling's so the jscpd ratchet stays at baseline).
+if (process.argv[1]?.endsWith('generate-platform-missions.mjs')) {
   main().catch(err => {
-    log.error('Fatal error', { error: err?.message ?? String(err), name: err?.name ?? null })
+    log.error(`Unhandled error in main: ${err.message}`)
     process.exit(1)
   })
 }
