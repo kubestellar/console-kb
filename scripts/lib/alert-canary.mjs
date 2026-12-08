@@ -38,6 +38,8 @@
  * run it (the CLI uses `gh`, overridable for tests).
  */
 
+import { runCountStatus } from './run-count-status.mjs'
+
 /**
  * The workflow file the canary watches: the alert workflow itself.
  * Exported so tests and the runbook's spec can pin the one file the
@@ -136,19 +138,18 @@ export function windowCutoffIso(windowHours, now = new Date()) {
  * is a failure of the canary's own query and must never read as a
  * healthy or a stale window.
  *
+ * The classification rule lives in `lib/run-count-status.mjs`'s
+ * `runCountStatus` (shared with the startup-failure patrol's
+ * `patrolStatus`, whose detected state `burst` is what a positive
+ * count maps to): an empty or non-numeric count is a broken query
+ * result, not a zero - only a well-formed 0 may read as `stale`.
+ *
  * @param {number|string} runCount - the measured count, or the literal
  *        string "unknown" when the query failed
  * @returns {'pass'|'stale'|'query_error'} the status vocabulary
  */
 export function canaryStatus(runCount) {
-  if (runCount === 'unknown') return 'query_error'
-  const n = Number(runCount)
-  // An empty or non-numeric count is a broken query result, not a zero:
-  // only a well-formed 0 may read as `stale` (the detected state), so a
-  // malformed value can never pass through as a clean window.
-  if (runCount === '' || runCount === undefined || runCount === null) return 'query_error'
-  if (!Number.isFinite(n) || n < 0) return 'query_error'
-  return n > 0 ? 'pass' : 'stale'
+  return runCountStatus(runCount, 'pass', 'stale')
 }
 
 /**

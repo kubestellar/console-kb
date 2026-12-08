@@ -600,6 +600,34 @@ closing-keyword drift demanded; before it, the spec was readable only
 inside closed #4063, and a closed issue is not a durable home for a
 spec).
 
+The startup-failure patrol has the same half-wired shape for its own
+two silent modes. The patrol (`.github/workflows/startup-failure-patrol.yml`,
+landed 2026-12-07) gates every post-list step on
+`run_count != '0'`, which leaves two gaps on the paths that matter
+most: on a **clean window** the patrol goes green and silent, so the
+burst-tracking issue's close condition ("the burst clears **and** a
+patrol window reports a clean pass") has no detector for its second
+half and the tracker waits forever for an all-clear the patrol never
+delivers; and on **every** path the run leaves no structured outcome
+record, so a clean window, a detected burst and a dead query are
+indistinguishable in the job log. **The tested script half has
+landed**: `scripts/startup-failure-patrol.mjs` gained a
+`clean-window-body` mode (renders the resolution comment a clean
+window owes the still-open tracker; does not close the issue, so
+ending an incident stays a human act) and a `patrol-summary` mode
+(emits the `startup-failure-patrol-summary` structured line via
+`lib/logger.mjs`'s `summary()` helper plus the `$GITHUB_STEP_SUMMARY`
+table; `PATROL_STATUS` keys on the list step's *outcome*, and
+`query_error` carries `run_count` as the literal `unknown` and exits
+1, so a dead query can never read as a clean window), covered by
+`scripts/__tests__/startup-failure-patrol.test.mjs` and registered in
+`render-ci-step-summary.mjs`'s KNOWN_EVENTS. The workflow half - the
+clean-window comment step and the final `if: always()` outcome-record
+step - is not yet invoked by any workflow; that edit needs a
+workflows-capable lane or a maintainer, the same hand-off shape the
+tier-body filing step above uses. The exact step YAML lives in the
+incident-response runbook's Prevention section, spec 8.
+
 The section 2 "fifth known exception" above (`mission-content-validation.yml`
 never validating `runbooks/**` on PRs, despite triggering on it) also
 requires editing that workflow's `git diff` pathspec to include

@@ -21,7 +21,7 @@ failure mode in event-triggered reusable-workflow callers like
 | `OpenSSF Scorecard` (`.github/workflows/scorecard.yml`) | weekly, Monday 06:00 UTC | Recurring supply-chain security posture scan of `master` |
 | `Stale Issues` (`.github/workflows/stale.yml`) | daily, midnight UTC | Sweeps and labels/closes stale issues repo-wide |
 | `Mission Freshness Audit` (`.github/workflows/mission-freshness-audit.yml`) | weekly, Monday 07:30 UTC | Compares every `fixes/cncf-install` mission's pinned install version against its upstream chart index or latest GitHub release and reports per-tier drift counts (#3975, #4021); always exits 0 — it reports, it does not gate, and until the spec 6 filing step lands it files no issue on its own: the counts reach only the run's step summary and report artifact |
-| `Startup Failure Patrol` (`.github/workflows/startup-failure-patrol.yml`) | daily, 08:13 UTC | The only detector for correlated `pull_request_target` `startup_failure` bursts (spec 1, from #3980): queries the Actions API on a 26-hour lookback via `scripts/startup-failure-patrol.mjs` and files/comments on one deduplicated burst-tracking issue |
+| `Startup Failure Patrol` (`.github/workflows/startup-failure-patrol.yml`) | daily, 08:13 UTC | The only detector for correlated `pull_request_target` `startup_failure` bursts (spec 1, from #3980): queries the Actions API on a 26-hour lookback via `scripts/startup-failure-patrol.mjs` and files/comments on one deduplicated burst-tracking issue; the script also carries two landed-but-unwired modes (spec 8): `clean-window-body` (the all-clear the tracker's close condition waits for) and `patrol-summary` (the run's structured outcome record) |
 | `Alert Workflow Canary` (`.github/workflows/alert-canary.yml`) | daily, 06:30 UTC | Liveness canary for this alert workflow itself (spec 5): alarms when the alert workflow has not run in 24 hours — the never-runs mode no other layer can see |
 
 The same silent-failure gap applies to the two security-scan workflows above,
@@ -230,6 +230,41 @@ close condition (a patrol window reporting a clean pass, unmet while
 the burst is live) - the fourth collateral-close shape in the org
 (kubestellar/kubestellar-mcp #1472/#1483 documented three). Do not
 treat #4079's closed state as the window closing; it was not.
+
+**Closing the loop: the tracker's close condition.** The burst-tracking
+issue the patrol opens (or comments on) stays open until TWO conditions
+hold: the burst clears (no new in-class `startup_failure` runs), AND a
+patrol window reports a clean pass over its full lookback. The first
+half is what the burst steps already deliver - a run table and a counts
+line on every firing window. The second half had no detector: every
+post-list step of `startup-failure-patrol.yml` is gated on
+`run_count != '0'`, so on the first clean window the patrol goes green
+and does nothing, and the tracker waits forever for an all-clear the
+patrol never delivers. The tested script half for that all-clear has
+landed: `scripts/startup-failure-patrol.mjs` gained a
+`clean-window-body` mode that renders the resolution comment a clean
+window owes the still-open tracker (the zero-run lookback line, the
+close-condition sentence, the patrol run link), pinned by
+`scripts/__tests__/startup-failure-patrol.test.mjs`. The mode
+deliberately does not close the issue: ending an incident stays a human
+act, so a maintainer closes the tracker with that comment as the
+evidence. The workflow half - one step, gated on
+`run_count == '0'` with an open dedup-titled tracker, that runs
+`clean-window-body` and posts the result as a comment - is not yet
+invoked by any workflow; until a workflows-capable lane lands it, the
+manual fallback is to run the mode yourself against the open tracker
+(`REPOSITORY=kubestellar/console-kb node
+scripts/startup-failure-patrol.mjs clean-window-body`, then post the
+output as a comment) once the manual history check below shows a clean
+lookback. The same gap class applies to the patrol's own outcome
+record: `patrol-summary` (same script, `PATROL_STATUS`/`RUN_COUNT`
+env) emits the structured `startup-failure-patrol-summary` line plus
+the `$GITHUB_STEP_SUMMARY` table, so a clean window, a detected burst
+and a dead query each leave a grep-able record instead of the same
+green-nothing; it is likewise landed-but-not-wired (its natural slot
+is a final `if: always()` step after the list step, keyed on the list
+step's *outcome* - `query_error` when the step failed - rather than
+its count, so a failed query can never read as a clean window).
 
 ```bash
 gh run list --repo kubestellar/console-kb --workflow=pr-verifier.yml \
@@ -1400,3 +1435,117 @@ Operational notes:
   requires the not-yet-wired wording here to be replaced by the
   landed-note shape specs 1, 5, and 6 carry
   (`scripts/__tests__/issue-labels-spec-home-drift.test.mjs`).
+
+### Spec 8: `startup-failure-patrol.yml` clean-window and patrol-summary steps (the patrol's two silent modes)
+
+Not yet landed. The tested script half exists on `master`:
+`scripts/startup-failure-patrol.mjs`'s `clean-window-body` and
+`patrol-summary` modes (`scripts/lib/startup-failure-patrol.mjs`'s
+`renderCleanWindowBody` / `patrolStatus` / `buildPatrolSummaryRecord`,
+pinned by `scripts/__tests__/startup-failure-patrol.test.mjs` and the
+doc-drift suite `scripts/__tests__/startup-failure-patrol-doc-drift.test.mjs`).
+No executed line of any workflow invokes either mode yet, so the two
+gaps the modes close remain live in the wired workflow:
+
+1. **On a clean window the patrol goes silent.** Every post-list step
+   of `startup-failure-patrol.yml` is gated on
+   `steps.list.outputs.run_count != '0'`, so when the burst clears
+   the run ends green having done nothing. The burst-tracking issue's
+   close condition - "the burst clears **and** a patrol window
+   reports a clean pass" - therefore has no detector for its second
+   half: the tracker waits forever for an all-clear the patrol never
+   delivers (see "Closing the loop" in the incident-class section
+   above).
+2. **The run's job log cannot say what the patrol found.** A clean
+   window, a detected burst and a dead query all leave the same
+   traces (a list step log line and the issue action, if any); no
+   structured record names the patrol's outcome. The patrol is the
+   only detector for its class, so its own outcome record is the one
+   place a silently skipped or failing patrol would otherwise leave
+   nothing grep-able behind.
+
+This spec is the durable in-repo home for the two workflow steps
+(#4065's convention: the exact YAML lives in the runbook, not only in
+a PR body or a closed issue).
+
+Two edits to `.github/workflows/startup-failure-patrol.yml`. First,
+the clean-window resolution step, placed after the "Open new issue"
+step (the last `run_count != '0'` step), reusing the same dedup search
+the check step uses so a clean window finds the open tracker before
+commenting:
+
+```yaml
+      - name: Comment clean window on open tracker
+        if: steps.list.outputs.run_count == '0'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          PATROL_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          LABEL="workflow-failure"
+          SEARCH_TITLE="Workflow failure: pull_request_target startup_failure burst"
+          export SEARCH_TITLE
+          EXISTING=$(gh issue list \
+            --repo "$REPOSITORY" \
+            --state open \
+            --label "$LABEL" \
+            --search "in:title \"${SEARCH_TITLE}\"" \
+            --json number,title \
+            --jq '.[] | select(.title == env.SEARCH_TITLE) | .number' \
+          )
+          if [ -n "$EXISTING" ]; then
+            BODY_FILE="$GITHUB_WORKSPACE/clean-window-comment.md"
+            node scripts/startup-failure-patrol.mjs clean-window-body > "$BODY_FILE"
+            gh issue comment "$EXISTING" --repo "$REPOSITORY" --body-file "$BODY_FILE"
+            rm -f "$BODY_FILE"
+            echo "PATROL_ACTION=clean_window" >> "$GITHUB_ENV"
+          else
+            echo "No open burst tracker; nothing to resolve."
+            echo "PATROL_ACTION=none" >> "$GITHUB_ENV"
+          fi
+```
+
+Second, the outcome-record step, placed last in the job with
+`if: always()` so it fires on every exit path. `PATROL_STATUS` keys
+on the list step's *outcome*, not its count: the count output alone
+cannot distinguish a clean window from a dead query, and keying on
+the count is exactly how a failed query reads as clean.
+
+```yaml
+      - name: Write patrol outcome record
+        if: always()
+        env:
+          REPOSITORY: ${{ github.repository }}
+          PATROL_STATUS: ${{ steps.list.outcome == 'success' && (steps.list.outputs.run_count == '0' && 'pass' || 'burst') || 'query_error' }}
+          RUN_COUNT: ${{ steps.list.outputs.run_count || 'unknown' }}
+          PATROL_ACTION: ${{ env.PATROL_ACTION || 'unknown' }}
+        run: node scripts/startup-failure-patrol.mjs patrol-summary
+```
+
+Notes for the applier:
+
+- The `PATROL_STATUS` expression must not be simplified to read the
+  count alone: `run_count` is empty (not `0`) when the list step
+  failed, and the mode treats a missing count as `query_error` only
+  because the step outcome says the query failed. The compound
+  `steps.list.outcome == 'success' && (...) || 'query_error'` shape
+  keeps both facts in one expression; `RUN_COUNT`'s `|| 'unknown'`
+  fallback keeps the record honest when the output never landed.
+- `PATROL_ACTION` is exported through `$GITHUB_ENV` by the earlier
+  steps so the summary can name what the workflow actually did
+  (`issue`, `comment`, `clean_window`, `none`); the existing burst
+  steps that file or comment should add the same one-line export
+  (`echo "PATROL_ACTION=issue" >> "$GITHUB_ENV"` in "Open new issue",
+  `"PATROL_ACTION=comment"` in "Comment on existing issue") so the
+  record carries the real action rather than the `unknown` default.
+- The summary step exits 1 on `query_error` after emitting the
+  record (the mode's own contract), so a dead query reds the job
+  through this `if: always()` step even though the list step already
+  red it - belt and braces, matching the canary's exit discipline.
+- When this lands, the doc-drift suite added with the script half
+  flips in the same change: its wiring assertions detect the
+  `clean-window-body` and `patrol-summary` invocations in any
+  workflow file and require the not-yet-wired wording in the
+  "Closing the loop" paragraph above and in `docs/slo.md` to be
+  dropped in the same PR
+  (`scripts/__tests__/startup-failure-patrol-doc-drift.test.mjs`).

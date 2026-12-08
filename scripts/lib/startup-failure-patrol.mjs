@@ -28,6 +28,8 @@
  * fetch it (the CLI uses `gh api`, overridable for tests).
  */
 
+import { runCountStatus } from './run-count-status.mjs'
+
 /** Runs the Actions API will return per page (the API's maximum). */
 export const PER_PAGE = 100
 
@@ -302,6 +304,141 @@ export function renderPatrolBody({
     '',
     '---',
     '*This issue was automatically created by the startup-failure patrol workflow.*',
+  )
+  return `${lines.join('\n')}\n`
+}
+
+/**
+ * The patrol run's outcome vocabulary for the `patrol-summary` record.
+ *
+ * Mirrors `lib/alert-canary.mjs`'s `canaryStatus` contract, with the
+ * vocabulary swapped for the patrol's own semantics:
+ *   - `pass` - the query succeeded and the window is clean (zero
+ *     in-class runs): the patrol's healthy quiet state;
+ *   - `burst` - the query succeeded and the window holds one or more
+ *     in-class runs: the patrol detected its class. The record's
+ *     result icon marks the incident, not a patrol failure;
+ *   - `query_error` - the list step's query failed; `runCount` is
+ *     `unknown`, never zero. A dead query must never read as a clean
+ *     window.
+ *
+ * `PATROL_STATUS` (the env the workflow's summary step reads) must be
+ * derived from the list step's *outcome*, not from its count: the
+ * count output and the query state are different facts, and keying
+ * the status on the count alone is exactly how a failed query reads
+ * as a clean window.
+ *
+ * The classification rule lives in `lib/run-count-status.mjs`'s
+ * `runCountStatus` (shared with the canary's `canaryStatus`, whose
+ * detected state `stale` is what a zero maps to): an empty or
+ * non-numeric count is a broken query result, not a zero - only a
+ * well-formed 0 may read as `pass` (the clean window).
+ * @param {number|string} runCount - the measured count, or the literal
+ *        string "unknown" when the query failed
+ * @returns {'pass'|'burst'|'query_error'} the status vocabulary
+ */
+export function patrolStatus(runCount) {
+  return runCountStatus(runCount, 'burst', 'pass')
+}
+
+/**
+ * The `patrol-summary` mode's structured outcome record: the bounded
+ * field set the CLI emits via `lib/logger.mjs`'s `summary()` and the
+ * step-summary table renders. `run_count` stays a string so the
+ * literal `unknown` (a failed query) can never be parsed as a clean
+ * `0` by anything reading the record numerically.
+ * @param {object} options
+ * @param {'pass'|'burst'|'query_error'} options.status - from
+ *        {@link patrolStatus}
+ * @param {string} options.runCount - the list step's count output, or
+ *        the literal "unknown" after a failed query
+ * @param {number} [options.lookbackHours]
+ * @param {string} [options.action] - what the workflow did about the
+ *        window ("none", "issue", "comment", "clean_window",
+ *        "skipped"); defaults to "unknown"
+ * @returns {Record<string, string|number>} the bounded record
+ */
+export function buildPatrolSummaryRecord({
+  status,
+  runCount,
+  lookbackHours = DEFAULT_LOOKBACK_HOURS,
+  action = 'unknown',
+} = {}) {
+  return {
+    level: status === 'query_error' ? 'error' : 'info',
+    status,
+    run_count: String(runCount),
+    lookback_hours: lookbackHours,
+    action,
+  }
+}
+
+/**
+ * The (label, record key) pairs the patrol's step-summary table and
+ * the `startup-failure-patrol-summary` KNOWN_EVENTS entry render, in
+ * table order. Lives beside the record builder (the
+ * `lib/generation-run-summary.mjs` convention) so the in-process
+ * table the CLI appends and the registry-driven table
+ * `render-ci-step-summary.mjs` posts from a tee'd log cannot drift
+ * apart.
+ */
+export const PATROL_SUMMARY_ROWS = [
+  ['status', 'Status'],
+  ['run_count', 'Runs in window'],
+  ['lookback_hours', 'Lookback (h)'],
+  ['action', 'Action'],
+]
+
+/**
+ * Renders the resolution-comment body a clean window posts on the
+ * still-open burst-tracking issue (the `clean-window-body` mode, the
+ * tap #879 shape).
+ *
+ * The tracker's close condition - "the burst clears **and** a patrol
+ * window reports a clean pass" - had no detector for its second half:
+ * every post-list step of the patrol workflow is gated on
+ * `run_count != '0'`, so on a clean window the patrol goes green and
+ * silent exactly when the tracker needs its all-clear. This renderer
+ * is that all-clear. It does NOT close the issue: ending an incident
+ * stays a human act, so a maintainer closes the tracker with this
+ * comment as the evidence.
+ * @param {object} options
+ * @param {string} options.repository - e.g. "kubestellar/console-kb"
+ * @param {number} [options.lookbackHours]
+ * @param {string} [options.now] - timestamp line, overridable by tests
+ * @param {string} [options.patrolRunUrl] - link to the patrol run,
+ *   appended when set
+ * @returns {string}
+ */
+export function renderCleanWindowBody({
+  repository,
+  lookbackHours = DEFAULT_LOOKBACK_HOURS,
+  now = new Date().toISOString().replace('T', ' ').replace(/\.\d+Z$/, ' UTC'),
+  patrolRunUrl = '',
+} = {}) {
+  const lines = [
+    '## Clean window: pull_request_target startup_failure burst',
+    '',
+    `The scheduled Actions-API patrol found **zero** \`pull_request_target\` workflow runs that concluded \`startup_failure\` in the last ${lookbackHours} hours.`,
+    '',
+    '| Detail | Value |',
+    '|--------|-------|',
+    `| **Repository** | \`${mdEscapeField(repository)}\` |`,
+    `| **Clean window reported** | ${now} |`,
+  ]
+  if (patrolRunUrl) {
+    lines.push(`| **Patrol run** | ${patrolRunUrl} |`)
+  }
+  lines.push(
+    '',
+    `This is the close condition this issue was waiting on: the tracker stays open until the burst clears **and** a patrol window reports a clean pass, and this run's ${lookbackHours}-hour lookback found no in-class run. Both halves now hold.`,
+    '',
+    `A maintainer can close this issue with this comment as the evidence (the patrol deliberately does not close it itself, so ending an incident stays a human act). If the burst recurs, the patrol files or comments on this issue again within its next ${lookbackHours}-hour window.`,
+    '',
+    `Follow the [incident-class section of the Scheduled Workflow Failure runbook](${RUNBOOK_INCIDENT_URL}) for the full close discipline.`,
+    '',
+    '---',
+    '*This comment was automatically created by the startup-failure patrol workflow.*',
   )
   return `${lines.join('\n')}\n`
 }
