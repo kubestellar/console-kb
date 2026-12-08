@@ -21,7 +21,7 @@ failure mode in event-triggered reusable-workflow callers like
 | `OpenSSF Scorecard` (`.github/workflows/scorecard.yml`) | weekly, Monday 06:00 UTC | Recurring supply-chain security posture scan of `master` |
 | `Stale Issues` (`.github/workflows/stale.yml`) | daily, midnight UTC | Sweeps and labels/closes stale issues repo-wide |
 | `Mission Freshness Audit` (`.github/workflows/mission-freshness-audit.yml`) | weekly, Monday 07:30 UTC | Compares every `fixes/cncf-install` mission's pinned install version against its upstream chart index or latest GitHub release and reports per-tier drift counts (#3975, #4021); always exits 0 — it reports, it does not gate, and until the spec 6 filing step lands it files no issue on its own: the counts reach only the run's step summary and report artifact |
-| `Startup Failure Patrol` (`.github/workflows/startup-failure-patrol.yml`) | daily, 08:13 UTC | The only detector for correlated `pull_request_target` `startup_failure` bursts (spec 1, from #3980): queries the Actions API on a 26-hour lookback via `scripts/startup-failure-patrol.mjs` and files/comments on one deduplicated burst-tracking issue; the script also carries two landed-but-unwired modes (spec 8): `clean-window-body` (the all-clear the tracker's close condition waits for) and `patrol-summary` (the run's structured outcome record) |
+| `Startup Failure Patrol` (`.github/workflows/startup-failure-patrol.yml`) | daily, 08:13 UTC | The only detector for correlated `pull_request_target` `startup_failure` bursts (spec 1, from #3980): queries the Actions API on a 26-hour lookback via `scripts/startup-failure-patrol.mjs` and files/comments on one deduplicated burst-tracking issue; the script's two formerly-silent modes are wired (spec 8 landed): `clean-window-body` (the all-clear the tracker's close condition waits for, posted by the clean-window step) and `patrol-summary` (the run's structured outcome record, written by the final if-always step) |
 | `Alert Workflow Canary` (`.github/workflows/alert-canary.yml`) | daily, 06:30 UTC | Liveness canary for this alert workflow itself (spec 5): alarms when the alert workflow has not run in 24 hours — the never-runs mode no other layer can see |
 
 The same silent-failure gap applies to the two security-scan workflows above,
@@ -248,11 +248,14 @@ close-condition sentence, the patrol run link), pinned by
 `scripts/__tests__/startup-failure-patrol.test.mjs`. The mode
 deliberately does not close the issue: ending an incident stays a human
 act, so a maintainer closes the tracker with that comment as the
-evidence. The workflow half - one step, gated on
-`run_count == '0'` with an open dedup-titled tracker, that runs
-`clean-window-body` and posts the result as a comment - is not yet
-invoked by any workflow; until a workflows-capable lane lands it, the
-manual fallback is to run the mode yourself against the open tracker
+evidence. The workflow half has landed: the "Comment clean window on
+open tracker" step in `.github/workflows/startup-failure-patrol.yml`
+(gated on `run_count == '0'`, with the dedup check widened to
+`always() && steps.list.outcome == 'success'` so a clean window finds
+the open tracker while a failed query still skips it) runs
+`clean-window-body` and posts the result as a comment, exactly as
+spec 8 specced it. The manual fallback remains available for an
+independent check: run the mode yourself against the open tracker
 (`REPOSITORY=kubestellar/console-kb node
 scripts/startup-failure-patrol.mjs clean-window-body`, then post the
 output as a comment) once the manual history check below shows a clean
@@ -261,10 +264,10 @@ record: `patrol-summary` (same script, `PATROL_STATUS`/`RUN_COUNT`
 env) emits the structured `startup-failure-patrol-summary` line plus
 the `$GITHUB_STEP_SUMMARY` table, so a clean window, a detected burst
 and a dead query each leave a grep-able record instead of the same
-green-nothing; it is likewise landed-but-not-wired (its natural slot
-is a final `if: always()` step after the list step, keyed on the list
+green-nothing; it is wired as the workflow's final
+`if: always()` "Write patrol outcome record" step, keyed on the list
 step's *outcome* - `query_error` when the step failed - rather than
-its count, so a failed query can never read as a clean window).
+its count, so a failed query can never read as a clean window.
 
 ```bash
 gh run list --repo kubestellar/console-kb --workflow=pr-verifier.yml \

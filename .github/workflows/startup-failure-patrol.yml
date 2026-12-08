@@ -89,7 +89,7 @@ jobs:
           printf '%s\n' "$RUNS" > "$GITHUB_WORKSPACE/patrol-runs.tsv"
 
       - name: Check for existing open issue
-        if: steps.list.outputs.run_count != '0'
+        if: always() && steps.list.outcome == 'success'
         id: check
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -97,7 +97,15 @@ jobs:
         # Dedup against the stable title below with the same
         # search-then-select shape workflow-failure-issue.yml's check
         # step uses, so repeated patrol runs during one burst comment
-        # one issue instead of filing one per day.
+        # one issue instead of filing one per day. Deliberately widened
+        # beyond run_count != '0' (always() on a successful list step):
+        # the clean-window resolution step below needs to know whether
+        # a burst-tracking issue is still open when the window goes
+        # quiet, so the tracker's close condition - "the burst clears
+        # AND a patrol window reports a clean pass" - gets its second
+        # half's detector. A failed query keeps this step skipped, so
+        # a dead patrol still reds the job via the summary step
+        # instead of resolving anything on a guess.
         run: |
           LABEL="workflow-failure"
           SEARCH_TITLE="Workflow failure: pull_request_target startup_failure burst"
@@ -141,6 +149,7 @@ jobs:
             --body-file "$BODY_FILE"
 
           rm -f "$BODY_FILE"
+          echo "PATROL_ACTION=comment" >> "$GITHUB_ENV"
 
       - name: Ensure label exists
         if: steps.list.outputs.run_count != '0' && steps.check.outputs.exists == 'false'
@@ -174,3 +183,61 @@ jobs:
             --body-file "$BODY_FILE"
 
           rm -f "$BODY_FILE"
+          echo "PATROL_ACTION=issue" >> "$GITHUB_ENV"
+
+      - name: Comment clean window on open tracker
+        # Spec 8's clean-window resolution step (the runbook's
+        # "Closing the loop" section): the burst steps above fire only
+        # while the burst runs, so on a clean window the open tracker
+        # would otherwise wait forever for the all-clear its own close
+        # condition names. Reuses the same dedup search the check step
+        # uses so a clean window finds the open tracker before
+        # commenting. Body rendering delegated to the tested
+        # clean-window-body mode. The mode deliberately does not close
+        # the issue: ending an incident stays a human act, so a
+        # maintainer closes the tracker with that comment as the
+        # evidence.
+        if: steps.list.outputs.run_count == '0'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          PATROL_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          LABEL="workflow-failure"
+          SEARCH_TITLE="Workflow failure: pull_request_target startup_failure burst"
+          export SEARCH_TITLE
+          EXISTING=$(gh issue list \
+            --repo "$REPOSITORY" \
+            --state open \
+            --label "$LABEL" \
+            --search "in:title \"${SEARCH_TITLE}\"" \
+            --json number,title \
+            --jq '.[] | select(.title == env.SEARCH_TITLE) | .number' \
+          )
+          if [ -n "$EXISTING" ]; then
+            BODY_FILE="$GITHUB_WORKSPACE/clean-window-comment.md"
+            node scripts/startup-failure-patrol.mjs clean-window-body > "$BODY_FILE"
+            gh issue comment "$EXISTING" --repo "$REPOSITORY" --body-file "$BODY_FILE"
+            rm -f "$BODY_FILE"
+            echo "PATROL_ACTION=clean_window" >> "$GITHUB_ENV"
+          else
+            echo "No open burst tracker; nothing to resolve."
+            echo "PATROL_ACTION=none" >> "$GITHUB_ENV"
+          fi
+
+      - name: Write patrol outcome record
+        # Spec 8's outcome-record step, placed last with if: always()
+        # so it fires on every exit path. PATROL_STATUS keys on the
+        # list step's *outcome*, not its count: the count output alone
+        # cannot distinguish a clean window from a dead query, and
+        # keying on the count is exactly how a failed query reads as
+        # clean. The summary step exits 1 on query_error after
+        # emitting the record, so a dead query reds the job through
+        # this step even though the list step already red it.
+        if: always()
+        env:
+          REPOSITORY: ${{ github.repository }}
+          PATROL_STATUS: ${{ steps.list.outcome == 'success' && (steps.list.outputs.run_count == '0' && 'pass' || 'burst') || 'query_error' }}
+          RUN_COUNT: ${{ steps.list.outputs.run_count || 'unknown' }}
+          PATROL_ACTION: ${{ env.PATROL_ACTION || 'unknown' }}
+        run: node scripts/startup-failure-patrol.mjs patrol-summary

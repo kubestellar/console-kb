@@ -591,7 +591,7 @@ the calling step instead of filing an empty body), covered by
 workflow half - a step filing or commenting on one deduplicated
 open issue titled with the `Catalog freshness:` prefix, labeled
 `kind/bug,lifecycle/frozen` so `stale.yml` cannot auto-close an
-unresolved rot tracker - is not yet invoked by any workflow; that edit
+unresolved rot tracker - has no workflow invoking it yet; that edit
 needs a workflows-capable lane or a maintainer, the hand-off shape the
 alert-canary's spec 5 and the patrol's spec 1 used before both landed
 2026-12-07. The exact filing-step YAML now lives in the incident-response
@@ -622,12 +622,13 @@ table; `PATROL_STATUS` keys on the list step's *outcome*, and
 `query_error` carries `run_count` as the literal `unknown` and exits
 1, so a dead query can never read as a clean window), covered by
 `scripts/__tests__/startup-failure-patrol.test.mjs` and registered in
-`render-ci-step-summary.mjs`'s KNOWN_EVENTS. The workflow half - the
-clean-window comment step and the final `if: always()` outcome-record
-step - is not yet invoked by any workflow; that edit needs a
-workflows-capable lane or a maintainer, the same hand-off shape the
-tier-body filing step above uses. The exact step YAML lives in the
-incident-response runbook's Prevention section, spec 8.
+`render-ci-step-summary.mjs`'s KNOWN_EVENTS. The workflow half has
+landed: `.github/workflows/startup-failure-patrol.yml` now carries
+the clean-window comment step (gated on `run_count == '0'`, with the
+dedup check widened to run on a clean window too) and the final
+`if: always()` outcome-record step, the exact step YAML the
+incident-response runbook's Prevention section spec 8 carried; the
+spec home stays as the record of what landed.
 
 The section 2 "fifth known exception" above (`mission-content-validation.yml`
 never validating `runbooks/**` on PRs, despite triggering on it) also
