@@ -591,7 +591,8 @@ the calling step instead of filing an empty body), covered by
 workflow half - a step filing or commenting on one deduplicated
 open issue titled with the `Catalog freshness:` prefix, labeled
 `kind/bug,lifecycle/frozen` so `stale.yml` cannot auto-close an
-unresolved rot tracker - has no workflow invoking it yet; that edit
+unresolved rot tracker - is, like the patrol's two modes before they
+were wired, not yet invoked by any workflow; that edit
 needs a workflows-capable lane or a maintainer, the hand-off shape the
 alert-canary's spec 5 and the patrol's spec 1 used before both landed
 2026-12-07. The exact filing-step YAML now lives in the incident-response
