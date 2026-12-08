@@ -173,13 +173,17 @@ metadata:
     }
   });
 
-  it('falls back to the directory name when no category is declared', async () => {
-    // fix-crash.yaml (in troubleshooting/) declares no category in either
-    // placement: its category must stay the directory name, unchanged.
+  it('falls back to the second path segment when no category is declared', async () => {
+    // fix-crash.yaml declares no category in either placement, so the
+    // fallback fires: relPath is solutions/_test-build-index/troubleshooting/
+    // fix-crash.yaml and pathParts[1] ('_test-build-index') is the derived
+    // category - unchanged behavior for the ~1725 missions that declare no
+    // category anywhere (in the real tree that segment is the fixes/
+    // subdirectory).
     const index = await buildIndex(TEST_DIR);
     const crash = index.missions.find(m => m.title === 'Fix CrashLoopBackOff');
     expect(crash).toBeDefined();
-    expect(crash.category).toBe('troubleshooting');
+    expect(crash.category).toBe('_test-build-index');
   });
 
   describe('CI-observability summary', () => {

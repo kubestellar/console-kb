@@ -43,7 +43,7 @@ The console-side field definitions (which event answers which adoption-metrics r
 the community-vs-generated author split this repo can compute locally from
 `fixes/index.json`'s `author` fields, excluding the automation and placeholder
 identities that are not external contributors (#4087): 18 community-authored missions from 3 authors,
-9 owner-authored under a partner project's name, against 1,703 generated ones, ~1% community content) are mapped in
+9 owner-authored under a partner project's name, against 1,705 generated ones, ~1% community content) are mapped in
 [kubestellar/console#25218](https://github.com/kubestellar/console/pull/25218)'s
 `docs/ADOPTION-METRICS.md` update. A doc-drift test pins this section's claims to the
 files that carry them (`scripts/__tests__/slo-ga4-adoption-signals-drift.test.mjs`).
