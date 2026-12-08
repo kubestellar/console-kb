@@ -60,9 +60,11 @@ const EMITTER_MODULE = 'web/src/lib/analytics-events/missions.ts'
 // the split is only consistent with docs/slo.md prose inside a pull_request,
 // where both files come from the same tree and a human can refresh the doc in
 // the same change. Community count and author set still pin on every event:
-// only human PRs can move them (automation authors every mission it ingests
-// as 'KubeStellar Bot'). Mirrors shouldEnforceOrphanIndexCheck() in
-// runbook-catalog-invariants.test.mjs (#3980).
+// only human PRs can move them, and any automation identity that files a
+// mission under a new name must be added to AUTOMATION_AUTHOR_SET below or
+// the community side inflates by exactly that mission (#4087). Mirrors
+// shouldEnforceOrphanIndexCheck() in runbook-catalog-invariants.test.mjs
+// (#3980).
 function shouldPinGeneratedCount (githubEventName) {
   return githubEventName !== 'push' && githubEventName !== 'schedule'
 }
@@ -70,6 +72,32 @@ function shouldPinGeneratedCount (githubEventName) {
 // build-index.mjs's default author for files without one; the generated
 // missions all carry it. Mirrors the default in scripts/build-index.mjs.
 const GENERATED_AUTHOR_DEFAULT = 'KubeStellar Bot'
+
+// Author-field identities that are automation or placeholder labels, not
+// external contributors (#4087). The author-field split alone counts these
+// as community, which inflated the community share to 34 missions from 8
+// authors while git history verifies 18 of those as human-authored (the
+// llm-d 9 are owner-authored under the partner project's name; kubestellar-hive
+// is hive automation; the KubeStellar * labels are placeholders on
+// automation-merged or owner-relabeled content). The community count slo.md
+// quotes excludes this set; the llm-d partner set is broken out separately
+// so the funnel story keeps the number visible rather than silently
+// dropping it. Add any new automation identity here the moment it files a
+// mission, or the community side silently inflates again.
+const AUTOMATION_AUTHOR_SET = new Set([
+  GENERATED_AUTHOR_DEFAULT,
+  'kubestellar-hive',
+  'kubestellar-hive[bot]',
+  'hivecommons-hive[bot]',
+  'KubeStellar Console',
+  'KubeStellar Admin',
+  'KubeStellar Community',
+])
+
+// Owner-authored missions published under a partner project's name (#4087's
+// separate bucket): neither generated nor community in the external-
+// contributor sense, and counted apart from both.
+const PARTNER_NAMED_AUTHORS = new Set(['llm-d'])
 
 function readIndexMissions() {
   const index = JSON.parse(readFileSync(INDEX, 'utf-8'))
@@ -119,22 +147,29 @@ describe('docs/slo.md GA4 adoption-signals section drift guards', () => {
 
   it('quotes the community-vs-generated author split computed from fixes/index.json', () => {
     const missions = readIndexMissions()
-    const generated = missions.filter(
-      (m) => (m.author ?? GENERATED_AUTHOR_DEFAULT) === GENERATED_AUTHOR_DEFAULT,
+    const authorOf = (m) => m.author ?? GENERATED_AUTHOR_DEFAULT
+    const generated = missions.filter((m) => authorOf(m) === GENERATED_AUTHOR_DEFAULT).length
+    const community = missions.filter(
+      (m) => !AUTOMATION_AUTHOR_SET.has(authorOf(m)) && !PARTNER_NAMED_AUTHORS.has(authorOf(m)),
     ).length
-    const community = missions.length - generated
     const communityAuthors = new Set(
       missions
-        .filter((m) => (m.author ?? GENERATED_AUTHOR_DEFAULT) !== GENERATED_AUTHOR_DEFAULT)
+        .filter((m) => !AUTOMATION_AUTHOR_SET.has(authorOf(m)) && !PARTNER_NAMED_AUTHORS.has(authorOf(m)))
         .map((m) => m.author),
     )
+    const partnerNamed = missions.filter((m) => PARTNER_NAMED_AUTHORS.has(authorOf(m))).length
 
     // slo.md quotes the split as two numbers and an author count, with
     // thousands separators on the generated count. If the index changed
     // since the doc was written, this fails and the doc's counts need a
-    // refresh.
+    // refresh. The community side excludes the automation and placeholder
+    // identities in AUTOMATION_AUTHOR_SET (#4087); the partner-named bucket
+    // is quoted separately rather than folded into either side.
     const withSeparator = (n) => n.toLocaleString('en-US')
     expect(slo).toContain(`${community} community-authored missions from ${communityAuthors.size} authors`)
+    if (partnerNamed > 0) {
+      expect(slo).toContain(`${partnerNamed} owner-authored under a partner project's name`)
+    }
     if (shouldPinGeneratedCount(process.env.GITHUB_EVENT_NAME)) {
       expect(slo).toContain(`${withSeparator(generated)} generated ones`)
     }
