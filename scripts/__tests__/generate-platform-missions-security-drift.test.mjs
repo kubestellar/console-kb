@@ -78,11 +78,23 @@ describe('generate-platform-missions.mjs — LLM proxy endpoint (console-kb#3702
     }
   })
 
-  it('main() fails loudly on missing proxy config before processing any platform', () => {
-    const body = functionBody(SOURCE, 'async function main()')
-    const gate = body.indexOf('requireLlmProxyConfig(log)')
-    expect(gate, 'requireLlmProxyConfig(log) must be called in main()').toBeGreaterThan(-1)
-    expect(gate).toBeLessThan(body.indexOf('for (const platform of platforms)'))
+  it('runGeneration() fails loudly on missing proxy config before processing any platform', () => {
+    // The gate moved from main() into the runGeneration() seam (#4083,
+    // same move the install generator made in #4058): main() now only
+    // maps the seam's return code to process.exitCode, so the proxy
+    // gate lives at the top of runGeneration(). The log target is the
+    // injected `logger`, which defaults to the module-level `log`.
+    // functionBody's brace walk cannot anchor on runGeneration's header
+    // (the destructuring parameter list's closing brace ends the walk)
+    // nor on the banner line (the next { belongs to a template literal),
+    // so slice the source from the seam header to the next top-level
+    // function and search that region.
+    const seamStart = SOURCE.indexOf('export async function runGeneration(')
+    expect(seamStart).toBeGreaterThan(-1)
+    const body = SOURCE.slice(seamStart, SOURCE.indexOf('\nasync function main()'))
+    const gate = body.indexOf('requireLlmProxyConfig(logger)')
+    expect(gate, 'requireLlmProxyConfig(logger) must be called in runGeneration()').toBeGreaterThan(-1)
+    expect(gate).toBeLessThan(body.indexOf('for (const platform of platformList)'))
   })
 
   it('synthesizePlatformMission reads the proxy config per call and rethrows non-JSON responses', () => {
