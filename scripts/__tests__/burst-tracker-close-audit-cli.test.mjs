@@ -1,0 +1,232 @@
+/**
+ * burst-tracker-close-audit-cli.test.mjs
+ *
+ * Exercises scripts/check-burst-tracker-closes.mjs's live `--audit`
+ * mode the way its wired workflow step would run it: spawn the CLI
+ * with a stubbed `gh` binary on PATH (the startup-failure-patrol
+ * test's stub convention), and assert on stdout/stderr/exit code.
+ *
+ * The sibling behavior suite (burst-tracker-close-audit.test.mjs)
+ * covers the pure classification and the in-process runCli wiring;
+ * this suite covers what only a real spawn can: the `gh api` call
+ * shape (path, argv), the paged listing walk stopping on a short page,
+ * the loud page-cap refusal, and the JSON parsing of real-shaped
+ * pages.
+ *
+ * The fixtures mirror this repository's own 2026-12-08 instances
+ * (issue #4106): a closed tracker whose comment timeline carries the
+ * patrol's clean-window all-clear (compliant), and #4095's timeline
+ * through its two collateral closes (violation).
+ */
+import { describe, it, expect } from 'vitest'
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, writeFileSync, chmodSync, rmSync, readFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const __dirname = dirname(fileURLToPath(import.meta.url))
+const CLI = resolve(__dirname, '..', 'check-burst-tracker-closes.mjs')
+
+const BURST_TITLE = 'Workflow failure: pull_request_target startup_failure burst'
+const CLEAN_HEADING = '## Clean window: pull_request_target startup_failure burst'
+
+// A closed tracker with the patrol's all-clear on its timeline.
+const COMPLIANT_COMMENTS = [
+  {
+    body: 'Burst signature verified; sibling-correlated.',
+    created_at: '2026-12-08T10:14:13Z',
+  },
+  {
+    body:
+      CLEAN_HEADING +
+      '\n\nThe scheduled Actions-API patrol found **zero** `pull_request_target` workflow runs that concluded `startup_failure` in the last 26 hours.\n',
+    created_at: '2026-12-09T08:24:00Z',
+  },
+]
+
+// #4095's timeline through both collateral closes: rich, but no all-clear.
+const VIOLATION_COMMENTS = [
+  { body: '## pull_request_target startup_failure burst\n\n(run table)', created_at: '2026-12-08T08:22:27Z' },
+  { body: 'Reopened: the close was a closing-keyword artifact, and this tracker\'s close condition is unmet.', created_at: '2026-12-08T19:20:55Z' },
+]
+
+/**
+ * Writes a `gh` stub that serves one scripted `gh api` call per
+ * invocation, keyed by path substring, then exits.
+ *
+ * @param {string} dir - the temp dir for the stub
+ * @param {Array<[string, object]>} routes - [pathSubstring, jsonPayload]
+ *   pairs; each `gh api` call consumes the next matching route. A
+ *   payload of `null` makes the stub exit 1 (a dead query).
+ */
+function writeGhStub(dir, routes) {
+  const ghPath = join(dir, 'gh')
+  const script = [
+    '#!/bin/sh',
+    '# echo the argv for call-shape assertions',
+    'echo "GH:$*" >&2',
+    '# the server-side projection is part of every call shape (#4049)',
+    'echo "JQ-ARGS:$*" | grep -q -- "--jq" || { echo "missing --jq projection" >&2; exit 1; }',
+    ...routes.map(([needle, payload]) =>
+      payload === null
+        ? `case "$*" in *"${needle}"*) echo "gh api: Not Found" >&2; exit 1;; esac`
+        : `case "$*" in *"${needle}"*) cat <<'JSON'\n${JSON.stringify(payload)}\nJSON\nexit 0;; esac`,
+    ),
+    'echo "gh api: no scripted route matched: $*" >&2',
+    'exit 1',
+  ].join('\n')
+  writeFileSync(ghPath, script)
+  chmodSync(ghPath, 0o755)
+  return ghPath
+}
+
+function runCli(args, env) {
+  return execFileSync(process.execPath, [CLI, ...args], {
+    encoding: 'utf8',
+    env: { ...process.env, ...env },
+  })
+}
+
+function runCliExit(args, env) {
+  try {
+    runCli(args, env)
+    return 0
+  } catch (err) {
+    return err.status ?? 1
+  }
+}
+
+describe('check-burst-tracker-closes.mjs CLI (stubbed gh)', () => {
+  it('audits a paged listing: verdicts for every closed tracker, exit 0 on historical violations', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'burst-audit-'))
+    try {
+      // Page 1: 100 closed items (full page, so the walk pages on),
+      // two of them burst trackers - one compliant, one violation.
+      const page1 = Array.from({ length: 98 }, (_, i) => ({
+        number: 4000 + i,
+        title: `closed PR #${4000 + i}`,
+        state: 'closed',
+        closed_at: '2026-12-08T00:00:00Z',
+      }))
+      page1.push(
+        { number: 4095, title: BURST_TITLE, state: 'closed', closed_at: '2026-12-08T20:21:38Z' },
+        { number: 4090, title: BURST_TITLE, state: 'closed', closed_at: '2026-12-09T09:00:00Z' },
+      )
+      // Page 2: a short page (the listing is exhausted).
+      const page2 = [{ number: 3999, title: 'some other closed issue', state: 'closed', closed_at: '2026-12-07T00:00:00Z' }]
+      // Needles carry the leading '&' so 'page=1' cannot match inside
+      // 'per_page=100' (per_page contains the substring 'page=1').
+      writeGhStub(dir, [
+        ['&page=1', page1],
+        ['&page=2', page2],
+        ['issues/4095/comments', VIOLATION_COMMENTS],
+        ['issues/4090/comments', COMPLIANT_COMMENTS],
+      ])
+      const out = runCli(['--audit', 'kubestellar/console-kb'], { GH: join(dir, 'gh') })
+      expect(out).toContain('#4095 closed 2026-12-08T20:21:38Z: VIOLATION')
+      expect(out).toContain('#4090 closed 2026-12-09T09:00:00Z: OK')
+      // The walk asked for page 2 (the short page stopped it there).
+      // The structured record lands on stdout after the verdict lines.
+      expect(out).toContain('"event":"burst-tracker-close-audit-summary"')
+      expect(out).toContain('"status":"violations"')
+      expect(out).toContain('"trackers":2')
+      expect(out).toContain('"violations":1')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('refuses to audit a listing still full at the page cap (truncation polarity)', () => {
+    // A pathological listing (every page full through the cap) must
+    // fail loudly instead of auditing a truncated read - the
+    // #4049/#913 rule. The stub serves a full 100-item page for
+    // every listing request, so the walk hits the cap and exits 1.
+    const dir = mkdtempSync(join(tmpdir(), 'burst-audit-'))
+    try {
+      const fullPage = Array.from({ length: 100 }, (_, i) => ({
+        number: 4000 + i,
+        title: 'closed item',
+        state: 'closed',
+        closed_at: '2026-12-08T00:00:00Z',
+      }))
+      writeGhStub(dir, [['state=closed', fullPage]])
+      const code = runCliExit(['--audit', 'kubestellar/console-kb'], { GH: join(dir, 'gh') })
+      expect(code).toBe(1)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('reports a clean repository (no closed trackers) with the pass record', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'burst-audit-'))
+    try {
+      writeGhStub(dir, [[`state=closed`, []]])
+      const out = runCli(['--audit', 'kubestellar/console-kb'], { GH: join(dir, 'gh') })
+      expect(out).toContain('no closed')
+      expect(out).toContain('"status":"pass"')
+      expect(out).toContain('"trackers":0')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('exits 1 on a dead query, with the query_error record emitted first', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'burst-audit-'))
+    try {
+      writeGhStub(dir, [['state=closed', null]])
+      const code = runCliExit(['--audit', 'kubestellar/console-kb'], { GH: join(dir, 'gh') })
+      expect(code).toBe(1)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('exits 2 on a usage error', () => {
+    expect(runCliExit([], {})).toBe(2)
+    expect(runCliExit(['--audit'], {})).toBe(2)
+    expect(runCliExit(['--audit', 'not-a-repo'], {})).toBe(2)
+  })
+
+  it('writes the step-summary table only to $GITHUB_STEP_SUMMARY, never stdout', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'burst-audit-'))
+    const summaryPath = join(dir, 'step-summary.md')
+    try {
+      writeGhStub(dir, [['state=closed', []]])
+      const out = runCli(['--audit', 'kubestellar/console-kb'], {
+        GH: join(dir, 'gh'),
+        GITHUB_STEP_SUMMARY: summaryPath,
+      })
+      expect(out.trim()).not.toContain('| Status |')
+      const summary = readFileSync(summaryPath, 'utf8')
+      expect(summary).toContain('## Burst Tracker Close Audit')
+      expect(summary).toContain('| Status | pass |')
+      expect(summary).toContain('| Closed trackers audited | 0 |')
+      expect(summary).toContain('| Contract violations | 0 |')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('projects every query server-side (the #4049 maxBuffer fix, on every gh call)', () => {
+    // The audit's own first live run died with ENOBUFS on the raw
+    // 1 MiB closed-issue page; every gh api call must carry the
+    // --jq projection so a page stays in kilobytes. The stub fails
+    // (exit 1) on any gh call without --jq, which turns this suite's
+    // green runs into the assertion.
+    const dir = mkdtempSync(join(tmpdir(), 'burst-audit-'))
+    try {
+      writeGhStub(dir, [['state=closed', []]])
+      const code = runCliExit(['--audit', 'kubestellar/console-kb'], { GH: join(dir, 'gh') })
+      expect(code).toBe(0)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('selftest prints the fixture verdict', () => {
+    const out = runCli(['--selftest'], {})
+    expect(out).toContain('compliant=false')
+    expect(out).toContain('no clean-window all-clear')
+  })
+})

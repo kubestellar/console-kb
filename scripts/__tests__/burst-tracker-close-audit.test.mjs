@@ -1,0 +1,381 @@
+/**
+ * burst-tracker-close-audit.test.mjs
+ *
+ * Unit tests for scripts/lib/burst-tracker-close-audit.mjs and the
+ * runCli wiring of scripts/check-burst-tracker-closes.mjs - the
+ * post-hoc observer of the burst-tracking issue's close condition
+ * (issue #4106, ported from kubestellar/homebrew-tap's
+ * scripts/check_burst_tracker_closes.py, the tap's #897/#913 lineage).
+ *
+ * Red-first verified against this repository's own 2026-12-08
+ * instances: with the classification logic removed, every compliance
+ * assertion below fails. The fixtures mirror the real timelines of
+ * #4095 (comment bodies paraphrased; the timestamps, close times and
+ * the heading shape are the contract being tested):
+ *
+ *   - the keyword-closed shape (PR #4096's relay-rewritten `Fixes`
+ *     closed #4095 at 14:07:18Z; comments present, no all-clear);
+ *   - the connection-closed shape (PR #4104's keywordless close at
+ *     20:21:38Z rode the association sweep's `connected` event; the
+ *     head cited the tracker with `Refs` only);
+ *   - the compliant shape (the patrol's clean-window-body all-clear,
+ *     then a maintainer closes with that comment as the evidence);
+ *   - the reopen-comment shape (prose describing the close condition -
+ *     what every collateral close produced - which must NOT count).
+ *
+ * The runCli tests drive the wiring in-process with an injectable
+ * `audit` seam and a captured stdout (the runCli convention of the
+ * sibling gate scripts, issue #3398 class: v8 does not attribute
+ * subprocess coverage back to the parent).
+ */
+import { describe, it, expect } from 'vitest'
+import {
+  BURST_TRACKER_TITLE,
+  CLEAN_WINDOW_HEADING,
+  LISTING_PAGE_SIZE,
+  LISTING_PAGE_CAP,
+  COMMENTS_PAGE_SIZE,
+  classifyClose,
+  buildIssuesPath,
+  buildCommentsPath,
+  hasMoreListingPages,
+  listingHitPageCap,
+  selectBurstTrackers,
+  buildAuditSummaryRecord,
+  auditStatus,
+  AUDIT_SUMMARY_ROWS,
+} from '../lib/burst-tracker-close-audit.mjs'
+import { runCli } from '../check-burst-tracker-closes.mjs'
+
+// The all-clear comment the patrol's clean-window-body mode renders
+// (heading + the first detail rows; classifyClose pins only the heading).
+const ALL_CLEAR_BODY =
+  '## Clean window: pull_request_target startup_failure burst\n\n' +
+  'The scheduled Actions-API patrol found **zero** `pull_request_target` ' +
+  'workflow runs that concluded `startup_failure` in the last 26 hours.\n'
+
+// The #4095 shape through both collateral closes: patrol table,
+// triage, reopen rationale, stage notes - no all-clear anywhere.
+const NO_ALL_CLEAR_TIMELINE = [
+  { body: '## pull_request_target startup_failure burst\n\n(the patrol\'s opening run table)', created_at: '2026-12-08T08:22:27Z' },
+  { body: 'Burst signature verified; sibling-correlated; no repo-local cause exists to fix.', created_at: '2026-12-08T10:14:13Z' },
+  { body: 'Reopened: the close at 14:07:18Z was a closing-keyword artifact, and this tracker\'s close condition is unmet.', created_at: '2026-12-08T19:20:55Z' },
+  { body: 'Stage note on the stage/040-covered-by-pr label: if the PR\'s merge closes this tracker, reopen it.', created_at: '2026-12-08T20:12:59Z' },
+]
+
+// The compliant shape: the patrol posted its all-clear, then a
+// maintainer closed the issue with that comment as the evidence.
+const ALL_CLEAR_TIMELINE = [
+  { body: 'classification comment', created_at: '2026-12-08T08:30:00Z' },
+  { body: ALL_CLEAR_BODY, created_at: '2026-12-09T08:24:00Z' },
+]
+
+describe('constants', () => {
+  it('pins the tracker title to the patrol\'s dedup key', () => {
+    expect(BURST_TRACKER_TITLE).toBe('Workflow failure: pull_request_target startup_failure burst')
+  })
+
+  it('pins the all-clear heading to the clean-window-body mode\'s first line', () => {
+    // The heading is the only evidence the contract accepts, so it
+    // must stay byte-identical to renderCleanWindowBody's first line
+    // (lib/startup-failure-patrol.mjs); a drifted heading here would
+    // make every compliant close read as a violation.
+    expect(CLEAN_WINDOW_HEADING).toBe('## Clean window: pull_request_target startup_failure burst')
+  })
+
+  it('keeps the listing page size and the walk cap at the tap-mirrored values', () => {
+    expect(LISTING_PAGE_SIZE).toBe(100)
+    // The cap is a page count (50 pages = 5,000 closed items), not an
+    // item count; it must stay well above the listing volume (the tap
+    // crossed 900 closed items in December 2026) while bounding the walk.
+    expect(LISTING_PAGE_CAP).toBe(50)
+    expect(COMMENTS_PAGE_SIZE).toBe(100)
+  })
+})
+
+describe('classifyClose', () => {
+  it('a keyword-closed tracker with no all-clear is a violation', () => {
+    // PR #4096's relay-rewritten Fixes keyword closed #4095 at
+    // 14:07:18Z with the burst verifiably live. Whatever closed it,
+    // the missing all-clear is the violation.
+    const verdict = classifyClose(NO_ALL_CLEAR_TIMELINE, '2026-12-08T14:07:18Z')
+    expect(verdict.compliant).toBe(false)
+    expect(verdict.reason).toContain('no clean-window all-clear')
+    expect(verdict.reason).toContain('2026-12-08T14:07:18Z')
+  })
+
+  it('a keywordless connection-closed tracker is the same violation', () => {
+    // PR #4104's close at 20:21:38Z arrived through the association
+    // sweep's connected event, with no closing keyword anywhere. The
+    // audit must catch it the same way: it classifies the close, not
+    // the mechanism.
+    const verdict = classifyClose(NO_ALL_CLEAR_TIMELINE, '2026-12-08T20:21:38Z')
+    expect(verdict.compliant).toBe(false)
+    expect(verdict.reason).toContain('20:21:38Z')
+  })
+
+  it('a close with the patrol\'s all-clear on the timeline is compliant', () => {
+    const verdict = classifyClose(ALL_CLEAR_TIMELINE, '2026-12-09T09:00:00Z')
+    expect(verdict.compliant).toBe(true)
+    expect(verdict.reason).toContain('all-clear present')
+  })
+
+  it('the all-clear counts regardless of which second it landed in', () => {
+    // The runbook's contract is "close WITH that comment as the
+    // evidence"; the all-clear is judged present, not time-ordered
+    // against the close (the tap's ruling, kept identical so the two
+    // audits cannot disagree on a shared timeline).
+    const verdict = classifyClose(ALL_CLEAR_TIMELINE, '2026-12-09T08:00:00Z')
+    expect(verdict.compliant).toBe(true)
+  })
+
+  it('an open tracker is not judged', () => {
+    const verdict = classifyClose(NO_ALL_CLEAR_TIMELINE, null, 'open')
+    expect(verdict.compliant).toBe(true)
+    expect(verdict.reason).toContain('open')
+  })
+
+  it('prose describing the close condition does not count as the all-clear', () => {
+    // Every reopen comment on #4095 described the close condition in
+    // prose; only the patrol's rendered clean-window-body heading
+    // counts, so prose cannot satisfy the contract.
+    const proseTimeline = [
+      {
+        body:
+          'Reopened: the close condition is unmet. What closes it: the burst clears AND a patrol window reports a clean pass.',
+        created_at: '2026-12-08T19:20:55Z',
+      },
+    ]
+    const verdict = classifyClose(proseTimeline, '2026-12-08T19:21:00Z')
+    expect(verdict.compliant).toBe(false)
+  })
+
+  it('an all-clear heading after leading whitespace still counts', () => {
+    // A comment body with a leading blank line or spaces still
+    // carries the rendered heading; the trim tolerates re-paste
+    // artifacts without letting other prefixes through.
+    const verdict = classifyClose(
+      [{ body: '\n  ' + ALL_CLEAR_BODY, created_at: '2026-12-09T08:24:00Z' }],
+      '2026-12-09T09:00:00Z',
+    )
+    expect(verdict.compliant).toBe(true)
+  })
+
+  it('a heading embedded mid-comment does not count', () => {
+    // The heading must start the comment (after whitespace); a
+    // quoted or embedded mention is not the patrol's comment.
+    const verdict = classifyClose(
+      [{ body: 'context before\n' + ALL_CLEAR_BODY, created_at: '2026-12-09T08:24:00Z' }],
+      '2026-12-09T09:00:00Z',
+    )
+    expect(verdict.compliant).toBe(false)
+  })
+
+  it('an empty timeline closed is a violation with an honest unknown-time read', () => {
+    const verdict = classifyClose([], null)
+    expect(verdict.compliant).toBe(false)
+    expect(verdict.reason).toContain('unknown time')
+  })
+
+  it('tolerates a null comments array without crashing', () => {
+    const verdict = classifyClose(null, '2026-12-08T20:21:38Z')
+    expect(verdict.compliant).toBe(false)
+  })
+})
+
+describe('query shaping', () => {
+  it('builds the closed-issue listing path with state, page size and page', () => {
+    expect(buildIssuesPath('kubestellar/console-kb', 1)).toBe(
+      'repos/kubestellar/console-kb/issues?state=closed&per_page=100&page=1',
+    )
+    expect(buildIssuesPath('a/b', 3)).toContain('page=3')
+  })
+
+  it('builds the per-tracker comments path', () => {
+    expect(buildCommentsPath('kubestellar/console-kb', 4095)).toBe(
+      'repos/kubestellar/console-kb/issues/4095/comments?per_page=100',
+    )
+  })
+
+  it('pages only while a listing page is full', () => {
+    expect(hasMoreListingPages(100)).toBe(true)
+    expect(hasMoreListingPages(99)).toBe(false)
+    expect(hasMoreListingPages(0)).toBe(false)
+  })
+
+  it('flags the page cap exactly at the cap', () => {
+    expect(listingHitPageCap(LISTING_PAGE_CAP)).toBe(true)
+    expect(listingHitPageCap(LISTING_PAGE_CAP - 1)).toBe(false)
+  })
+})
+
+describe('selectBurstTrackers', () => {
+  it('keeps only exact-title closed issues from the mixed listing', () => {
+    // The listing carries every closed issue AND closed PR; the exact
+    // title is the key (the patrol's own dedup key).
+    const page = [
+      { number: 4104, title: 'docs(runbooks): record the first patrol and canary runs', state: 'closed', closed_at: '2026-12-08T20:21:36Z' },
+      { number: 4095, title: BURST_TRACKER_TITLE, state: 'closed', closed_at: '2026-12-08T20:21:38Z' },
+      { number: 4094, title: 'Workflow failure: Startup Failure Patrol', state: 'closed', closed_at: '2026-12-07T03:00:00Z' },
+      { number: 4090, title: 'Workflow failure: pull_request_target startup_failure burst (Dec 7)', state: 'closed', closed_at: '2026-12-07T11:23:15Z' },
+    ]
+    const trackers = selectBurstTrackers(page)
+    expect(trackers).toHaveLength(1)
+    expect(trackers[0].number).toBe(4095)
+    expect(trackers[0].closed_at).toBe('2026-12-08T20:21:38Z')
+  })
+
+  it('returns [] for a non-array page', () => {
+    expect(selectBurstTrackers(null)).toEqual([])
+    expect(selectBurstTrackers(undefined)).toEqual([])
+  })
+})
+
+describe('summary record', () => {
+  it('classifies violations as the detected state, not an audit failure', () => {
+    expect(auditStatus(0)).toBe('pass')
+    expect(auditStatus(3)).toBe('violations')
+  })
+
+  it('builds the bounded record with the warn level on violations', () => {
+    expect(buildAuditSummaryRecord({ status: 'violations', trackers: 2, violations: 1 })).toEqual({
+      level: 'warn',
+      status: 'violations',
+      trackers: 2,
+      violations: 1,
+    })
+  })
+
+  it('keeps query_error at the error level', () => {
+    expect(buildAuditSummaryRecord({ status: 'query_error', trackers: 0, violations: 0 }).level).toBe('error')
+  })
+
+  it('carries the table rows in record-key order', () => {
+    expect(AUDIT_SUMMARY_ROWS).toEqual([
+      ['status', 'Status'],
+      ['trackers', 'Closed trackers audited'],
+      ['violations', 'Contract violations'],
+    ])
+  })
+})
+
+describe('runCli wiring', () => {
+  /** Captures writes into a string. */
+  function capture() {
+    const chunks = []
+    return {
+      stdout: { write: s => chunks.push(s) },
+      stderr: { write: s => chunks.push(s) },
+      text: () => chunks.join(''),
+    }
+  }
+
+  /** A summary-capturing logger stub. */
+  function loggerStub() {
+    const lines = []
+    return {
+      lines,
+      summary: (event, fields) => lines.push(JSON.stringify({ event, ...fields })),
+    }
+  }
+
+  const COMPLIANT_AUDIT = () => [
+    { number: 4090, closed_at: '2026-12-07T11:23:15Z', compliant: false, reason: 'closed at 2026-12-07T11:23:15Z with no clean-window all-clear comment on its timeline' },
+    { number: 4091, closed_at: '2026-12-09T09:00:00Z', compliant: true, reason: 'clean-window all-clear present on the timeline' },
+  ]
+
+  it('prints one verdict line per closed tracker and exits 0 with historical violations', () => {
+    // The tap's ruling, kept identical: historical violations are
+    // recorded facts, not gate regressions; only a failed query exits 1.
+    const out = capture()
+    const code = runCli({ argv: ['--audit', 'kubestellar/console-kb'], env: {}, stdout: out.stdout, stderr: out.stderr, audit: COMPLIANT_AUDIT })
+    expect(code).toBe(0)
+    expect(out.text()).toContain('#4090 closed 2026-12-07T11:23:15Z: VIOLATION')
+    expect(out.text()).toContain('#4091 closed 2026-12-09T09:00:00Z: OK')
+  })
+
+  it('emits the structured summary record with the violations status', () => {
+    const out = capture()
+    const logger = loggerStub()
+    runCli({
+      argv: ['--audit', 'kubestellar/console-kb'],
+      env: {},
+      stdout: out.stdout,
+      stderr: out.stderr,
+      logger,
+      audit: COMPLIANT_AUDIT,
+    })
+    expect(logger.lines[0]).toBe(
+      '{"event":"burst-tracker-close-audit-summary","level":"warn","status":"violations","trackers":2,"violations":1}',
+    )
+  })
+
+  it('writes the step-summary table only when GITHUB_STEP_SUMMARY is set', () => {
+    const out = capture()
+    const appended = []
+    runCli({
+      argv: ['--audit', 'kubestellar/console-kb'],
+      env: { GITHUB_STEP_SUMMARY: '/tmp/summary.md' },
+      stdout: out.stdout,
+      stderr: out.stderr,
+      logger: loggerStub(),
+      appendFile: (p, c) => appended.push([p, c]),
+      audit: () => [],
+    })
+    expect(appended).toHaveLength(1)
+    expect(appended[0][1]).toContain('## Burst Tracker Close Audit')
+    expect(appended[0][1]).toContain('| Status | pass |')
+    expect(appended[0][1]).toContain('| Closed trackers audited | 0 |')
+
+    const out2 = capture()
+    const appended2 = []
+    runCli({
+      argv: ['--audit', 'kubestellar/console-kb'],
+      env: {},
+      stdout: out2.stdout,
+      stderr: out2.stderr,
+      logger: loggerStub(),
+      appendFile: (p, c) => appended2.push([p, c]),
+      audit: () => [],
+    })
+    expect(appended2).toHaveLength(0)
+    expect(out2.text()).toContain('no closed')
+  })
+
+  it('exits 1 and records query_error when the audit query fails', () => {
+    // A dead query must never read as a clean audit: the record is
+    // emitted first (level error, status query_error), then the exit
+    // carries it.
+    const out = capture()
+    const logger = loggerStub()
+    const code = runCli({
+      argv: ['--audit', 'kubestellar/console-kb'],
+      env: {},
+      stdout: out.stdout,
+      stderr: out.stderr,
+      logger,
+      audit: () => {
+        throw new Error('gh api repos/kubestellar/console-kb/issues failed (exit 1): not found')
+      },
+    })
+    expect(code).toBe(1)
+    expect(logger.lines[0]).toContain('"status":"query_error"')
+    expect(logger.lines[0]).toContain('"level":"error"')
+    expect(out.text()).toContain('query failed')
+  })
+
+  it('exits 2 on a missing mode or a malformed repository', () => {
+    const out = capture()
+    expect(runCli({ argv: [], env: {}, stdout: out.stdout, stderr: out.stderr })).toBe(2)
+    expect(runCli({ argv: ['--audit'], env: {}, stdout: out.stdout, stderr: out.stderr })).toBe(2)
+    expect(runCli({ argv: ['--audit', 'not-a-repo'], env: {}, stdout: out.stdout, stderr: out.stderr })).toBe(2)
+    expect(out.text()).toContain('expected --audit')
+  })
+
+  it('selftest prints the fixture verdict and exits 0', () => {
+    const out = capture()
+    const code = runCli({ argv: ['--selftest'], env: {}, stdout: out.stdout, stderr: out.stderr })
+    expect(code).toBe(0)
+    expect(out.text()).toContain('compliant=false')
+  })
+})

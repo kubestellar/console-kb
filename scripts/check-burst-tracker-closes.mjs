@@ -1,0 +1,269 @@
+#!/usr/bin/env node
+/**
+ * check-burst-tracker-closes.mjs
+ *
+ * CLI entry point for the burst-tracker close audit: the post-hoc
+ * observer of the burst-tracking issue's close condition
+ * (runbooks/incident-response-scheduled-workflow-failure.md's "Closing
+ * the loop" paragraph). The pure half lives in
+ * scripts/lib/burst-tracker-close-audit.mjs; this file holds the
+ * process plumbing, mirroring scripts/startup-failure-patrol.mjs's
+ * shape for the patrol workflow. Ported from
+ * kubestellar/homebrew-tap's scripts/check_burst_tracker_closes.py
+ * (issue #4106; the tap's #897/#913 lineage) to this repository's
+ * Node layout.
+ *
+ * Modes:
+ *   node scripts/check-burst-tracker-closes.mjs --audit <owner/name>
+ *     Live mode: walks the repository's closed-issue listing to its
+ *     end (paged, with a loud page cap so a truncated read can never
+ *     read as a clean audit - the #4049/#913 truncation polarity
+ *     rule), reads each closed burst tracker's comment timeline, and
+ *     prints one verdict line per closed tracker:
+ *     `burst-tracker close audit: #<n> closed <at>: OK|VIOLATION - <reason>`.
+ *     Prints `no closed ... issues found` when no tracker matches.
+ *     Historical violations are reported and exit 0 (recorded facts,
+ *     not gate regressions - the tap's ruling, kept identical); only a
+ *     failed query exits 1, so a dead query can never read as a clean
+ *     audit. Emits the `burst-tracker-close-audit-summary` structured
+ *     record plus the $GITHUB_STEP_SUMMARY table on every path.
+ *   node scripts/check-burst-tracker-closes.mjs --selftest
+ *     Prints the pure classification verdict for a built-in fixture
+ *     timeline (no network), so the contract is checkable in one
+ *     command from anywhere.
+ *
+ * Required env vars:
+ *   REPOSITORY      - e.g. "kubestellar/console-kb" (only when no
+ *                     --audit argument names the repository)
+ * Optional:
+ *   GH              - override the gh binary (used by tests)
+ *
+ * Exit status: 0 on a successful audit (clean or with historical
+ * violations), 1 on a failed query (a dead query must never read as a
+ * clean audit), 2 on a usage error (no mode given).
+ *
+ * Stdout-only structured output: no exporter, metrics backend, or
+ * off-box data flow is added. The query uses `gh api` with the same
+ * read-only REST shape the patrol's dedup path uses.
+ */
+import { execFileSync } from 'node:child_process'
+import { appendFileSync } from 'node:fs'
+import { createLogger } from './lib/logger.mjs'
+import { appendStepSummaryTable } from './lib/step-summary-table.mjs'
+import {
+  BURST_TRACKER_TITLE,
+  classifyClose,
+  buildIssuesPath,
+  buildCommentsPath,
+  hasMoreListingPages,
+  listingHitPageCap,
+  selectBurstTrackers,
+  buildAuditSummaryRecord,
+  auditStatus,
+  AUDIT_SUMMARY_ROWS,
+  LISTING_PAGE_CAP,
+  LISTING_PAGE_SIZE,
+  LISTING_JQ,
+  COMMENTS_JQ,
+  MAX_BUFFER_BYTES,
+} from './lib/burst-tracker-close-audit.mjs'
+
+const log = createLogger('check-burst-tracker-closes')
+
+/**
+ * Runs one read-only `gh api` query and parses its JSON output.
+ *
+ * Raises on a non-zero exit so the audit can fail loudly on a dead
+ * query instead of reporting an empty (clean) result - the same
+ * polarity rule the patrol's list-runs mode carries. `ghBin` and the
+ * child's stdio are injectable seams for tests (the exec-sites ledger
+ * convention: env-bounded repository, const-argv query paths).
+ *
+ * The query is projected server-side (`--jq`, the #4049 fix applied to
+ * the audit's own read): the raw closed-issue listing page in this
+ * repository is over 1 MiB for 100 items, past `execFileSync`'s 1 MiB
+ * default `maxBuffer`, which killed the audit's first live run with
+ * `spawnSync gh ENOBUFS` on page 1. The projection keeps each page in
+ * kilobytes; `maxBuffer` covers the degenerate projected case.
+ *
+ * @param {string} ghBin - the gh binary to run
+ * @param {string} path - the `gh api` path (no leading slash)
+ * @param {string} jq - the server-side projection for this query
+ * @returns {Array<object>} the parsed JSON array
+ */
+function ghApi(ghBin, path, jq) {
+  const out = execFileSync(ghBin, ['api', path, '--jq', jq], {
+    encoding: 'utf8',
+    maxBuffer: MAX_BUFFER_BYTES,
+    stdio: ['ignore', 'pipe', 'ignore'],
+  })
+  const text = out.trim()
+  if (text === '') return []
+  const parsed = JSON.parse(text)
+  return Array.isArray(parsed) ? parsed : [parsed]
+}
+
+/**
+ * Walks the closed-issue listing to its end and returns every closed
+ * burst tracker found, in listing order.
+ *
+ * The walk pages until a short page (the listing is exhausted) and
+ * fails loudly at the page cap on a full page, so a pathological
+ * listing cannot loop forever or audit a truncated read.
+ *
+ * @param {string} ghBin
+ * @param {string} repository
+ * @returns {Array<{number: number, closed_at: string|null, title: string, state: string}>}
+ */
+function listClosedTrackers(ghBin, repository) {
+  const trackers = []
+  for (let page = 1; page <= LISTING_PAGE_CAP; page += 1) {
+    const batch = ghApi(ghBin, buildIssuesPath(repository, page), LISTING_JQ)
+    trackers.push(...selectBurstTrackers(batch))
+    if (!hasMoreListingPages(batch.length)) break
+    if (listingHitPageCap(page)) {
+      throw new Error(
+        `closed-issue listing for ${repository} still full at page ${page} ` +
+        `(> ${(LISTING_PAGE_CAP - 1) * LISTING_PAGE_SIZE} items); refusing to audit a truncated read`,
+      )
+    }
+  }
+  return trackers
+}
+
+/**
+ * Audits one repository's closed burst trackers. Network reads only;
+ * nothing is written.
+ *
+ * @param {string} ghBin
+ * @param {string} repository
+ * @returns {Array<{number: number, closed_at: string|null, compliant: boolean, reason: string}>}
+ */
+function auditRepository(ghBin, repository) {
+  const trackers = listClosedTrackers(ghBin, repository)
+  const verdicts = []
+  for (const tracker of trackers) {
+    const comments = ghApi(ghBin, buildCommentsPath(repository, tracker.number), COMMENTS_JQ)
+    const verdict = classifyClose(
+      comments.map(c => ({ body: c.body ?? '', created_at: c.created_at })),
+      tracker.closed_at,
+      tracker.state,
+    )
+    verdicts.push({ number: tracker.number, closed_at: tracker.closed_at, ...verdict })
+  }
+  return verdicts
+}
+
+/**
+ * CLI entry, exported for in-process testing (the runCli convention of
+ * the sibling gate scripts: v8 does not attribute subprocess coverage
+ * back to the parent, so the exit-code wiring CI depends on is driven
+ * through this seam instead of a spawn).
+ *
+ * Returns a POSIX exit code instead of calling process.exit.
+ */
+export function runCli({
+  argv = process.argv.slice(2),
+  env = process.env,
+  stdout = process.stdout,
+  stderr = process.stderr,
+  appendFile = appendFileSync,
+  logger = log,
+  ghBin: ghBinOverride,
+  audit = auditRepository,
+} = {}) {
+  const ghBin = ghBinOverride || env.GH || 'gh'
+  const mode = argv[0]
+  if (mode === '--selftest') {
+    const fixture = [
+      { body: 'classification comment', created_at: '2026-12-08T09:46:51Z' },
+      { body: 'claim comment', created_at: '2026-12-08T11:03:37Z' },
+    ]
+    const verdict = classifyClose(fixture, '2026-12-08T11:23:15Z')
+    stdout.write(
+      `burst-tracker close audit selftest: compliant=${verdict.compliant} (${verdict.reason})\n`,
+    )
+    return 0
+  }
+  if (mode !== '--audit') {
+    stderr.write(
+      `check-burst-tracker-closes.mjs: expected --audit <owner/name> or --selftest (got ${JSON.stringify(mode ?? '')})\n`,
+    )
+    return 2
+  }
+  const repository = argv[1] || env.REPOSITORY
+  if (!repository || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository)) {
+    stderr.write(
+      `check-burst-tracker-closes.mjs: --audit needs an owner/name repository (got ${JSON.stringify(repository ?? '')})\n`,
+    )
+    return 2
+  }
+
+  let verdicts
+  try {
+    verdicts = audit(ghBin, repository)
+  } catch (err) {
+    // A dead query must fail the audit, never read as a clean one.
+    // The record is emitted first (level error, status query_error,
+    // counts unknown-shaped) so the failure stays grep-able, then the
+    // exit status carries it.
+    logger.summary('burst-tracker-close-audit-summary', {
+      level: 'error',
+      status: 'query_error',
+      trackers: 0,
+      violations: 0,
+    })
+    appendStepSummaryTable(
+      'Burst Tracker Close Audit',
+      AUDIT_SUMMARY_ROWS.map(([key, label]) => [
+        label,
+        key === 'status' ? 'query_error' : key === 'trackers' ? 'unknown' : 'unknown',
+      ]),
+      { env, appendFile },
+    )
+    stderr.write(`burst-tracker close audit: query failed: ${err.message}\n`)
+    return 1
+  }
+
+  if (verdicts.length === 0) {
+    stdout.write(`burst-tracker close audit: no closed ${BURST_TRACKER_TITLE} issues found\n`)
+  }
+  let violations = 0
+  for (const verdict of verdicts) {
+    const marker = verdict.compliant ? 'OK' : 'VIOLATION'
+    if (!verdict.compliant) violations += 1
+    stdout.write(
+      `burst-tracker close audit: #${verdict.number} closed ${verdict.closed_at}: ${marker} - ${verdict.reason}\n`,
+    )
+  }
+
+  // Structured record + step-summary table on every path (#4023): a
+  // clean run leaves "0 trackers" in the summary, so "the audit ran"
+  // is distinguishable from "the audit never ran". The event name
+  // stays a literal so the registry-drift scanner
+  // (__tests__/render-ci-step-summary-registry-drift.test.mjs) keeps
+  // finding this emission site.
+  const record = buildAuditSummaryRecord({
+    status: auditStatus(violations),
+    trackers: verdicts.length,
+    violations,
+  })
+  logger.summary('burst-tracker-close-audit-summary', {
+    level: record.level,
+    status: record.status,
+    trackers: record.trackers,
+    violations: record.violations,
+  })
+  appendStepSummaryTable(
+    'Burst Tracker Close Audit',
+    AUDIT_SUMMARY_ROWS.map(([key, label]) => [label, record[key]]),
+    { env, appendFile },
+  )
+  return 0
+}
+
+// Run runCli() only when invoked as a script; skip on import so the
+// behavior tests can exercise the wiring without spawning a process.
+if (process.argv[1] && import.meta.url === `file://${process.argv[1]}`) {
+  process.exit(runCli())
+}
