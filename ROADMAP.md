@@ -13,7 +13,7 @@ This roadmap states where the catalog is going and why. It is not a commitment; 
 | Dimension | State |
 |-----------|-------|
 | Published missions | 1,737 in `fixes/index.json`, every one passing the 7-gate quality check (average score 98.8/100) |
-| Community-authored | 34 missions from 8 authors (~2% of the catalog); `KubeStellar Bot` authors 1,685, and 15 human-contributed missions live inside the generated categories (13 of them Vinay B M's install missions) |
+| Community-authored | 34 missions from 8 authors carry a non-`KubeStellar Bot` author field, but only 18 from 3 authors are verifiably human-authored (16 Vinay B M, Andy Anderson, Daniel Gaskins); the other 16 are 9 owner-authored under the `llm-d` partner name, 3-4 hive automation identities, and 4 placeholder labels - the counting rule is tracked in #4087. `KubeStellar Bot` authors 1,685, and 15 human-contributed missions live inside the generated categories (13 of them Vinay B M's install missions) |
 | Generated categories | `cncf-generated` (1,435, from CNCF project issue data), `cncf-install` (200, CNCF project installs), `platform-install` (65, Kubernetes platform installs) |
 | Hand-curated categories | `llm-d` (9, the v0.4-aligned stack), `troubleshooting` (8), `orbit` (5), and the seven community categories (multi-cluster, security, networking, observability, workloads, cost-optimization, plus the runbook-catalog missions) |
 | Runbooks | 11 operational runbooks in the same `kc-mission-v1` format |
@@ -23,7 +23,7 @@ This roadmap states where the catalog is going and why. It is not a commitment; 
 
 ### The strategic tension the roadmap exists to manage
 
-The catalog is 98% generated content. Generation is cheap and keeps the funnel wide (1,700 of the missions sit in the three generated categories); community contribution is expensive and is the actual point of the repository ("share, discover, and import proven fixes"). The 2% community share is neither a success nor a failure yet - it is unmeasured, because the import counter (`ksc_fixer_imported`) cannot be read from inside this repository. The decisions below are sequenced to work with or without those numbers arriving.
+The catalog is 98% generated content. Generation is cheap and keeps the funnel wide (1,700 of the missions sit in the three generated categories); community contribution is expensive and is the actual point of the repository ("share, discover, and import proven fixes"). The ~1-2% community share (18 verifiably human-authored missions of 1,737 under the strict count #4087 proposes, 34 under the current author-field count) is neither a success nor a failure yet - it is unmeasured, because the import counter (`ksc_fixer_imported`) cannot be read from inside this repository. The decisions below are sequenced to work with or without those numbers arriving.
 
 ## Near-Term (Q1 2027)
 
@@ -43,7 +43,7 @@ Focus: the two decisions the owner's parked calls gate.
 
 ## Long-Term (2027+)
 
-- **Community-contribution flywheel at target share.** Once the GA4 rows fill and the campaign question is answered, set and track an explicit community-share target. The number is the repository's reason to exist; the roadmap keeps it visible rather than aspirational by pinning the current split in `docs/slo.md`'s drift test (34 community-authored missions from 8 authors against 1,703 generated ones, refreshed by the automation described there).
+- **Community-contribution flywheel at target share.** Once the GA4 rows fill and the campaign question is answered, set and track an explicit community-share target. The number is the repository's reason to exist; the roadmap keeps it visible rather than aspirational by pinning the current split in `docs/slo.md`'s drift test (34 community-authored missions from 8 authors against 1,703 generated ones under the current author-field count, refreshed by the automation described there; #4087 tracks correcting that count to exclude automation and placeholder identities, which puts the verifiably human-authored share at 18 missions from 3 authors).
 - **Mission quality as import outcomes, not pre-publish scores.** The 7-gate scorer runs before publish; the long-term quality signal is what happens at import (`ksc_fixer_imported` vs. `ksc_fixer_import_error` per title). Migrating the catalog's quality story from score-at-review to imported-and-working is the end state of the Near-Term curation work.
 
 ## Non-Goals
