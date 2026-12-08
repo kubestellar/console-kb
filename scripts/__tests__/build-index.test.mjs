@@ -124,6 +124,64 @@ metadata:
     expect(crash.qualityPass).toBe(false); // 58 < 60 (MIN_SCORE)
   });
 
+  // Category derivation precedence (#4086): top-level category wins,
+  // metadata.category is read second, directory-name fallback is last.
+  // Before the fix, metadata.category was never read, so a runbook-shaped
+  // fixture published its filename ("runbook-fixture.json") as category.
+  it('derives category from metadata.category when top-level is absent', async () => {
+    await mkdir(join(TEST_DIR, 'runbook-fixture'), { recursive: true });
+    await writeFile(
+      join(TEST_DIR, 'runbook-fixture', 'runbook-fixture.json'),
+      JSON.stringify({
+        title: 'Runbook Fixture Category',
+        description: 'Fixture declaring its category under metadata, like every runbooks/*.json',
+        type: 'maintain',
+        tags: ['fixture'],
+        metadata: { category: 'runbook' },
+      }),
+    );
+    try {
+      const index = await buildIndex(TEST_DIR);
+      const mission = index.missions.find(m => m.title === 'Runbook Fixture Category');
+      expect(mission).toBeDefined();
+      expect(mission.category).toBe('runbook');
+    } finally {
+      await rm(join(TEST_DIR, 'runbook-fixture'), { recursive: true, force: true });
+    }
+  });
+
+  it('keeps top-level category winning over metadata.category', async () => {
+    await mkdir(join(TEST_DIR, 'mixed-fixture'), { recursive: true });
+    await writeFile(
+      join(TEST_DIR, 'mixed-fixture', 'mixed-fixture.json'),
+      JSON.stringify({
+        title: 'Mixed Fixture Category',
+        description: 'Fixture declaring both category placements; top-level must win',
+        type: 'troubleshoot',
+        tags: ['fixture'],
+        category: 'top-level-wins',
+        metadata: { category: 'metadata-loses' },
+      }),
+    );
+    try {
+      const index = await buildIndex(TEST_DIR);
+      const mission = index.missions.find(m => m.title === 'Mixed Fixture Category');
+      expect(mission).toBeDefined();
+      expect(mission.category).toBe('top-level-wins');
+    } finally {
+      await rm(join(TEST_DIR, 'mixed-fixture'), { recursive: true, force: true });
+    }
+  });
+
+  it('falls back to the directory name when no category is declared', async () => {
+    // fix-crash.yaml (in troubleshooting/) declares no category in either
+    // placement: its category must stay the directory name, unchanged.
+    const index = await buildIndex(TEST_DIR);
+    const crash = index.missions.find(m => m.title === 'Fix CrashLoopBackOff');
+    expect(crash).toBeDefined();
+    expect(crash.category).toBe('troubleshooting');
+  });
+
   describe('CI-observability summary', () => {
     const SUMMARY_FILE = join(TEST_DIR, '_step-summary.md');
 
