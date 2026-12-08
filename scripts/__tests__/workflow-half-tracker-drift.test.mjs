@@ -111,6 +111,16 @@ const SPLIT_HALVES = [
     script: 'scripts/startup-failure-patrol.mjs',
     scriptNeedle: 'clean-window-body',
   },
+  {
+    name: 'burst-tracker close audit step',
+    modeString: 'check-burst-tracker-closes.mjs --audit',
+    specHeading:
+      '### Spec 9: `startup-failure-patrol.yml` close-audit step (from #4106)',
+    script: 'scripts/check-burst-tracker-closes.mjs',
+    // The invocation names the script's own file; the load-bearing
+    // part the script must keep defining is the --audit mode itself.
+    scriptNeedle: '--audit',
+  },
 ]
 
 describe('workflow-half tracker drift guards', () => {

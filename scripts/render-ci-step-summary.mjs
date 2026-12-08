@@ -19,9 +19,10 @@
  * `platform-install-generation-summary` from
  * generate-platform-missions.mjs,
  * `jscpd-ratchet-summary` from jscpd-ratchet.mjs, and
- * `exec-sites-ledger-summary` from check-exec-sites-ledger.mjs, and
+ * `exec-sites-ledger-summary` from check-exec-sites-ledger.mjs,
  * `startup-failure-patrol-summary` from startup-failure-patrol.mjs's
- * patrol-summary mode) from
+ * patrol-summary mode, and `burst-tracker-close-audit-summary` from
+ * check-burst-tracker-closes.mjs's --audit mode) from
  * stdin, and renders that summary as a GitHub Actions job-summary
  * markdown table on stdout.
  *
@@ -97,6 +98,7 @@ import {
   PLATFORM_GENERATION_SUMMARY_ROWS,
 } from './lib/generation-run-summary.mjs'
 import { PATROL_SUMMARY_ROWS } from './lib/startup-failure-patrol.mjs'
+import { AUDIT_SUMMARY_ROWS } from './lib/burst-tracker-close-audit.mjs'
 
 /**
  * Known summary events this renderer understands, and how to format them.
@@ -252,6 +254,23 @@ export const KNOWN_EVENTS = {
       (s.unknown ?? 0) > 0 || (s.dynamic ?? 0) > 0 || (s.unregistered ?? 0) > 0 || (s.stale ?? 0) > 0
         ? '❌ fail'
         : '✅ pass',
+  },
+  'burst-tracker-close-audit-summary': {
+    // The (record key, table label) pairs live in
+    // lib/burst-tracker-close-audit.mjs next to the record builder, so
+    // the table this renderer posts from a tee'd log and the table the
+    // audit CLI appends in-process cannot drift apart (the
+    // generation-run-summary / PATROL_SUMMARY_ROWS convention).
+    fields: AUDIT_SUMMARY_ROWS,
+    // `violations` is the audit detecting historical collateral closes
+    // of the burst tracker - recorded facts reported at warn level,
+    // not an audit failure (the exit code stays 0); `query_error` is
+    // the audit's own query failing and must never read as a clean
+    // `pass` audit.
+    result: s =>
+      (s.status === 'query_error' ? '❌ query_error'
+        : s.status === 'violations' ? '⚠️ violations'
+        : '✅ pass'),
   },
 }
 
