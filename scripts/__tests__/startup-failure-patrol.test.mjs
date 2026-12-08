@@ -26,7 +26,7 @@
  */
 import { describe, it, expect, afterAll } from 'vitest'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -39,6 +39,9 @@ import {
   parseRunTsv,
   mdEscapeField,
   renderPatrolBody,
+  renderCleanWindowBody,
+  buildPatrolSummaryRecord,
+  patrolStatus,
   hasMorePages,
   pageRunCount,
   RUNS_JQ,
@@ -546,8 +549,276 @@ describe('CLI patrol-body', () => {
   })
 })
 
+describe('CLI clean-window-body', () => {
+  it('renders the resolution comment the close condition was waiting for', () => {
+    // The tracker's close condition - "the burst clears AND a patrol
+    // window reports a clean pass" - had no detector for its second
+    // half: every post-list workflow step is gated on
+    // run_count != '0', so the patrol went silent exactly when the
+    // tracker needed its all-clear. This mode is that all-clear; pin
+    // its contract so the body keeps naming the clean window, the
+    // close condition, and the human-closes rule.
+    const out = run(['clean-window-body'], {
+      REPOSITORY: 'kubestellar/console-kb',
+      NOW: '2026-12-08 07:00 UTC',
+      PATROL_RUN_URL: 'https://github.com/kubestellar/console-kb/actions/runs/1',
+    })
+    expect(out).toContain('## Clean window: pull_request_target startup_failure burst')
+    expect(out).toContain('**zero** `pull_request_target` workflow runs that concluded `startup_failure` in the last 26 hours.')
+    expect(out).toContain('| **Repository** | `kubestellar/console-kb` |')
+    expect(out).toContain('| **Clean window reported** | 2026-12-08 07:00 UTC |')
+    expect(out).toContain('| **Patrol run** | https://github.com/kubestellar/console-kb/actions/runs/1 |')
+    expect(out).toContain('This is the close condition this issue was waiting on')
+    expect(out).toContain('stays open until the burst clears **and** a patrol window reports a clean pass')
+    expect(out).toContain('the patrol deliberately does not close it itself, so ending an incident stays a human act')
+    expect(out).toContain('If the burst recurs, the patrol files or comments on this issue again')
+    expect(out).toContain('startup-failure patrol workflow')
+  })
+
+  it('omits the patrol-run row when no URL is given and honors LOOKBACK_HOURS', () => {
+    const out = run(['clean-window-body'], {
+      REPOSITORY: 'kubestellar/console-kb',
+      LOOKBACK_HOURS: '48',
+    })
+    expect(out).toContain('in the last 48 hours.')
+    expect(out).not.toContain('| **Patrol run** |')
+  })
+
+  it('never renders a run table or a burst counts line (it is the all-clear, not a report)', () => {
+    const out = run(['clean-window-body'], { REPOSITORY: 'kubestellar/console-kb' })
+    expect(out).not.toContain('| Run | Workflow | Created | Branch |')
+    expect(out).not.toContain('run(s) across')
+  })
+
+  it('escapes a hostile repository value in the detail table', () => {
+    const out = run(['clean-window-body'], {
+      REPOSITORY: 'ev`il|[b](https://evil.example/x)/kb',
+    })
+    expect(out).not.toContain('`ev`il')
+    expect(out).toContain('ev&#96;il')
+  })
+
+  it('exits 1 when REPOSITORY is missing', () => {
+    expect(runExit(['clean-window-body'], {})).toBe(1)
+  })
+
+  it('exits 1 on a malformed LOOKBACK_HOURS rather than widening the window', () => {
+    expect(runExit(['clean-window-body'], {
+      REPOSITORY: 'kubestellar/console-kb',
+      LOOKBACK_HOURS: 'soon',
+    })).toBe(1)
+  })
+})
+
+describe('CLI patrol-summary', () => {
+  it('emits the one-line record and exits 0 on a clean window (pass)', () => {
+    const out = run(['patrol-summary'], {
+      REPOSITORY: 'kubestellar/console-kb',
+      PATROL_STATUS: 'pass',
+      RUN_COUNT: '0',
+      PATROL_ACTION: 'none',
+    })
+    expect(out).toBe(
+      '{"event":"startup-failure-patrol-summary","level":"info","status":"pass","run_count":"0","lookback_hours":26,"action":"none"}\n',
+    )
+  })
+
+  it('emits the record and exits 0 on a detected burst (the incident, not a patrol failure)', () => {
+    const out = run(['patrol-summary'], {
+      REPOSITORY: 'kubestellar/console-kb',
+      PATROL_STATUS: 'burst',
+      RUN_COUNT: '81',
+      PATROL_ACTION: 'issue',
+    })
+    expect(out).toContain('"status":"burst"')
+    expect(out).toContain('"run_count":"81"')
+    expect(out).toContain('"action":"issue"')
+  })
+
+  it('emits run_count as a string so "unknown" can never parse as a clean zero', () => {
+    // After a failed query the count is the literal "unknown"; the
+    // record must keep it textual (and level error) so nothing
+    // reading the record numerically mistakes it for 0. exit 1 is
+    // this mode's contract on query_error, so assert through the
+    // spawn result rather than the throwing run() helper.
+    const result = spawnSync(process.execPath, [CLI, 'patrol-summary'], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        REPOSITORY: 'kubestellar/console-kb',
+        PATROL_STATUS: 'query_error',
+        RUN_COUNT: 'unknown',
+      },
+    })
+    expect(result.status).toBe(1)
+    expect(result.stdout).toContain('"level":"error"')
+    expect(result.stdout).toContain('"status":"query_error"')
+    expect(result.stdout).toContain('"run_count":"unknown"')
+  })
+
+  it('exits 1 on query_error AFTER emitting the record, so the failure stays grep-able', () => {
+    const result = spawnSync(process.execPath, [CLI, 'patrol-summary'], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        REPOSITORY: 'kubestellar/console-kb',
+        PATROL_STATUS: 'query_error',
+        RUN_COUNT: 'unknown',
+      },
+    })
+    expect(result.status).toBe(1)
+    expect(result.stdout).toContain('"status":"query_error"')
+  })
+
+  it('exits 1 on an unexpected status value after emitting the record', () => {
+    const result = spawnSync(process.execPath, [CLI, 'patrol-summary'], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        REPOSITORY: 'kubestellar/console-kb',
+        PATROL_STATUS: 'weird',
+        RUN_COUNT: '5',
+      },
+    })
+    expect(result.status).toBe(1)
+    expect(result.stdout).toContain('"status":"weird"')
+  })
+
+  it('keeps the step-summary table off stdout and writes it only to $GITHUB_STEP_SUMMARY', () => {
+    // The stdout contract is the single JSON line (a body pipe or a
+    // tee'd log must never see the markdown table mixed in); the
+    // table goes to the file $GITHUB_STEP_SUMMARY names, when set,
+    // and nowhere when unset (local runs stay clean).
+    const dir = mkdtempSync(join(tmpdir(), 'patrol-summary-'))
+    const summaryPath = join(dir, 'step-summary.md')
+    const out = run(['patrol-summary'], {
+      REPOSITORY: 'kubestellar/console-kb',
+      PATROL_STATUS: 'burst',
+      RUN_COUNT: '81',
+      PATROL_ACTION: 'issue',
+      GITHUB_STEP_SUMMARY: summaryPath,
+    })
+    expect(out.trim()).not.toContain('|')
+    const summary = readFileSync(summaryPath, 'utf8')
+    expect(summary).toContain('## Startup Failure Patrol')
+    expect(summary).toContain('| Status | burst |')
+    expect(summary).toContain('| Runs in window | 81 |')
+    expect(summary).toContain('| Lookback (h) | 26 |')
+    expect(summary).toContain('| Action | issue |')
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('defaults PATROL_ACTION to "unknown" when the workflow did not report one', () => {
+    const out = run(['patrol-summary'], {
+      REPOSITORY: 'kubestellar/console-kb',
+      PATROL_STATUS: 'pass',
+      RUN_COUNT: '0',
+    })
+    expect(out).toContain('"action":"unknown"')
+  })
+
+  it('fails fast on each missing required env var', () => {
+    const base = {
+      REPOSITORY: 'kubestellar/console-kb',
+      PATROL_STATUS: 'pass',
+      RUN_COUNT: '0',
+    }
+    for (const missing of ['REPOSITORY', 'PATROL_STATUS', 'RUN_COUNT']) {
+      const env = { ...base }
+      delete env[missing]
+      expect(runExit(['patrol-summary'], env), `missing ${missing}`).toBe(1)
+    }
+  })
+})
+
+describe('patrolStatus vocabulary', () => {
+  it('maps zero to pass (the clean window) and a positive count to burst', () => {
+    expect(patrolStatus('0')).toBe('pass')
+    expect(patrolStatus(0)).toBe('pass')
+    expect(patrolStatus('81')).toBe('burst')
+    expect(patrolStatus(1)).toBe('burst')
+  })
+
+  it('maps the literal unknown and any non-numeric value to query_error', () => {
+    expect(patrolStatus('unknown')).toBe('query_error')
+    expect(patrolStatus('')).toBe('query_error')
+    expect(patrolStatus('NaN')).toBe('query_error')
+    expect(patrolStatus('-3')).toBe('query_error')
+  })
+})
+
+describe('buildPatrolSummaryRecord', () => {
+  it('builds the bounded record with run_count kept textual', () => {
+    const record = buildPatrolSummaryRecord({
+      status: 'burst',
+      runCount: '81',
+      lookbackHours: 26,
+      action: 'issue',
+    })
+    expect(record).toEqual({
+      level: 'info',
+      status: 'burst',
+      run_count: '81',
+      lookback_hours: 26,
+      action: 'issue',
+    })
+  })
+
+  it('marks query_error records level error and keeps unknown textual', () => {
+    const record = buildPatrolSummaryRecord({
+      status: 'query_error',
+      runCount: 'unknown',
+      lookbackHours: 26,
+      action: 'skipped',
+    })
+    expect(record.level).toBe('error')
+    expect(record.run_count).toBe('unknown')
+    expect(record.action).toBe('skipped')
+  })
+
+  it('defaults lookback to the patrol default and action to unknown', () => {
+    const record = buildPatrolSummaryRecord({ status: 'pass', runCount: '0' })
+    expect(record.lookback_hours).toBe(DEFAULT_LOOKBACK_HOURS)
+    expect(record.action).toBe('unknown')
+  })
+})
+
+describe('renderCleanWindowBody (lib)', () => {
+  it('renders the all-clear with the close condition and the human-closes rule', () => {
+    const body = renderCleanWindowBody({
+      repository: 'kubestellar/console-kb',
+      lookbackHours: 26,
+      now: '2026-12-08 07:00 UTC',
+      patrolRunUrl: 'https://github.com/kubestellar/console-kb/actions/runs/1',
+    })
+    expect(body).toContain('## Clean window: pull_request_target startup_failure burst')
+    expect(body).toContain('**zero** `pull_request_target` workflow runs')
+    expect(body).toContain('| **Clean window reported** | 2026-12-08 07:00 UTC |')
+    expect(body).toContain('| **Patrol run** | https://github.com/kubestellar/console-kb/actions/runs/1 |')
+    expect(body).toContain('the tracker stays open until the burst clears **and** a patrol window reports a clean pass')
+    expect(body).toContain('ending an incident stays a human act')
+    expect(body).toContain('patrol files or comments on this issue again within its next 26-hour window')
+  })
+
+  it('omits the patrol-run row when unset', () => {
+    const body = renderCleanWindowBody({ repository: 'kubestellar/console-kb' })
+    expect(body).not.toContain('| **Patrol run** |')
+  })
+})
+
 describe('CLI mode guard', () => {
   it('exits 1 on an unknown mode', () => {
     expect(runExit(['nonsense'], { REPOSITORY: 'a/b' })).toBe(1)
+  })
+
+  it('lists all four modes in the unknown-mode message', () => {
+    const result = spawnSync(process.execPath, [CLI, 'nonsense'], {
+      encoding: 'utf8',
+      env: { ...process.env, REPOSITORY: 'a/b' },
+    })
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain(
+      'expected list-runs|patrol-body|clean-window-body|patrol-summary',
+    )
   })
 })

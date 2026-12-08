@@ -19,7 +19,9 @@
  * `platform-install-generation-summary` from
  * generate-platform-missions.mjs,
  * `jscpd-ratchet-summary` from jscpd-ratchet.mjs, and
- * `exec-sites-ledger-summary` from check-exec-sites-ledger.mjs) from
+ * `exec-sites-ledger-summary` from check-exec-sites-ledger.mjs, and
+ * `startup-failure-patrol-summary` from startup-failure-patrol.mjs's
+ * patrol-summary mode) from
  * stdin, and renders that summary as a GitHub Actions job-summary
  * markdown table on stdout.
  *
@@ -94,6 +96,7 @@ import {
   INSTALL_GENERATION_SUMMARY_ROWS,
   PLATFORM_GENERATION_SUMMARY_ROWS,
 } from './lib/generation-run-summary.mjs'
+import { PATROL_SUMMARY_ROWS } from './lib/startup-failure-patrol.mjs'
 
 /**
  * Known summary events this renderer understands, and how to format them.
@@ -220,6 +223,22 @@ export const KNOWN_EVENTS = {
       ['stale', 'Stale entries'],
     ],
     result: s => ((s.missing ?? 0) > 0 || (s.stale ?? 0) > 0 ? '❌ drift' : '✅ pass'),
+  },
+  'startup-failure-patrol-summary': {
+    // The (record key, table label) pairs live in
+    // lib/startup-failure-patrol.mjs next to the record builder, so
+    // the table this renderer posts from a tee'd log and the table the
+    // patrol's patrol-summary mode appends in-process cannot drift
+    // apart (the generation-run-summary convention).
+    fields: PATROL_SUMMARY_ROWS,
+    // `burst` is the patrol detecting its class - the incident the
+    // tracker issue carries, not a patrol failure; `query_error` is
+    // the patrol's own query failing and must never read as the clean
+    // `pass` window (run_count is the literal "unknown" there).
+    result: s =>
+      (s.status === 'query_error' ? '❌ query_error'
+        : s.status === 'burst' ? '🚨 burst'
+        : '✅ pass'),
   },
   'issue-labels-summary': {
     fields: [

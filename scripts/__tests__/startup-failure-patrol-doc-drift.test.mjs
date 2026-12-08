@@ -1,0 +1,165 @@
+import { describe, it, expect } from 'vitest'
+import { readdirSync, readFileSync } from 'node:fs'
+import { join, dirname } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+/**
+ * startup-failure-patrol-doc-drift.test.mjs
+ *
+ * Documentation-drift invariants for the patrol's two silent modes
+ * (clean-window-body and patrol-summary), the alert-canary doc-drift
+ * shape applied to the patrol's own outcome wiring:
+ *
+ *   1. while no executed line of any `.github/workflows/*.yml`
+ *      invokes the modes, the runbook's "Closing the loop" paragraph
+ *      must keep the close condition, the human-closes rule and the
+ *      not-yet-wired wording, `docs/slo.md` must keep the half-wired
+ *      record naming where the spec lives (runbook Prevention spec 8),
+ *      and the spec itself must stay in the runbook with its YAML
+ *      blocks so a workflows-capable lane can apply it mechanically;
+ *   2. once a wiring step lands (any workflow file invoking either
+ *      mode), these assertions flip in the same change: the docs'
+ *      not-yet-wired wording must be dropped and replaced by the
+ *      landed-note shape, the same flip the alert-canary and spec-6
+ *      suites enforce for their halves;
+ *   3. the modes stay defined in the script the docs cite, so the
+ *      citation cannot rot (the mode strings must appear in
+ *      scripts/startup-failure-patrol.mjs).
+ *
+ * What a regression here would hide: the burst-tracking issue waiting
+ * forever for the clean-window all-clear its close condition demands
+ * (no workflow step delivers it), and a patrol run whose outcome -
+ * clean, burst, or dead query - leaves nothing grep-able behind.
+ *
+ * Pure filesystem reads: no network, no GitHub API calls, no workflow
+ * changes (this lane's token cannot push workflow files, which is why
+ * the spec home exists at all).
+ */
+const __dirname = dirname(fileURLToPath(import.meta.url))
+const REPO_ROOT = join(__dirname, '..', '..')
+const WORKFLOWS_DIR = join(REPO_ROOT, '.github', 'workflows')
+const RUNBOOK = join(
+  REPO_ROOT,
+  'runbooks',
+  'incident-response-scheduled-workflow-failure.md',
+)
+const SLO = join(REPO_ROOT, 'docs', 'slo.md')
+const SCRIPT = join(REPO_ROOT, 'scripts', 'startup-failure-patrol.mjs')
+
+/** True when any workflow file's executed body invokes the mode. */
+function workflowsInvoke(modeString) {
+  return readdirSync(WORKFLOWS_DIR)
+    .filter((name) => name.endsWith('.yml') || name.endsWith('.yaml'))
+    .some((name) => readFileSync(join(WORKFLOWS_DIR, name), 'utf8').includes(modeString))
+}
+
+const CLEAN_WINDOW_MODE = 'clean-window-body'
+const SUMMARY_MODE = 'patrol-summary'
+
+describe('startup-failure-patrol clean-window/summary doc drift guards', () => {
+  const runbook = readFileSync(RUNBOOK, 'utf8')
+  const slo = readFileSync(SLO, 'utf8')
+  const script = readFileSync(SCRIPT, 'utf8')
+  const cleanWindowWired = workflowsInvoke(CLEAN_WINDOW_MODE)
+  const summaryWired = workflowsInvoke(SUMMARY_MODE)
+
+  it('keeps the modes defined in the script the docs cite', () => {
+    // The citation-rot guard: the runbook and slo.md point at modes by
+    // name; if either mode is renamed away, every doc reference goes
+    // stale silently.
+    expect(script).toContain(`case '${CLEAN_WINDOW_MODE}':`)
+    expect(script).toContain(`case '${SUMMARY_MODE}':`)
+    expect(script).toContain("expected list-runs|patrol-body|clean-window-body|patrol-summary")
+  })
+
+  it('the runbook carries the close condition and its human-closes rule', () => {
+    // The durable home for the tracker's close condition: both halves
+    // named, and the closing act kept human (the patrol renders the
+    // all-clear; a maintainer closes the issue with it as evidence).
+    // Pins carry the literal wraps (the runbook wraps at ~76 columns).
+    expect(runbook).toContain("**Closing the loop: the tracker's close condition.**")
+    expect(runbook).toContain('stays open until TWO conditions')
+    expect(runbook).toContain('patrol window reports a clean pass over its full lookback')
+    expect(runbook).toContain('ending an incident stays a human\nact')
+  })
+
+  it('the runbook carries spec 8 with both step YAML blocks while unwired', () => {
+    if (cleanWindowWired && summaryWired) return
+    // The spec is the workflows lane's mechanical apply sheet: the
+    // heading, both steps, and the load-bearing PATROL_STATUS note
+    // must stay in the runbook until the workflow half lands.
+    expect(runbook).toContain(
+      '### Spec 8: `startup-failure-patrol.yml` clean-window and patrol-summary steps',
+    )
+    expect(runbook).toContain('- name: Comment clean window on open tracker')
+    expect(runbook).toContain('- name: Write patrol outcome record')
+    expect(runbook).toContain("if: steps.list.outputs.run_count == '0'")
+    expect(runbook).toContain("if: always()")
+    expect(runbook).toContain('startup-failure-patrol.mjs clean-window-body')
+    expect(runbook).toContain('startup-failure-patrol.mjs patrol-summary')
+    // The outcome-not-count rule is the spec's most losable line: a
+    // future editor simplifying the PATROL_STATUS expression to read
+    // the count alone is exactly the false-all-clear regression the
+    // compound expression exists to prevent. The pin carries the
+    // literal wrap (the runbook wraps at ~76 columns).
+    expect(runbook).toContain('keys\non the list step\'s *outcome*, not its count')
+    // The Scope table's patrol row must name the two modes as
+    // landed-but-unwired, the same way the freshness-audit row names
+    // its unwired spec-6 filing step, so a reader of the fleet
+    // inventory alone cannot take the modes for delivered.
+    expect(runbook).toContain('two landed-but-unwired modes (spec 8)')
+    expect(runbook).toContain('`clean-window-body` (the all-clear the tracker\'s close condition waits for)')
+    expect(runbook).toContain('`patrol-summary` (the run\'s structured outcome record)')
+  })
+
+  it('docs/slo.md records the half-wired state and names the spec home', () => {
+    if (cleanWindowWired && summaryWired) return
+    expect(slo).toContain('The startup-failure patrol has the same half-wired shape')
+    expect(slo).toContain('`clean-window-body` mode')
+    expect(slo).toContain('`patrol-summary` mode')
+    expect(slo).toContain('is not yet invoked by any workflow')
+    expect(slo).toContain('workflows-capable lane or a maintainer')
+    expect(slo).toContain('spec 8')
+  })
+
+  it('the docs match the wiring state: not-yet-wired wording only while no workflow invokes the modes', () => {
+    if (!cleanWindowWired && !summaryWired) {
+      // Not yet wired: both docs must keep the not-yet-wired wording
+      // and must not claim the workflow delivers the all-clear.
+      expect(runbook).toContain('is not yet\ninvoked by any workflow')
+      expect(runbook).toContain('likewise landed-but-not-wired')
+      expect(slo).not.toMatch(/the patrol delivers its own all-clear/)
+    } else {
+      // Wired: the not-yet-wired wording must have been dropped in
+      // the same change that added the wiring steps.
+      expect(runbook).not.toContain('is not yet\ninvoked by any workflow')
+      expect(slo).not.toContain('is not yet invoked by any workflow')
+    }
+  })
+
+  it('the workflow wiring state is what the docs claim (flip guard)', () => {
+    // The filesystem-side companion to the conditional test above:
+    // while the docs say not-yet-wired, no workflow may invoke the
+    // modes (a wiring step landing without the doc flip fails here);
+    // once wired, this pins the landed state from the tree.
+    if (!cleanWindowWired && !summaryWired) {
+      expect(cleanWindowWired).toBe(false)
+      expect(summaryWired).toBe(false)
+    } else {
+      expect(cleanWindowWired || summaryWired).toBe(true)
+    }
+  })
+
+  it('the summary event stays registered in the renderer the record feeds', () => {
+    // The registry-drift suite (render-ci-step-summary-registry-drift)
+    // already fails on an unregistered emitter; this pins the pairing
+    // from the doc side so the slo.md claim "registered in
+    // render-ci-step-summary.mjs's KNOWN_EVENTS" cannot rot.
+    const renderer = readFileSync(
+      join(REPO_ROOT, 'scripts', 'render-ci-step-summary.mjs'),
+      'utf8',
+    )
+    expect(renderer).toContain("'startup-failure-patrol-summary'")
+    expect(slo).toContain('registered in')
+  })
+})

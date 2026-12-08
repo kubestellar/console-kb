@@ -20,19 +20,54 @@
  *   node scripts/startup-failure-patrol.mjs patrol-body
  *     Renders the markdown body for the burst issue/comment from the
  *     TSV on stdin (the output of list-runs).
+ *   node scripts/startup-failure-patrol.mjs clean-window-body
+ *     Renders the resolution-comment body a clean window (run_count 0)
+ *     posts on the still-open burst-tracking issue: the tracker's
+ *     close condition ("the burst clears and a patrol window reports
+ *     a clean pass") has no detector for its second half while every
+ *     post-list workflow step is gated on run_count != '0'. Does NOT
+ *     close the issue - ending an incident stays a human act.
+ *   node scripts/startup-failure-patrol.mjs patrol-summary
+ *     Emits the single-line structured outcome record
+ *     `startup-failure-patrol-summary` (status, run_count,
+ *     lookback_hours, action) via lib/logger.mjs's summary() helper,
+ *     plus the $GITHUB_STEP_SUMMARY table when that variable is set.
+ *     Meant for the workflow's final `if: always()` step so the
+ *     record appears on every exit path: the patrol is the only
+ *     detector for its class, so its own outcome record is the one
+ *     place a silently skipped or failing patrol would otherwise
+ *     leave nothing grep-able behind.
  *
  * Required env vars (mirroring the alert workflow's context):
  *   REPOSITORY      - e.g. "kubestellar/console-kb"
+ *   PATROL_STATUS   - patrol-summary only: "pass" (query succeeded,
+ *                     zero runs - a clean window), "burst" (query
+ *                     succeeded, one or more runs - the patrol
+ *                     detected its class; the record marks the
+ *                     incident, not a patrol failure), or
+ *                     "query_error" (the list step's query failed)
+ *   RUN_COUNT       - patrol-summary only: the list step's run_count
+ *                     output, or the literal "unknown" after a failed
+ *                     query so the record can never be read as a
+ *                     clean zero
  * Optional:
  *   LOOKBACK_HOURS  - lookback window (default 26)
  *   NOW             - override the clock for the window and the
  *                     timestamp line (used by tests)
  *   PATROL_RUN_URL  - link to the patrol run, appended to the body
+ *   PATROL_ACTION   - patrol-summary only: what the workflow did
+ *                     about the window ("none", "issue", "comment",
+ *                     "clean_window", "skipped"); defaults to
+ *                     "unknown"
  *   GH              - override the gh binary (used by tests)
  *
  * Exit status: list-runs 0 on a successful query (an empty window is a
- * clean window, not a failure) and 1 on a failed query; patrol-body 0
- * on success, 1 on a missing env var.
+ * clean window, not a failure) and 1 on a failed query; patrol-body
+ * and clean-window-body 0 on success, 1 on a missing env var;
+ * patrol-summary 0 when PATROL_STATUS is "pass" or "burst" and 1 on
+ * "query_error" or any other value, so a step wired with
+ * `if: always()` still surfaces the query failure through the job
+ * conclusion.
  *
  * Stdout-only structured output: no exporter, metrics backend, or
  * off-box data flow is added. The query uses `gh api` with the
@@ -42,14 +77,18 @@
  * default maxBuffer on page 1, before pagination ran).
  */
 import { execFileSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { readFileSync, appendFileSync } from 'node:fs'
 import { createLogger } from './lib/logger.mjs'
+import { appendStepSummaryTable } from './lib/step-summary-table.mjs'
 import {
   buildRunsUrl,
   lookbackCutoff,
   filterRunsToWindow,
   stripPageMarkers,
   renderPatrolBody,
+  renderCleanWindowBody,
+  buildPatrolSummaryRecord,
+  PATROL_SUMMARY_ROWS,
   hasMorePages,
   pageRunCount,
   RUNS_JQ,
@@ -176,9 +215,66 @@ export function main(mode, env = process.env, stdout = process.stdout) {
       stdout.write(body)
       return 0
     }
+    case 'clean-window-body': {
+      // The resolution half of the burst-tracking issue's close
+      // condition: the burst half was always covered (the burst steps
+      // the workflow gates on run_count != '0'), but "and a patrol
+      // window reports a clean pass" had no detector - on a clean
+      // window every one of those steps is skipped, so the tracker
+      // waits forever for an all-clear the patrol never delivers. The
+      // body names the clean window and the close condition; the
+      // patrol deliberately does not close the issue itself, keeping
+      // a person in the loop on ending an incident.
+      const repository = requireEnv('REPOSITORY', env)
+      stdout.write(
+        renderCleanWindowBody({
+          repository,
+          lookbackHours: lookbackHours(env),
+          now: env.NOW || undefined,
+          patrolRunUrl: env.PATROL_RUN_URL || '',
+        }),
+      )
+      return 0
+    }
+    case 'patrol-summary': {
+      const repository = requireEnv('REPOSITORY', env)
+      const status = requireEnv('PATROL_STATUS', env)
+      const runCount = requireEnv('RUN_COUNT', env)
+      const record = buildPatrolSummaryRecord({
+        status,
+        runCount,
+        lookbackHours: lookbackHours(env),
+        action: env.PATROL_ACTION || 'unknown',
+      })
+      // The event name stays a literal so the registry-drift scanner
+      // (__tests__/render-ci-step-summary-registry-drift.test.mjs)
+      // keeps finding this emission site (the check-exec-sites-ledger
+      // convention for summary() calls).
+      log.summary('startup-failure-patrol-summary', {
+        level: record.level,
+        status: record.status,
+        run_count: record.run_count,
+        lookback_hours: record.lookback_hours,
+        action: record.action,
+      })
+      appendStepSummaryTable(
+        'Startup Failure Patrol',
+        PATROL_SUMMARY_ROWS.map(([key, label]) => [label, record[key]]),
+        { env, appendFile: appendFileSync },
+      )
+      // A query_error (or an unexpected status value) must not read as
+      // a passing patrol: the record is emitted first (so the failure
+      // is still grep-able), then the exit status carries it to the
+      // job conclusion for an if: always() step. process.exit, not a
+      // returned code: this CLI's entrypoint calls main() without
+      // propagating its return value (the file's existing failure
+      // paths - requireEnv, the failed query - all exit directly).
+      if (record.status !== 'pass' && record.status !== 'burst') process.exit(1)
+      return 0
+    }
     default:
       process.stderr.write(
-        `startup-failure-patrol.mjs: unknown mode '${mode}' (expected list-runs|patrol-body)\n`,
+        `startup-failure-patrol.mjs: unknown mode '${mode}' (expected list-runs|patrol-body|clean-window-body|patrol-summary)\n`,
       )
       process.exit(1)
   }
