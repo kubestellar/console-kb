@@ -1310,3 +1310,64 @@ Notes for the applier:
   and the tier-body arm of
   `scripts/__tests__/workflow-half-tracker-drift.test.mjs` both carry
   the flip in tests).
+
+### Spec 7: `scripts-tests.yml` pre-filled label-gate job (from #4055, via #4081)
+
+Not yet landed. The tested script half exists on `master`:
+`scripts/check-issue-labels.mjs` (PR #4056, issue #4055), the offline
+pre-filled-label gate ported from kubestellar/console#25368, with its
+allowlist (`.github/issue-labels-allowlist.txt`) and behavior suite
+(`scripts/__tests__/check-issue-labels.test.mjs`, including the real-tree
+arm that fails when any label site in the repository is unregistered).
+No executed line of any workflow invokes the gate yet; the interim
+enforcement is the real-tree arm running under `npm test` in the
+`scripts-tests.yml` test job, the same interim the exec-sites ledger
+used before its dedicated `exec-sites-ledger` job landed in that file.
+This spec is the durable in-repo home for the job YAML: it was first
+carried inside issue #4055, which was closed by its script-half PR
+#4056 (the #4065 closing-keyword drift class - the gate was the fourth
+split, landing one day before the convention that would have kept the
+tracker open), and a closed issue is not a durable home for a spec.
+This section is the recovery the convention demands, the same one
+#4067 performed for specs 1 and 5 and the tier-body filing step's
+spec 6. Tracked as #4081.
+
+Add one job to `.github/workflows/scripts-tests.yml`, beside the
+`exec-sites-ledger` job (the same file, the same trigger, the same
+zero-permission shape). The gate is fully offline - a filesystem scan
+plus a local `git remote get-url origin` read; no `GH_TOKEN`, no
+network, no `npm ci` dependency (plain Node fs/exec) - so the job
+needs nothing beyond the runtime pin:
+
+```yaml
+  issue-labels:
+    name: scripts/ pre-filled label gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+      - name: Issue-label allowlist check (port of kubestellar/console#25368)
+        working-directory: scripts
+        run: node check-issue-labels.mjs --strict
+```
+
+Operational notes:
+
+- The `Setup Node.js` step pins the runtime the way the
+  `exec-sites-ledger` job does; the gate itself has no dependencies,
+  so a future simplification that drops the step is safe as long as
+  the invocation line stays byte-identical.
+- `--strict` is load-bearing: it is the mode the exec-sites ledger's
+  own job uses, and the one the behavior suite's failure classes
+  assume (class L is hard only under `--strict`).
+- When this lands, the spec-home drift suite added with this spec
+  flips in the same change: its wiring assertion detects the
+  `check-issue-labels.mjs` invocation in any workflow file and
+  requires the not-yet-wired wording here to be replaced by the
+  landed-note shape specs 1, 5, and 6 carry
+  (`scripts/__tests__/issue-labels-spec-home-drift.test.mjs`).
