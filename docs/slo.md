@@ -363,6 +363,15 @@ burst evidence, all five siblings still firing) - recorded in the
 runbook's post-merge verification paragraph, with the operational
 rule it proves: a burst tracker's closed state is not evidence the
 window closed; check the runbook's window row, not the issue state.
+A seventh followed within the hour
+(2026-12-08 22:38:39Z, one second after the audit-landing PR #4107
+merged: the PR's own `Fixes` closes the audit-gap issue #4106, but
+the sweep's association had also connected it to the tracker, so the
+merge closed both; reopened 23:30 UTC over live burst evidence,
+newest in-class failure 22:48:08Z, and observed by the audit #4107
+itself landed - its first by-hand run returned VIOLATION for the
+close it had been seconds too late to stop, which is why the spec 9
+workflow half stays owed).
 The manual history check in the
 runbook's Detection section remains the way to audit a window between
 patrol runs or to triage a firing.
