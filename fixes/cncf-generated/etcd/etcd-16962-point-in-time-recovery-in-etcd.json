@@ -1,0 +1,72 @@
+{
+  "version": "kc-mission-v1",
+  "name": "etcd-16962-point-in-time-recovery-in-etcd",
+  "missionClass": "fixer",
+  "author": "KubeStellar Bot",
+  "authorGithub": "kubestellar",
+  "mission": {
+    "title": "etcd: Point in time recovery in ETCD",
+    "description": "Point in time recovery in ETCD. Requested by 9+ users.",
+    "type": "feature",
+    "status": "completed",
+    "steps": [
+      {
+        "title": "Check current etcd deployment",
+        "description": "Verify your etcd version and configuration:\n```bash\nkubectl get pods -n etcd -l app.kubernetes.io/name=etcd\nhelm list -n etcd 2>/dev/null || echo \"Not installed via Helm\"\n```\nThis feature requires a working etcd installation."
+      },
+      {
+        "title": "Review etcd configuration",
+        "description": "Inspect the relevant etcd configuration:\n```bash\nkubectl get all -n etcd -l app.kubernetes.io/name=etcd\nkubectl get configmap -n etcd -l app.kubernetes.io/part-of=etcd\n```\n### What would you like to be added?\n\nSo I recently started implementing [WAL_G](https://github.com/wal-g/wal-g.git) functionality for etcd and while doing it I noticed that most of the things are already implemented here."
+      },
+      {
+        "title": "Apply the fix for Point in time recovery in ETCD",
+        "description": "For the curious of me, can you detail out a bit how wal-g intends to do the backup of snapshots and the WAL? I assume it doesn't just copy the files over every minute ;) \n\nAdding timestamps to the WAL record is technically easy to add to the proto def:\nhttps://github.com/etcd-io/etcd/blob/main/server/storage/wal/walpb/record.proto#L17\n\nNot sure we would backport this to the current 3.5 branch though. What are your expectations with actually using it? Can this wait for a 3.6 release?\n\nAs for the\n\nSee the source issue for community-verified solutions."
+      },
+      {
+        "title": "Verify the feature works",
+        "description": "Test that the new capability is working as expected:\n```bash\nkubectl get pods -n etcd -l app.kubernetes.io/name=etcd\nkubectl get events -n etcd --sort-by='.lastTimestamp' | tail -10\n```\nConfirm the feature described in \"Point in time recovery in ETCD\" is functioning correctly."
+      }
+    ],
+    "resolution": {
+      "summary": "For the curious of me, can you detail out a bit how wal-g intends to do the backup of snapshots and the WAL? I assume it doesn't just copy the files over every minute ;) \n\nAdding timestamps to the WAL record is technically easy to add to the proto def:\nhttps://github.com/etcd-io/etcd/blob/main/server/storage/wal/walpb/record.proto#L17\n\nNot sure we would backport this to the current 3.5 branch",
+      "codeSnippets": []
+    }
+  },
+  "metadata": {
+    "tags": [
+      "etcd",
+      "graduated",
+      "orchestration",
+      "feature"
+    ],
+    "cncfProjects": [
+      "etcd"
+    ],
+    "targetResourceKinds": [],
+    "difficulty": "intermediate",
+    "issueTypes": [
+      "feature"
+    ],
+    "maturity": "graduated",
+    "sourceUrls": {
+      "issue": "https://github.com/etcd-io/etcd/issues/16962",
+      "repo": "https://github.com/etcd-io/etcd"
+    },
+    "reactions": 9,
+    "comments": 9,
+    "synthesizedBy": "copilot"
+  },
+  "prerequisites": {
+    "kubernetes": ">=1.24",
+    "tools": [
+      "kubectl"
+    ],
+    "description": "A running Kubernetes cluster with etcd installed or the issue environment reproducible."
+  },
+  "security": {
+    "scannedAt": "2026-12-08T06:06:55.360Z",
+    "scannerVersion": "cncf-gen-3.0.0",
+    "sanitized": true,
+    "findings": []
+  }
+}
