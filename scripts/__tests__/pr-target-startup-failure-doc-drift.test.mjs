@@ -213,9 +213,9 @@ describe('pull_request_target startup_failure burst runbook drift guards', () =>
     // running count record; burst-record PRs must cite it with Refs,
     // never a closing keyword. Pin all of that so the docs cannot
     // claim detection-in-force before the first run exists.
-    expect(runbook).toContain('**First-slot state, verified\n2026-12-07 19:55 UTC**')
-    expect(runbook).toContain('neither has run yet')
-    expect(runbook).toContain('2026-12-08 - 06:30 UTC for the alert canary, 08:13 UTC for the patrol')
+    expect(runbook).toContain('**First-slot state, verified\n2026-12-07 19:55 UTC and re-verified 2026-12-08 03:48 UTC**')
+    expect(runbook).toContain('neither\nhas run yet (`total_count: 0` on both workflows\' run lists at both\nverifications)')
+    expect(runbook).toContain('first cron slots for 2026-12-08\n- 06:30 UTC for the alert canary, 08:13 UTC for the patrol')
     expect(runbook).toContain('the manual check below remains the ONLY live detector')
     expect(runbook).toContain('must\nnot mistake files-on-disk for detection-in-force')
     expect(runbook).toContain('will OPEN a fresh tracker')
@@ -232,6 +232,40 @@ describe('pull_request_target startup_failure burst runbook drift guards', () =>
     )
     expect(patrol).toContain("cron: '13 8 * * *'")
     expect(canary).toContain("cron: '30 6 * * *'")
+  })
+
+  it('records the pre-first-slot re-verification: still no run, scheduler alive, burst live in the lookback, and the fresh tracker will open on the first run', () => {
+    // 2026-12-08 03:48 UTC, ~9h before the patrol's first cron slot:
+    // total_count still 0 on both new workflows, so the "not yet run"
+    // record above was still true pre-slot; stale.yml's scheduled run
+    // at 00:26:20Z that day (success) proved the absence is a
+    // first-slot delay, not a dead scheduler; and the burst is live in
+    // the patrol's 26-hour lookback (67 in-window runs, newest
+    // 47956530290 at 00:44:58Z with the zero-jobs signature), so the
+    // first patrol run WILL open the fresh tracker rather than report
+    // a clean window. Pin all of that so the first-slot record cannot
+    // be read as "the detector is dead" or "the window already
+    // cleared" while it was neither.
+    expect(runbook).toContain('**Re-verification 2026-12-08 03:48 UTC, pre-first-slot**')
+    expect(runbook).toContain('`total_count` is\nstill 0 on both workflows\' run lists')
+    expect(runbook).toContain('`Stale Issues` (`.github/workflows/stale.yml`) ran on its\nschedule at 2026-12-08T00:26:20Z and completed `success`')
+    expect(runbook).toContain('67 `pull_request_target` `startup_failure` runs between\n2026-12-07T03:25:06Z and 2026-12-08T00:45:00Z')
+    expect(runbook).toContain('PR Verifier 47956530290\nat 00:44:58Z the newest verified')
+    expect(runbook).toContain('the first patrol run\nWILL find the burst, WILL open the fresh dedup-titled tracker')
+    expect(runbook).toContain('`Greetings` still succeeds on the\n`issues` event (47970141486 at 02:21:28Z)')
+  })
+
+  it('records the collateral close of the first-slot record\'s own tracker, so its closed state is not misread as the window closing', () => {
+    // #4079 (the tracking issue for this first-slot record) was closed
+    // by the hive's closed-by-merged-pr sweep at 2026-12-07T22:34:31Z
+    // over its explicit close condition (a patrol window reporting a
+    // clean pass). The runbook must say the closed state was NOT the
+    // window closing, so a responder who finds the issue closed does
+    // not conclude the burst ended. This is the fourth collateral-
+    // close shape in the org (three documented in kubestellar/
+    // kubestellar-mcp #1472/#1483); the runbook names it locally.
+    expect(runbook).toContain('#4079 (the first-slot record\'s own\ntracking issue) was closed by the hive\'s `closed-by-merged-pr` sweep\nat 2026-12-07T22:34:31Z after PR #4080\'s merge, over its explicit\nclose condition (a patrol window reporting a clean pass, unmet while\nthe burst is live)')
+    expect(runbook).toContain('Do not\ntreat #4079\'s closed state as the window closing; it was not')
   })
 
   it('records the no-feedback-loop fact for the two new workflows into the alert', () => {
@@ -265,10 +299,15 @@ describe('pull_request_target startup_failure burst runbook drift guards', () =>
     expect(slo).toContain('.github/workflows/startup-failure-patrol.yml')
     expect(slo).toContain('is closed for the burst class by\nthe patrol, and open for every other workflow')
     // First-slot state: the patrol's landing is not yet a detection
-    // record; the docs must say so until the first run exists.
-    expect(slo).toContain('First-slot state (verified 2026-12-07 19:55 UTC)')
-    expect(slo).toContain('neither has run yet')
+    // record; the docs must say so until the first run exists. The
+    // 2026-12-08 03:48 UTC re-verification (pre-first-slot) extends the
+    // same record: still no run at either verification, and the burst
+    // live in the lookback so the first run opens the tracker.
+    expect(slo).toContain('First-slot state (verified 2026-12-07 19:55 UTC, re-verified 2026-12-08\n03:48 UTC pre-first-slot)')
+    expect(slo).toContain('neither has run yet at either verification')
     expect(slo).toContain('remains the only live\ndetector')
+    expect(slo).toContain('67\nin-window `startup_failure` runs through 00:45:00Z that morning')
+    expect(slo).toContain('the first run will open that tracker rather than report a clean\nwindow')
     // The open 2026-12-04 window must be recorded with its measured
     // facts, not only as a burst that happened: open 89.0h at last
     // verification (window duration, with the since-last-success clock
@@ -305,6 +344,13 @@ describe('pull_request_target startup_failure burst runbook drift guards', () =>
     // a detector that has already run.
     expect(readme).toContain(
       'landed 2026-12-07 as `startup-failure-patrol.yml` but not yet run: first cron slot 2026-12-08 08:13 UTC',
+    )
+    // The index row must also carry the pre-first-slot re-verification
+    // (2026-12-08 03:48 UTC: still no run, burst live in the lookback),
+    // so an index-only reader cannot take the landed patrol for dead
+    // or the window for already cleared while it was neither.
+    expect(readme).toContain(
+      're-verified 2026-12-08 03:48 UTC pre-first-slot, with the burst live in the patrol\'s 26-hour lookback so the first run will open the tracker rather than report a clean window',
     )
   })
 
