@@ -287,6 +287,49 @@ describe('pull_request_target startup_failure burst runbook drift guards', () =>
     expect(runbook).toContain('do not treat any brief closed state of\n#4095 as the window closing either; it closes on a patrol clean pass,\nnot a wiring merge')
   })
 
+  it('records the sixth collateral close: the count-refresh PR\'s merge closed the tracker with no closing keyword, over the sweep\'s Refs association', () => {
+    // 2026-12-08 20:21:38Z, one second after PR #4104 (the count-refresh
+    // record) merged: the tracker was closed with NO closing keyword
+    // anywhere - the PR body and commit message cite it with `Refs`
+    // only, and the head had been amended that day to strip a literal
+    // closing-keyword sequence out of prose. The close rode the
+    // association the hive sweep created at 19:55:39Z over that `Refs`
+    // citation, which is a SECOND mechanism beyond the relay-rewritten
+    // keyword (#4096's close): the repo-side Refs guard makes the
+    // record honest but cannot stop a close that requires no keyword.
+    // The runbook must record this so the tracker's closed state is
+    // never read as the window closing, and must state the operational
+    // rule the instance proves: check the window row, not the issue
+    // state. Verified live at the 21:28 UTC reopen: zero
+    // pull_request_target successes here since 2026-12-02, newest
+    // in-class failure 48149205743 at 20:02:59Z, all five siblings
+    // firing within the previous 80 minutes.
+    expect(runbook).toContain('**Post-merge verification 2026-12-08 21:30 UTC, the sixth collateral\nclose**')
+    expect(runbook).toContain('the count-refresh record itself (PR #4104, merged 20:21:37Z)\nclosed the tracker one second later at 20:21:38Z with **no closing\nkeyword anywhere**')
+    expect(runbook).toContain('cite the\ntracker with `Refs` only, and the head had been amended earlier that\nday specifically to strip a literal closing-keyword sequence out of\nits description of the #4096 close')
+    expect(runbook).toContain('The close rode the association\nthe hive\'s sweep created at 19:55:39Z when it linked #4104 to the\ntracker over that `Refs` citation')
+    expect(runbook).toContain('the sixth instance of the class and its second\ndistinct mechanism')
+    expect(runbook).toContain('a relay-rewritten closing\nkeyword in a merged PR body')
+    expect(runbook).toContain('a sweep\nconnection over a non-closing citation')
+    expect(runbook).toContain('the guard makes the record honest, it cannot stop a close that\nrequires no keyword')
+    expect(runbook).toContain('Any future close of a burst tracker while the\nwindow row above still says "still open" is a collateral close; check\nthe window, not the issue state')
+    // The reopen evidence must name the live-burst facts that made the
+    // close condition unmet at 21:30 UTC.
+    expect(runbook).toContain('zero `pull_request_target` successes here since\n2026-12-02 06:02:28Z, the newest in-class failure PR Verifier\n48149205743 at 20:02:59Z')
+    expect(runbook).toContain('all five siblings firing within the previous 80 minutes (console\n21:28:37Z, console-marketplace 21:16:16Z, docs 21:11:10Z, homebrew-tap\n20:39:32Z, kubestellar-mcp 20:22:00Z)')
+    // docs/slo.md and the README index must carry the sixth instance
+    // too, so an index-only or SLO-only reader cannot take the tracker's
+    // closed state for the window closing.
+    const slo = readFileSync(SLO, 'utf-8')
+    expect(slo).toContain('A sixth followed the same\nevening (2026-12-08 20:21:38Z, one second after the count-refresh PR\n#4104 merged, with no closing keyword anywhere')
+    expect(slo).toContain('the close rode the\nhive sweep\'s association over the PR\'s `Refs` citation, a second\nmechanism beyond the rewritten keyword')
+    expect(slo).toContain('a burst tracker\'s closed state is not evidence the\nwindow closed; check the runbook\'s window row, not the issue state')
+    const readme = readFileSync(join(REPO_ROOT, 'runbooks', 'README.md'), 'utf-8')
+    expect(readme).toContain('a sixth collateral close followed at 20:21:38Z, one second after the count-refresh PR #4104 merged, with no closing keyword anywhere')
+    expect(readme).toContain('the close rode the hive sweep\'s association over the PR\'s `Refs` citation, a second mechanism beyond the rewritten keyword')
+    expect(readme).toContain('check the runbook\'s window row')
+  })
+
   it('records the collateral close of the first-slot record\'s own tracker, so its closed state is not misread as the window closing', () => {
     // #4079 (the tracking issue for this first-slot record) was closed
     // by the hive's closed-by-merged-pr sweep at 2026-12-07T22:34:31Z

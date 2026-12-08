@@ -354,7 +354,16 @@ keyword the relay rewrote into the PR body over the commit's `Refs`;
 the same rewrite was caught pre-merge on kubestellar/docs#7830) and
 reopened the same evening by the operations lane - the fifth instance
 of the #4065 collateral-close class, now recorded in the runbook's
-post-first-run verification paragraph. The manual history check in the
+post-first-run verification paragraph. A sixth followed the same
+evening (2026-12-08 20:21:38Z, one second after the count-refresh PR
+#4104 merged, with no closing keyword anywhere: the close rode the
+hive sweep's association over the PR's `Refs` citation, a second
+mechanism beyond the rewritten keyword; reopened 21:28 UTC over live
+burst evidence, all five siblings still firing) - recorded in the
+runbook's post-merge verification paragraph, with the operational
+rule it proves: a burst tracker's closed state is not evidence the
+window closed; check the runbook's window row, not the issue state.
+The manual history check in the
 runbook's Detection section remains the way to audit a window between
 patrol runs or to triage a firing.
 
