@@ -136,6 +136,11 @@ This project is licensed under the Apache License 2.0 - see the [LICENSE](LICENS
 
 ## Community
 
-- [Slack Channel](https://cloud-native.slack.com/archives/C097094RZ3M)
+KubeStellar is a CNCF sandbox project with an active community, and this repository is part of it. The channels below are the parent project's; they are where console-kb development is discussed too.
+
+- Instantly get access to our documents and meeting invites at [kubestellar.io/joinus](https://kubestellar.io/joinus)
+- The [`#kubestellar-dev` channel](https://cloud-native.slack.com/archives/C097094RZ3M) in the [CNCF Slack workspace](https://slack.cncf.io/)
+- The [kubestellar-dev](https://groups.google.com/g/kubestellar-dev) mailing list for development discussions and the [kubestellar-users](https://groups.google.com/g/kubestellar-users) mailing list for user discussions
+- The [community meetings page](https://kubestellar.io/docs/community/community-meetings) for calendar, agendas, notes, and recordings
 - [Website](https://kubestellar.io)
 - [Console Documentation](https://github.com/kubestellar/console#readme)
