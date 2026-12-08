@@ -331,14 +331,19 @@ docs-only companion closed it), landed 2026-12-07 as
 `.github/workflows/startup-failure-patrol.yml` from a workflows-capable
 lane, calling the tested `list-runs`/`patrol-body` modes of
 `scripts/startup-failure-patrol.mjs` daily on a 26-hour lookback.
-First-slot state (verified 2026-12-07 19:55 UTC): both halves of the
-split landed 12:12 UTC that day and neither has run yet; the first
+First-slot state (verified 2026-12-07 19:55 UTC, re-verified 2026-12-08
+03:48 UTC pre-first-slot): both halves of the split landed 12:12 UTC
+that day and neither has run yet at either verification; the first
 cron slots are 2026-12-08 (06:30 UTC for the alert canary, 08:13 UTC
 for the patrol), so until the first patrol run the manual history
 check in the runbook's Detection section remains the only live
 detector - the landed files are not yet detection-in-force, and the
 first patrol run will open the fresh burst-tracking tracker that
-then carries the running count record.
+then carries the running count record. The re-verification also
+confirmed the burst is live in the patrol's 26-hour lookback (67
+in-window `startup_failure` runs through 00:45:00Z that morning), so
+the first run will open that tracker rather than report a clean
+window.
 
 This silent-failure gap is not limited to cron-triggered workflows: `PR
 Verifier` (`.github/workflows/pr-verifier.yml`, triggered on

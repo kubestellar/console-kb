@@ -184,11 +184,13 @@ Prevention below. The working detector is the scheduled
 `startup-failure-patrol.yml` (Prevention spec 1, landed 2026-12-07):
 it queries the Actions API daily on a 26-hour lookback and files one
 deduplicated burst-tracking issue. **First-slot state, verified
-2026-12-07 19:55 UTC**: both halves of the split landed 12:12 UTC that
-day (PR #4068) and neither has run yet (`total_count: 0` on both
-workflows' run lists); GitHub schedules their first cron slots for
-2026-12-08 - 06:30 UTC for the alert canary, 08:13 UTC for the patrol -
-so until then the manual check below remains the ONLY live detector,
+2026-12-07 19:55 UTC and re-verified 2026-12-08 03:48 UTC** (the
+re-verification is recorded below; both check the same facts): both
+halves of the split landed 12:12 UTC that day (PR #4068) and neither
+has run yet (`total_count: 0` on both workflows' run lists at both
+verifications); GitHub schedules their first cron slots for 2026-12-08
+- 06:30 UTC for the alert canary, 08:13 UTC for the patrol - so until
+then the manual check below remains the ONLY live detector,
 and a triager reading "landed" in this runbook or `docs/slo.md` must
 not mistake files-on-disk for detection-in-force. The first patrol run
 will OPEN a fresh tracker (its dedup step searches open issues with
@@ -200,7 +202,34 @@ closing keyword, and it stays open until a patrol window reports a
 clean pass (the tracker-state contract #4065's collateral-close rule
 and `workflow-half-tracker-drift.test.mjs` guard). The manual check
 below remains the way to audit a window between patrol runs, or to
-triage a firing):
+triage a firing).
+
+**Re-verification 2026-12-08 03:48 UTC, pre-first-slot** (about nine
+hours before the patrol's 08:13 UTC first cron slot): `total_count` is
+still 0 on both workflows' run lists - the patrol and the canary have
+never run - so every "not yet run" statement above still holds, and
+the first-slot facts remain the operative guidance for any responder
+triaging the still-open window before the slots arrive. That the
+absence of runs is a first-slot delay and not a dead scheduler is
+verified by the repository's other cron workflows firing normally
+today: `Stale Issues` (`.github/workflows/stale.yml`) ran on its
+schedule at 2026-12-08T00:26:20Z and completed `success`. The burst
+the patrol exists for is live in the 26-hour lookback it will query:
+67 `pull_request_target` `startup_failure` runs between
+2026-12-07T03:25:06Z and 2026-12-08T00:45:00Z (PR Verifier 47956530290
+at 00:44:58Z the newest verified: `startup_failure`, zero jobs on
+`/jobs`, the class signature), while `Greetings` still succeeds on the
+`issues` event (47970141486 at 02:21:28Z) - so the first patrol run
+WILL find the burst, WILL open the fresh dedup-titled tracker, and the
+count record it starts must be cited with `Refs` per the contract
+above. The tracker-state contract matters here for a reason this
+re-verification observed directly: #4079 (the first-slot record's own
+tracking issue) was closed by the hive's `closed-by-merged-pr` sweep
+at 2026-12-07T22:34:31Z after PR #4080's merge, over its explicit
+close condition (a patrol window reporting a clean pass, unmet while
+the burst is live) - the fourth collateral-close shape in the org
+(kubestellar/kubestellar-mcp #1472/#1483 documented three). Do not
+treat #4079's closed state as the window closing; it was not.
 
 ```bash
 gh run list --repo kubestellar/console-kb --workflow=pr-verifier.yml \
