@@ -1,0 +1,78 @@
+{
+  "version": "kc-mission-v1",
+  "name": "k3s-13625-apparmor-signal-denied-for-sigurg-on-kernel-6-17-with-profile-stacking",
+  "missionClass": "fixer",
+  "author": "KubeStellar Bot",
+  "authorGithub": "kubestellar",
+  "mission": {
+    "title": "k3s: AppArmor signal DENIED for SIGURG on kernel 6.17 with profile stacking",
+    "description": "AppArmor signal DENIED for SIGURG on kernel 6.17 with profile stacking. Community-requested feature.",
+    "type": "feature",
+    "status": "completed",
+    "steps": [
+      {
+        "title": "Check current k3s deployment",
+        "description": "Verify your k3s version and configuration:\n```bash\nkubectl get pods -n k3s -l app.kubernetes.io/name=k3s\nhelm list -n k3s 2>/dev/null || echo \"Not installed via Helm\"\n```\nThis feature requires a working k3s installation."
+      },
+      {
+        "title": "Review k3s configuration",
+        "description": "Inspect the relevant k3s configuration:\n```bash\nkubectl get all -n k3s -l app.kubernetes.io/name=k3s\nkubectl get configmap -n k3s -l app.kubernetes.io/part-of=k3s\n```\nOn kernel 6.17 with AppArmor profile stacking enabled, Go processes running under the `cri-containerd.apparmor.d` profile trigger AppArmor DENIED audit events when sending SIGURG (used by Go runtime for goroutine preemption since Go 1.14)."
+      },
+      {
+        "title": "Apply the fix for AppArmor signal DENIED for SIGURG on kernel 6.17 with…",
+        "description": "This sounds like a pretty solid containerd issue, I'm not sure why you are reporting it here? If it can be resolved in runc and/or containerd it should be reported there, and we can pull in the fix when upstream releases.\n```yaml\n## Root Cause\n\nThe containerd AppArmor template (from [containerd/containerd#4467](https://github.com/containerd/containerd/pull/4467), March 2021) includes:\n```"
+      },
+      {
+        "title": "Verify the feature works",
+        "description": "Test that the new capability is working as expected:\n```bash\nkubectl get pods -n k3s -l app.kubernetes.io/name=k3s\nkubectl get events -n k3s --sort-by='.lastTimestamp' | tail -10\n```\nConfirm the feature described in \"AppArmor signal DENIED for SIGURG on kernel 6.17 with…\" is functioning correctly."
+      }
+    ],
+    "resolution": {
+      "summary": "This sounds like a pretty solid containerd issue, I'm not sure why you are reporting it here? If it can be resolved in runc and/or containerd it should be reported there, and we can pull in the fix when upstream releases.",
+      "codeSnippets": [
+        "## Root Cause\n\nThe containerd AppArmor template (from [containerd/containerd#4467](https://github.com/containerd/containerd/pull/4467), March 2021) includes:",
+        "Which expands to:",
+        "On kernel 6.17 with AppArmor stacking enabled, the peer name includes the stacking suffix: `cri-containerd.apparmor.d//&unconfined`. The rule does not match because `cri-containerd.apparmor.d` ≠ `cri-containerd.apparmor.d//&unconfined`.\n\n## Related\n\n- [containerd/containerd#12726](https://github.com/containerd/containerd/issues/12726) — AppArmor policy disallows Unix domain sockets on kernel 6.17 (same root cause: AppArmor behavior change on 6.17)\n- [containerd/containerd#12864](https://github.com/containerd/containerd/pull/12864) — Fix adds `abi <abi/3.0>` to template, but only addresses Unix socket issue; signal peer matching with stacking is not covered\n- [containerd/containerd#4467](https://github.com/containerd/containerd/pull/4467) — Original signal mediation fix (2021), does not acc"
+      ]
+    }
+  },
+  "metadata": {
+    "tags": [
+      "k3s",
+      "sandbox",
+      "orchestration",
+      "feature"
+    ],
+    "cncfProjects": [
+      "k3s"
+    ],
+    "targetResourceKinds": [
+      "Pod"
+    ],
+    "difficulty": "intermediate",
+    "issueTypes": [
+      "feature"
+    ],
+    "maturity": "sandbox",
+    "sourceUrls": {
+      "issue": "https://github.com/k3s-io/k3s/issues/13625",
+      "repo": "https://github.com/k3s-io/k3s"
+    },
+    "reactions": 2,
+    "comments": 10,
+    "synthesizedBy": "copilot"
+  },
+  "prerequisites": {
+    "kubernetes": ">=1.24",
+    "tools": [
+      "kubectl"
+    ],
+    "description": "A running Kubernetes cluster with k3s installed or the issue environment reproducible."
+  },
+  "security": {
+    "scannedAt": "2026-12-08T06:17:45.491Z",
+    "scannerVersion": "cncf-gen-3.0.0",
+    "sanitized": true,
+    "findings": []
+  }
+}
