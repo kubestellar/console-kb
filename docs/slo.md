@@ -43,7 +43,7 @@ The console-side field definitions (which event answers which adoption-metrics r
 the community-vs-generated author split this repo can compute locally from
 `fixes/index.json`'s `author` fields, excluding the automation and placeholder
 identities that are not external contributors (#4087): 18 community-authored missions from 3 authors,
-9 owner-authored under a partner project's name, against 1,703 generated ones, ~1% community content) are mapped in
+9 owner-authored under a partner project's name, against 1,705 generated ones, ~1% community content) are mapped in
 [kubestellar/console#25218](https://github.com/kubestellar/console/pull/25218)'s
 `docs/ADOPTION-METRICS.md` update. A doc-drift test pins this section's claims to the
 files that carry them (`scripts/__tests__/slo-ga4-adoption-signals-drift.test.mjs`).
@@ -291,11 +291,11 @@ same minute. Two bursts are on record: 2026-11-09 (three windows across
 #3954-#3959, 24 runs). Neither burst was visible to the alert as it
 stood then: its gate was `conclusion == 'failure'` only, and these runs
 conclude `startup_failure`. The 2026-12-04 window then **did not
-close**: at last verification (2026-12-07 19:55 UTC) it had been open
-89.0 hours with 450 `startup_failure` runs (PR Verifier 156,
-Greetings 79, AI Fix with Copilot 79, Copilot PR Automation 136), zero
+close**: at last verification (2026-12-08 19:25 UTC) it had been open
+112.5 hours with 512 `startup_failure` runs (PR Verifier 175,
+Greetings 92, AI Fix with Copilot 94, Copilot PR Automation 151), zero
 `pull_request_target` successes on any of the four since 2026-12-02
-06:02:28 UTC (133.9 hours before that verification), and 72 PRs merged
+06:02:28 UTC (157.4 hours before that verification), and 86 PRs merged
 with no verify check - while the same
 workflows' files kept working on other events (`Greetings` succeeded on
 `issues` throughout) and a mid-outage change to `pr-verifier.yml`
@@ -332,19 +332,43 @@ docs-only companion closed it), landed 2026-12-07 as
 `.github/workflows/startup-failure-patrol.yml` from a workflows-capable
 lane, calling the tested `list-runs`/`patrol-body` modes of
 `scripts/startup-failure-patrol.mjs` daily on a 26-hour lookback.
-First-slot state (verified 2026-12-07 19:55 UTC, re-verified 2026-12-08
+First-run state (verified 2026-12-08 19:25 UTC; the pre-slot record
+below is kept as history): both halves of the split landed 12:12 UTC
+Dec 7 and both first cron slots ran and completed `success` on
+2026-12-08 - the alert canary at 06:39:45Z (run 48004060366; alert
+workflow run count 100 in its 24-hour window, so the watched alert is
+alive and the canary filed nothing) and the patrol at 08:22:17Z (run
+48018929376). The patrol's first run is the wiring's first live
+proof: it found the burst in its 26-hour lookback (87 in-window
+`startup_failure` runs across 19 branches), dedup-searched for an open
+tracker with its exact title, found none, and opened tracker #4095 at
+08:22:27Z, which now carries the running count record. The landed
+files are therefore detection-in-force as of the first slot. Two
+timing limits on that first run: it predates the spec 8 steps' merge
+(14:07:17Z, PR #4096), so the Dec 9 slot is the first to exercise the
+clean-window comment path and the outcome record; and its 26-hour
+lookback cannot see the window's full 112.5h extent, so the runbook's
+window row remains the full-window record. The tracker itself was
+collateral-closed one second after PR #4096 merged (a `Fixes #4095`
+keyword the relay rewrote into the PR body over the commit's `Refs`;
+the same rewrite was caught pre-merge on kubestellar/docs#7830) and
+reopened the same evening by the operations lane - the fifth instance
+of the #4065 collateral-close class, now recorded in the runbook's
+post-first-run verification paragraph. The manual history check in the
+runbook's Detection section remains the way to audit a window between
+patrol runs or to triage a firing.
+
+Pre-slot record (verified 2026-12-07 19:55 UTC, re-verified 2026-12-08
 03:48 UTC pre-first-slot): both halves of the split landed 12:12 UTC
-that day and neither has run yet at either verification; the first
-cron slots are 2026-12-08 (06:30 UTC for the alert canary, 08:13 UTC
+that day and neither had run yet at either verification; the first
+cron slots were 2026-12-08 (06:30 UTC for the alert canary, 08:13 UTC
 for the patrol), so until the first patrol run the manual history
-check in the runbook's Detection section remains the only live
-detector - the landed files are not yet detection-in-force, and the
-first patrol run will open the fresh burst-tracking tracker that
-then carries the running count record. The re-verification also
-confirmed the burst is live in the patrol's 26-hour lookback (67
-in-window `startup_failure` runs through 00:45:00Z that morning), so
-the first run will open that tracker rather than report a clean
-window.
+check in the runbook's Detection section remained the only live
+detector - the landed files were not yet detection-in-force - and the
+re-verification confirmed the burst was live in the patrol's 26-hour
+lookback (67 in-window `startup_failure` runs through 00:45:00Z that
+morning), so the first run was known in advance to open the tracker
+rather than report a clean window. Both predictions held.
 
 This silent-failure gap is not limited to cron-triggered workflows: `PR
 Verifier` (`.github/workflows/pr-verifier.yml`, triggered on

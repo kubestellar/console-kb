@@ -121,7 +121,7 @@ and run logs returning 404 because no job ever started):
 | 2026-11-09 17:42:57-17:43:00 | `quality/fix-mission-index-falco-3733` (PR #3917) | same four | every `pull_request`-triggered workflow on the same head |
 | 2026-12-04 02:55:46-02:56:24 | `hive/adopt-3936`/`3941`/`3942`/`3943`/`3944`/`3947` (PRs #3954-#3959) | same four, on all six PRs, 24 runs total | every `pull_request`-triggered workflow on all six heads |
 | 2026-12-04 02:55-10:49 (sustained, not a short burst) | every `pull_request_target`-triggered branch pushed in the window: `hive/adopt-3936`-`3947`, `quality/test-llm-env-isolation`, `ops/pr-target-startup-failure-alert`, `scanner/fix-3963`, `scanner/fix-3967-startup-failure-alert`, `outreach/*`, `telemetry/*` | all four, at a sustained elevated rate all morning: 31 PR Verifier, 18 Greetings, 18 AI Fix with Copilot, 28 Copilot PR Automation runs | every `pull_request`-triggered workflow on the same heads, throughout |
-| 2026-12-04 02:55:46 - **still open** at last verification (2026-12-07 19:55 UTC; window 89.0h, and 133.9h since the last `pull_request_target` success on any of the four - two different clocks, do not conflate them: the 72.8h this row first recorded was the second, not the first) | the window above never closed: every `pull_request_target`-triggered branch pushed since, including `quality/freshness-audit-runcli-seam`, `ci/4023-gate-summaries`, `architect/scheduled-fleet-inventory-4024`, `chore/4001-remove-dead-solutions-catalog`, `scanner/audit-workflow`, `ops/push-coverage-threshold-gap`, `telemetry/coverage-record-cause-b`, `telemetry/generator-run-summaries`, `cncf-mission/cilium-39843-*`, `cncf-mission/karmada-4969-*`, `guide/docs-contributing-generation-report-4003`, `sec/*`, `quality/cover-reexport-shims`, `outreach/readme-fix-format`, `strategy/*`, `dependabot/*` | all four, at a 100% failure rate for every `pull_request_target` run of any of them: 450 `startup_failure` runs total (PR Verifier 156, Greetings 79, AI Fix with Copilot 79, Copilot PR Automation 136; 250 at the 06:50 UTC verification this row first recorded, 282 at the 17:20 UTC one, 299 at the 01:48 UTC one, 313 at the 05:31 UTC one, 327 at the 06:53 UTC one, 446 at the 2026-12-07 18:40 UTC one); the last `pull_request_target` **success** on any of the four was 2026-12-02 06:02:28 (PR Verifier 46821558284, Greetings 46821558811); 72 PRs merged in the window with zero verify feedback | every `pull_request`-triggered workflow on the same heads, throughout; `Greetings` also still succeeds on the `issues` event (47 successes since the window opened, e.g. 2026-12-07 18:47:12, an hour after the window's newest `pull_request_target` failure on that workflow at 17:15:48; newest failure overall: Copilot PR Automation 47876617602 at 2026-12-07 17:15:52, same zero-jobs/404-logs signature, re-verified: /jobs total_count: 0) |
+| 2026-12-04 02:55:46 - **still open** at last verification (2026-12-08 19:25 UTC; window 112.5h, and 157.4h since the last `pull_request_target` success on any of the four - two different clocks, do not conflate them: the 72.8h this row first recorded was the second, not the first) | the window above never closed: every `pull_request_target`-triggered branch pushed since, including `quality/freshness-audit-runcli-seam`, `ci/4023-gate-summaries`, `architect/scheduled-fleet-inventory-4024`, `chore/4001-remove-dead-solutions-catalog`, `scanner/audit-workflow`, `ops/push-coverage-threshold-gap`, `telemetry/coverage-record-cause-b`, `telemetry/generator-run-summaries`, `cncf-mission/cilium-39843-*`, `cncf-mission/karmada-4969-*`, `guide/docs-contributing-generation-report-4003`, `sec/*`, `quality/cover-reexport-shims`, `outreach/readme-fix-format`, `strategy/*`, `dependabot/*`, the Dec-8 `telemetry/*`/`scanner/*`/`architect/*` branches the patrol's first tracker lists | all four, at a 100% failure rate for every `pull_request_target` run of any of them: 512 `startup_failure` runs total (PR Verifier 175, Greetings 92, AI Fix with Copilot 94, Copilot PR Automation 151; 250 at the 06:50 UTC verification this row first recorded, 282 at the 17:20 UTC one, 299 at the 01:48 UTC one, 313 at the 05:31 UTC one, 327 at the 06:53 UTC one, 446 at the 2026-12-07 18:40 UTC one, 450 at the 2026-12-07 19:55 UTC one, 512 at the 2026-12-08 19:25 UTC one); the last `pull_request_target` **success** on any of the four was 2026-12-02 06:02:28 (PR Verifier 46821558284, Greetings 46821558811); 86 PRs merged in the window with zero verify feedback | every `pull_request`-triggered workflow on the same heads, throughout; `Greetings` also still succeeds on the `issues` event (54 successes since the window opened, e.g. 2026-12-07 18:47:12, an hour after the window's then-newest `pull_request_target` failure on that workflow at 17:15:48; newest failure overall: PR Verifier 48077247078 at 2026-12-08 14:05:02 on `arch/extend-workflow-half-enum`, same zero-jobs/404-logs signature, re-verified: /jobs total_count: 0) |
 
 **Why this is not the #3336 pin-drift class:**
 
@@ -169,9 +169,9 @@ observations; nothing in this repository's own files reproduces or
 explains it. Treat the root cause as an external transient until
 evidence narrows it. **But the window does not have to be short**: the
 2026-12-04 window did not close after minutes or hours - at its last
-verification (2026-12-07 19:55 UTC) it had been open 89.0 hours with
-450 `startup_failure` runs, zero `pull_request_target` successes since
-2026-12-02, and 72 PRs merged with no verify check, which this class's
+verification (2026-12-08 19:25 UTC) it had been open 112.5 hours with
+512 `startup_failure` runs, zero `pull_request_target` successes since
+2026-12-02, and 86 PRs merged with no verify check, which this class's
 original "short window" framing did not anticipate. A window this long
 stops being a transient to wait out and becomes an outage to escalate
 (see the mitigation bound below).
@@ -183,39 +183,47 @@ so no payload can ever reach that arm; verified 2026-12-04, see
 Prevention below. The working detector is the scheduled
 `startup-failure-patrol.yml` (Prevention spec 1, landed 2026-12-07):
 it queries the Actions API daily on a 26-hour lookback and files one
-deduplicated burst-tracking issue. **First-slot state, verified
-2026-12-07 19:55 UTC and re-verified 2026-12-08 03:48 UTC** (the
-re-verification is recorded below; both check the same facts): both
-halves of the split landed 12:12 UTC that day (PR #4068) and neither
-has run yet (`total_count: 0` on both workflows' run lists at both
-verifications); GitHub schedules their first cron slots for 2026-12-08
-- 06:30 UTC for the alert canary, 08:13 UTC for the patrol - so until
-then the manual check below remains the ONLY live detector,
-and a triager reading "landed" in this runbook or `docs/slo.md` must
-not mistake files-on-disk for detection-in-force. The first patrol run
-will OPEN a fresh tracker (its dedup step searches open issues with
-label `workflow-failure` for the exact title "Workflow failure:
-pull_request_target startup_failure burst", and no such open issue
-exists - the class's prior trackers #3967 and successors are all
-closed); burst-record PRs must cite that tracker with `Refs`, never a
-closing keyword, and it stays open until a patrol window reports a
-clean pass (the tracker-state contract #4065's collateral-close rule
-and `workflow-half-tracker-drift.test.mjs` guard). The manual check
-below remains the way to audit a window between patrol runs, or to
-triage a firing).
+deduplicated burst-tracking issue. **First-run state, verified
+2026-12-08 19:25 UTC** (the pre-slot record this supersedes is kept,
+as history, below): both halves of the split landed 12:12 UTC Dec 7
+(PR #4068) and **both first cron slots have now run and completed
+`success`** - the alert canary at 06:39:45Z (run 48004060366; its
+count line read "Alert workflow runs in the last 24h: 100", so the
+alert workflow it watches is demonstrably alive and the canary went
+green without filing) and the patrol at 08:22:17Z (run 48018929376).
+The patrol's first run is the wiring's first live proof end to end:
+its list step found the burst in the 26-hour lookback, its dedup step
+searched open issues with label `workflow-failure` for the exact title
+"Workflow failure: pull_request_target startup_failure burst", found
+none (the class's prior trackers #3967 and successors were all
+closed), and its "Open new issue" step created the fresh tracker
+#4095 at 08:22:27Z with an 87-run/19-branch table - detection-in-force,
+not files-on-disk. Two limits of that first run, both by timing: it
+predates the spec 8 steps' merge (14:07:17Z, PR #4096), so it carried
+neither the clean-window comment path nor the outcome record - the
+Dec 9 08:13 UTC slot is the first to exercise either - and it saw only
+its 26-hour lookback (the burst is 100+ hours old; see the window row
+below for the full-window counts). Burst-record PRs must cite that
+tracker with `Refs`, never a closing keyword, and it stays open until
+a patrol window reports a clean pass (the tracker-state contract
+#4065's collateral-close rule and
+`workflow-half-tracker-drift.test.mjs` guard). The manual check below
+remains the way to audit a window between patrol runs, or to triage a
+firing.
 
 **Re-verification 2026-12-08 03:48 UTC, pre-first-slot** (about nine
-hours before the patrol's 08:13 UTC first cron slot): `total_count` is
-still 0 on both workflows' run lists - the patrol and the canary have
-never run - so every "not yet run" statement above still holds, and
-the first-slot facts remain the operative guidance for any responder
-triaging the still-open window before the slots arrive. That the
-absence of runs is a first-slot delay and not a dead scheduler is
-verified by the repository's other cron workflows firing normally
-today: `Stale Issues` (`.github/workflows/stale.yml`) ran on its
-schedule at 2026-12-08T00:26:20Z and completed `success`. The burst
-the patrol exists for is live in the 26-hour lookback it will query:
-67 `pull_request_target` `startup_failure` runs between
+hours before the patrol's 08:13 UTC first cron slot; kept below as the
+record of what was known before either workflow had ever run):
+`total_count` is still 0 on both workflows' run lists - the patrol and
+the canary have never run - so every "not yet run" statement above
+still holds, and the first-slot facts remain the operative guidance
+for any responder triaging the still-open window before the slots
+arrive. That the absence of runs is a first-slot delay and not a dead
+scheduler is verified by the repository's other cron workflows firing
+normally today: `Stale Issues` (`.github/workflows/stale.yml`) ran on
+its schedule at 2026-12-08T00:26:20Z and completed `success`. The
+burst the patrol exists for is live in the 26-hour lookback it will
+query: 67 `pull_request_target` `startup_failure` runs between
 2026-12-07T03:25:06Z and 2026-12-08T00:45:00Z (PR Verifier 47956530290
 at 00:44:58Z the newest verified: `startup_failure`, zero jobs on
 `/jobs`, the class signature), while `Greetings` still succeeds on the
@@ -230,6 +238,40 @@ close condition (a patrol window reporting a clean pass, unmet while
 the burst is live) - the fourth collateral-close shape in the org
 (kubestellar/kubestellar-mcp #1472/#1483 documented three). Do not
 treat #4079's closed state as the window closing; it was not.
+
+**Post-first-run verification 2026-12-08 19:25 UTC**: both predictions
+above were borne out by the slots and the window is still open. The
+canary ran green (06:39:45Z, count 100); the patrol ran green and
+opened tracker #4095 (08:22:27Z, 87 runs/19 branches in its lookback).
+Re-measured on the full per-workflow `pull_request_target` history
+(the prior verifications' method): window open **112.5h** (2026-12-04
+02:55:46Z to 19:25Z), **157.4h** since the last `pull_request_target`
+success (2026-12-02 06:02:28), **512** in-window `startup_failure`
+runs (PR Verifier 175, Greetings 92, AI Fix with Copilot 94, Copilot
+PR Automation 151; 203/94/93/59/63 per day Dec 4-8 partial), **86**
+PRs merged with no verify check, `Greetings` still green on the
+`issues` event (54 successes since the window opened, newest
+04:03:16Z), and the burst still sibling-correlated the same evening
+(console 18:58:58Z, console-marketplace 19:08:43Z, kubestellar-mcp
+17:48:35Z, homebrew-tap 18:51:51Z, docs 17:50:16Z). The newest
+in-window failure here was PR Verifier 48077247078 at 14:05:02Z (zero
+jobs re-verified on `/jobs`); no `pull_request_target` run has
+occurred in this repository since only because no PR has opened - the
+lull is absence of trigger events, not a cleared window. And the
+tracker-state contract was needed a fifth time, one day after the
+fourth: **#4095 (the patrol's own first tracker) was closed at
+14:07:18Z, one second after PR #4096 (the spec 8 wiring) merged, via
+the `Fixes #4095` keyword in the PR body - whose same closing line
+reads "the wiring does not close it - the burst is still live", and
+whose commit message carries `Refs #4095`.** The live PR body's
+`Fixes` plus the `<!-- hive:issue-link-fixed -->` marker beneath it is
+the relay's link-rewrite signature (caught pre-merge on
+kubestellar/docs#7830 the same day); here it landed, and prow executed
+the close two minutes after an in-class failure. The tracker was
+reopened the same evening by the operations lane with the live
+re-measurement as evidence - do not treat any brief closed state of
+#4095 as the window closing either; it closes on a patrol clean pass,
+not a wiring merge.
 
 **Closing the loop: the tracker's close condition.** The burst-tracking
 issue the patrol opens (or comments on) stays open until TWO conditions
@@ -287,8 +329,8 @@ SHAs succeeded, you have this incident class, not a repository defect.
 - `PR Verifier`: the PR title/body presence check does not run; affected
   PRs show no `verify` check for that head SHA. Tolerable for a short
   burst, but if the window persists, PR hygiene enforcement is silently
-  off - and it did persist: the open 2026-12-04 window ran past 89
-  hours with 72 PRs merged and no verify check on any of them.
+  off - and it did persist: the open 2026-12-04 window ran past 112
+  hours with 86 PRs merged and no verify check on any of them.
 - `Greetings`: first-time contributors get no greeting comment. Cosmetic.
 - `AI Fix with Copilot` / `Copilot PR Automation`: both carry `if:`
   gates restricting them to PRs authored by the `Copilot` login, so on
@@ -311,7 +353,7 @@ SHAs succeeded, you have this incident class, not a repository defect.
    recorded short bursts, runs immediately after the window (and re-runs
    on unaffected branches during the window) succeeded with no change.
    **Bound this check**: if the window is still open more than a few
-   hours after it starts (the open 2026-12-04 window passed 89h), stop
+   hours after it starts (the open 2026-12-04 window passed 112h), stop
    treating it as a transient to wait out - it will not close on its
    own schedule, and step 4's escalation applies with the window's full
    run list as evidence.
@@ -326,7 +368,7 @@ SHAs succeeded, you have this incident class, not a repository defect.
    the run IDs - the evidence needed (zero jobs, zero check runs,
    404-on-logs, actor and timestamps) is exactly what this section
    documents how to collect. A window that stays open for days meets
-   this bar on its own: the open 2026-12-04 window had 72 PRs merged
+   this bar on its own: the open 2026-12-04 window had 86 PRs merged
    with no verify feedback, which is a material disruption even though
    no required check blocks on it (branch protection's required status
    checks are off; the loss is silent hygiene enforcement, not merge
