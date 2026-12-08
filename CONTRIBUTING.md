@@ -37,6 +37,7 @@ Your fixer file must conform to the `kc-mission-v1` format:
   - YAML is preferred for hand-authored fixes because it supports comments
 - **Naming**: Use kebab-case for the filename and `name` field (e.g., `install-cert-manager.yaml`)
 - **Required fields**: `version`, `name`, `mission`
+- **Author fields**: set `author` to the human contributor's name (and `authorGithub` to their GitHub handle) so the catalog's community-vs-generated author split stays meaningful (#4087); automation and placeholder labels are excluded from the community count
 - **Schema reference**: [`docs/fixer-schema.yaml`](docs/fixer-schema.yaml) contains the complete annotated field reference and example
 - **Local validation**: Before opening a PR, run the mission validator described in Step 3 (`npm run validate` or `node scripts/validate-schema.mjs <path>`) to catch schema issues early
 
