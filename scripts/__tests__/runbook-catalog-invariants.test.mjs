@@ -398,6 +398,31 @@ describe('fixes/index.json integrity', { timeout: 30_000 }, () => {
     }
     expect(offenders).toEqual([])
   })
+
+  // Drift guard for the category derivation (#4086): when a source mission
+  // file declares a category (top-level or metadata.category), the published
+  // index entry must agree with it. The non-emptiness check above passed for
+  // months while all 11 runbook entries published their filename as category
+  // (e.g. "node-drain.json" instead of the declared "runbook") because
+  // nothing ever compared the published value back to the declared one.
+  it('index category agrees with the source file whenever one is declared', () => {
+    const offenders = []
+    for (const m of idx.missions) {
+      const abs = path.join(REPO_ROOT, m.path)
+      if (!fs.existsSync(abs)) continue // covered by the resolve check above
+      let data
+      try {
+        data = readJson(abs)
+      } catch {
+        continue // malformed source files are covered elsewhere
+      }
+      const declared = data.category ?? data.metadata?.category
+      if (declared && declared !== m.category) {
+        offenders.push(`${m.path}: declared ${JSON.stringify(declared)}, published ${JSON.stringify(m.category)}`)
+      }
+    }
+    expect(offenders).toEqual([])
+  })
 })
 
 // ---------------------------------------------------------------------------

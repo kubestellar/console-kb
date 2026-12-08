@@ -35,9 +35,16 @@ function extractMetadata(content, filePath) {
     const data = filePath.endsWith('.json') ? JSON.parse(content) : parseYaml(content);
     if (!data || (!data.title && !data.mission?.title)) return null;
     
-    // Preserve category from mission file; fall back to path-based derivation
+    // Preserve category from mission file; fall back to path-based derivation.
+    // Read order: top-level category first, then metadata.category (where
+    // runbooks/*.json and some fixes/ missions declare it — the placement
+    // the original runbook-wiring commit 6cf3c5c9 intended to preserve),
+    // then the directory-name fallback. Without the metadata read, runbook
+    // entries publish their filename as category (e.g. node-drain.json
+    // instead of runbook) and metadata.category-declaring fixes/ missions
+    // publish their directory instead of the declared value (#4086).
     const pathParts = relPath.split('/');
-    const category = data.category || (pathParts.length > 1 ? pathParts[1] : 'general');
+    const category = data.category || data.metadata?.category || (pathParts.length > 1 ? pathParts[1] : 'general');
 
     // Determine missionClass: explicit field > path-based > default
     let missionClass = data.missionClass;
