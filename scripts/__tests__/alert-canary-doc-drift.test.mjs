@@ -19,7 +19,14 @@
  *      forces the docs to follow in the same change;
  *   2. the docs must claim present-tense canary coverage only while a
  *      workflow invokes the mode, and the runbook's bullet must name
- *      the canary workflow file as the landed detector;
+ *      the canary workflow file as the landed detector. The slo.md
+ *      flip assertion reads only THIS half's own paragraph (sliced
+ *      between its section anchor and the one that follows it): the
+ *      freshness tier-body half carries its own copy of the same
+ *      hand-off wording ('that edit needs a workflows-capable lane
+ *      or a maintainer'), and a whole-file pin let a different
+ *      half's unwired paragraph trip this suite's wired arm (the
+ *      PR #4096 collision class);
  *   3. the runbook's spec 5 must carry the workflow YAML and the
  *      canary's defining lines, so the spec cannot silently disappear
  *      from the repository the way the origin issues' specs did
@@ -41,6 +48,29 @@ const RUNBOOK = join(
   'incident-response-scheduled-workflow-failure.md',
 )
 const SLO = join(REPO_ROOT, 'docs', 'slo.md')
+
+/**
+ * The canary half's own slice of docs/slo.md: from this half's
+ * section anchor to the next section that follows it. The slo.md
+ * flip assertion reads only this slice so that another half's
+ * paragraph (which carries its own copy of the same hand-off
+ * wording) cannot trip it - the PR #4096 collision class.
+ *
+ * Exits the test process loudly when either anchor is missing, the
+ * same contract the tier-body and patrol suites' slices use: a moved
+ * heading must fail the suite, not silently widen the slice.
+ */
+function canaryParagraph(slo) {
+  const start = slo.indexOf("A fourth alert blind spot exists for the alert's own liveness:")
+  const end = slo.indexOf('Separately, the section 2 "known exception"')
+  if (start === -1 || end === -1 || end <= start) {
+    throw new Error(
+      'canary paragraph anchors missing or out of order in docs/slo.md; ' +
+        'update canaryParagraph() when the section headings move',
+    )
+  }
+  return slo.slice(start, end)
+}
 
 /** True when any workflow file's executed body invokes the canary mode. */
 function workflowsInvokeCanaryMode() {
@@ -108,8 +138,10 @@ describe('alert-canary doc drift guards', () => {
       expect(slo).not.toMatch(/alert-canary\.yml exists in this repository/)
     } else {
       // Wired: the not-yet wording must have been dropped in the same
-      // change that added the wiring step.
-      expect(slo).not.toContain('that edit needs a workflows-capable lane or a')
+      // change that added the wiring step. Scoped to this half's own
+      // paragraph (see the header): the tier-body half's unwired
+      // paragraph legitimately carries the hand-off wording.
+      expect(canaryParagraph(slo)).not.toContain('that edit needs a workflows-capable lane or a')
       expect(runbook).not.toContain('manual history check stays the only detector')
     }
   })

@@ -25,6 +25,14 @@ import { fileURLToPath } from 'node:url'
  *   2. once a wiring step lands, detection is on the mode invocation
  *      itself - any wiring shape that calls `tier-body` flips these
  *      tests and forces the docs to follow in the same change;
+ *   2b. the flip assertions assert only THIS half's own paragraph in
+ *      docs/slo.md (sliced between its section anchor and the next
+ *      half's), not the whole file: the patrol and alert-canary halves
+ *      carry their own copies of the same hand-off wording, and a
+ *      whole-file pin lets one half's wiring PR redden THIS suite by
+ *      rewording a different half's paragraph (the PR #4096 class:
+ *      wiring the patrol flipped the patrol suite, whose wired arm
+ *      forbids a phrase the tier-body paragraph here still requires);
  *   3. the script half the docs name must be real: the tier-body mode
  *      and its test suite must exist beside the citation, so the doc
  *      cannot point at a renderer that was removed or renamed (the
@@ -43,6 +51,31 @@ const SCRIPT_SUITE = join(
   '__tests__',
   'mission-freshness-audit-tier-body.test.mjs',
 )
+
+/**
+ * The tier-body half's own slice of docs/slo.md: from this half's
+ * section anchor to the patrol half's anchor that follows it. The
+ * flip assertions below read only this slice so that another half's
+ * paragraph (which carries its own copy of the same hand-off wording)
+ * cannot flip them - see point 2b in the header.
+ *
+ * Exits the test process loudly when either anchor is missing, the
+ * same contract the runbook drift tests use for their anchors: a
+ * moved heading must fail the suite, not silently widen the slice to
+ * the whole file (which is exactly the failure mode this slice
+ * exists to prevent).
+ */
+function tierBodyParagraph(slo) {
+  const start = slo.indexOf("The audit's finding-delivery half is only half-wired")
+  const end = slo.indexOf('The startup-failure patrol has the same half-wired shape')
+  if (start === -1 || end === -1 || end <= start) {
+    throw new Error(
+      'tier-body paragraph anchors missing or out of order in docs/slo.md; ' +
+        'update tierBodyParagraph() when the section headings move',
+    )
+  }
+  return slo.slice(start, end)
+}
 
 /** True when any workflow file's executed body invokes the tier-body mode. */
 function workflowsInvokeTierBody() {
@@ -78,18 +111,23 @@ describe('mission-freshness-audit tier-body doc drift guards', () => {
   })
 
   it('the docs match the wiring state: not-yet-wired wording only while no workflow invokes the mode', () => {
+    // Scoped to this half's own paragraph (see the header's 2b): the
+    // patrol and alert-canary halves carry their own copies of the
+    // same hand-off wording, and a whole-file pin let the patrol's
+    // wiring PR redden this suite through a different paragraph.
+    const para = tierBodyParagraph(slo)
     const wired = workflowsInvokeTierBody()
     if (!wired) {
-      expect(slo).toContain('not yet invoked by any workflow')
-      expect(slo).toContain('needs a workflows-capable lane or a maintainer')
+      expect(para).toContain('not yet invoked by any workflow')
+      expect(para).toContain('needs a workflows-capable lane or a maintainer')
       // A present-tense claim of a filing step would be false while the
       // wiring is absent.
       expect(slo).not.toMatch(/files (or comments on )?the tier-growth issue/)
     } else {
       // Wired: the not-yet wording must have been dropped in the same
       // change that added the wiring step.
-      expect(slo).not.toContain('not yet invoked by any workflow')
-      expect(slo).not.toContain('needs a workflows-capable lane or a maintainer')
+      expect(para).not.toContain('not yet invoked by any workflow')
+      expect(para).not.toContain('needs a workflows-capable lane or a maintainer')
     }
   })
 
