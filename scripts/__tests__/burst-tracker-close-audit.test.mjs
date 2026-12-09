@@ -47,6 +47,9 @@ import {
   AUDIT_SUMMARY_ROWS,
 } from '../lib/burst-tracker-close-audit.mjs'
 import { runCli } from '../check-burst-tracker-closes.mjs'
+import { mkdtempSync, writeFileSync, chmodSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 // The all-clear comment the patrol's clean-window-body mode renders
 // (heading + the first detail rows; classifyClose pins only the heading).
@@ -389,5 +392,225 @@ describe('runCli wiring', () => {
     const code = runCli({ argv: ['--selftest'], env: {}, stdout: out.stdout, stderr: out.stderr })
     expect(code).toBe(0)
     expect(out.text()).toContain('compliant=false')
+  })
+})
+
+describe('helper layer in-process (ghBin stub through runCli)', () => {
+  // The #3398 class fix for this script: the helper layer under the
+  // runCli seam (ghApi, listClosedTrackers, auditRepository) was
+  // measured only through the spawn-level CLI suite, so v8 did not
+  // attribute it. Driving runCli with a ghBin pointing at a stub
+  // script executes the helpers in-process - the real audit default,
+  // not the injected `audit` stub the wiring tests above use.
+
+  /** Captures writes into a string. */
+  function capture() {
+    const chunks = []
+    return {
+      stdout: { write: s => chunks.push(s) },
+      stderr: { write: s => chunks.push(s) },
+      text: () => chunks.join(''),
+    }
+  }
+
+  /**
+   * Writes a Node gh stub serving one scripted `gh api` call per
+   * invocation, keyed by path substring - the same trick the spawn
+   * suite's writeGhStub uses, but a Node script so it can live in a
+   * per-test tmpdir with no shell-quoting hazards.
+   */
+  function writeGhStub(dir, routes) {
+    const ghPath = join(dir, 'gh.mjs')
+    const script = [
+      '#!/usr/bin/env node',
+      `const routes = ${JSON.stringify(routes)}`,
+      'const argv = process.argv.slice(2).join(" ")',
+      'for (const [needle, payload] of routes) {',
+      '  if (argv.includes(needle)) {',
+      '    if (payload === null) { console.error("gh api: Not Found"); process.exit(1) }',
+      '    process.stdout.write(JSON.stringify(payload))',
+      '    process.exit(0)',
+      '  }',
+      '}',
+      'console.error("gh api: no scripted route matched: " + argv)',
+      'process.exit(1)',
+    ].join('\n')
+    writeFileSync(ghPath, script)
+    const shim = join(dir, 'gh')
+    writeFileSync(shim, `#!/bin/sh\nexec ${process.execPath} "${ghPath}" "$@"\n`)
+    chmodSync(shim, 0o755)
+    return shim
+  }
+
+  /** A full listing page of plain closed non-tracker issues. */
+  function fillerPage(size, first) {
+    return Array.from({ length: size }, (_, i) => ({
+      number: first + i,
+      title: `closed item #${first + i}`,
+      state: 'closed',
+      closed_at: '2026-12-08T00:00:00Z',
+    }))
+  }
+
+  it('walks the paged listing and returns one verdict per tracker through the real audit', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'burst-audit-ip-'))
+    try {
+      const page1 = fillerPage(98, 4000)
+      page1.push(
+        { number: 4095, title: BURST_TRACKER_TITLE, state: 'closed', closed_at: '2026-12-08T20:21:38Z' },
+        { number: 4090, title: BURST_TRACKER_TITLE, state: 'closed', closed_at: '2026-12-09T09:00:00Z' },
+      )
+      const page2 = fillerPage(1, 3999)
+      const gh = writeGhStub(dir, [
+        // Needles carry '&' so 'page=1' cannot match inside 'per_page=100'.
+        ['&page=1', page1],
+        ['&page=2', page2],
+        ['issues/4095/comments', NO_ALL_CLEAR_TIMELINE.map(c => ({ body: c.body, created_at: c.created_at }))],
+        ['issues/4090/comments', ALL_CLEAR_TIMELINE.map(c => ({ body: c.body, created_at: c.created_at }))],
+      ])
+      const out = capture()
+      const code = runCli({
+        argv: ['--audit', 'kubestellar/console-kb'],
+        env: {},
+        stdout: out.stdout,
+        stderr: out.stderr,
+        ghBin: gh,
+      })
+      expect(code).toBe(0)
+      expect(out.text()).toContain('#4095 closed 2026-12-08T20:21:38Z: VIOLATION')
+      expect(out.text()).toContain('#4090 closed 2026-12-09T09:00:00Z: OK')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('stops the walk at a short page (no further gh api call is made)', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'burst-audit-short-'))
+    try {
+      // A short page ends the walk. The stub scripts no page-2 route:
+      // if the walk did ask for page 2, the stub would exit 1 and the
+      // run would surface as query_error exit 1, not the clean exit 0
+      // with the verdict line the assertions below require.
+      const page1 = [
+        { number: 4090, title: BURST_TRACKER_TITLE, state: 'closed', closed_at: '2026-12-09T09:00:00Z' },
+      ]
+      const gh = writeGhStub(dir, [
+        ['&page=1', page1],
+        ['issues/4090/comments', ALL_CLEAR_TIMELINE.map(c => ({ body: c.body, created_at: c.created_at }))],
+      ])
+      const out = capture()
+      const code = runCli({
+        argv: ['--audit', 'kubestellar/console-kb'],
+        env: {},
+        stdout: out.stdout,
+        stderr: out.stderr,
+        ghBin: gh,
+      })
+      expect(code).toBe(0)
+      expect(out.text()).toContain('#4090 closed 2026-12-09T09:00:00Z: OK')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('refuses to audit a listing still full at the page cap (truncation polarity)', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'burst-audit-cap-'))
+    try {
+      // Every listing page comes back full, so the walk reaches the
+      // cap and must refuse rather than audit a truncated read.
+      const fullPage = () => fillerPage(LISTING_PAGE_SIZE, 5000)
+      const routes = Array.from({ length: LISTING_PAGE_CAP + 1 }, (_, i) => [`&page=${i + 1}`, fullPage()])
+      const gh = writeGhStub(dir, routes)
+      const out = capture()
+      const code = runCli({
+        argv: ['--audit', 'kubestellar/console-kb'],
+        env: {},
+        stdout: out.stdout,
+        stderr: out.stderr,
+        ghBin: gh,
+      })
+      expect(code).toBe(1)
+      expect(out.text()).toContain('still full at page')
+      expect(out.text()).toContain('refusing to audit a truncated read')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('refuses to judge a possibly-truncated comment timeline (#4118 guard)', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'burst-audit-tl-'))
+    try {
+      const page1 = [
+        { number: 4090, title: BURST_TRACKER_TITLE, state: 'closed', closed_at: '2026-12-09T09:00:00Z' },
+      ]
+      // Exactly COMMENTS_PAGE_SIZE comments: the page may be page 1 of
+      // a longer timeline, so the all-clear can sit past it. The
+      // verdict must be refused loudly, never guessed.
+      const comments = Array.from({ length: COMMENTS_PAGE_SIZE }, (_, i) => ({
+        body: `patrol comment #${i}`,
+        created_at: '2026-12-08T10:00:00Z',
+      }))
+      const gh = writeGhStub(dir, [
+        ['&page=1', page1],
+        ['issues/4090/comments', comments],
+      ])
+      const out = capture()
+      const code = runCli({
+        argv: ['--audit', 'kubestellar/console-kb'],
+        env: {},
+        stdout: out.stdout,
+        stderr: out.stderr,
+        ghBin: gh,
+      })
+      expect(code).toBe(1)
+      expect(out.text()).toContain('possibly truncated')
+      expect(out.text()).toContain('#4090')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('exits 1 with query_error when the listing query dies (a dead query is never a clean audit)', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'burst-audit-dead-'))
+    try {
+      const gh = writeGhStub(dir, [['&page=1', null]])
+      const out = capture()
+      const code = runCli({
+        argv: ['--audit', 'kubestellar/console-kb'],
+        env: {},
+        stdout: out.stdout,
+        stderr: out.stderr,
+        ghBin: gh,
+      })
+      expect(code).toBe(1)
+      expect(out.text()).toContain('query failed')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('parses a single-object gh response into a one-element array (ghApi array-shape tolerance)', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'burst-audit-obj-'))
+    try {
+      // gh api --jq over a single match returns a JSON object, not an
+      // array; ghApi wraps it so the listing walk stays array-shaped.
+      const page1 = { number: 4090, title: BURST_TRACKER_TITLE, state: 'closed', closed_at: '2026-12-09T09:00:00Z' }
+      const gh = writeGhStub(dir, [
+        ['&page=1', page1],
+        ['issues/4090/comments', ALL_CLEAR_TIMELINE.map(c => ({ body: c.body, created_at: c.created_at }))],
+      ])
+      const out = capture()
+      const code = runCli({
+        argv: ['--audit', 'kubestellar/console-kb'],
+        env: {},
+        stdout: out.stdout,
+        stderr: out.stderr,
+        ghBin: gh,
+      })
+      expect(code).toBe(0)
+      expect(out.text()).toContain('#4090 closed 2026-12-09T09:00:00Z: OK')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })
