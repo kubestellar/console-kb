@@ -75,35 +75,48 @@ describe('pull_request_target startup_failure burst runbook drift guards', () =>
     expect(runbook).toContain('2026-12-04 02:55:46-02:56:24')
   })
 
-  it('records the 2026-12-04 window as open, with the measured facts of the open instance', () => {
+  it('records the 2026-12-04 window as closed 2026-12-09 by owner policy, with the final measured facts', () => {
     // The 2026-12-04 window did not close at 10:49 as the table once
-    // claimed. The row must say "still open" with its verification
-    // timestamp - a closed-window phrasing while the outage continues
-    // is the exact staleness this assertion prevents.
+    // claimed; it stayed open five-plus days and ended 2026-12-09
+    // when the org owner applied repository Actions policies
+    // re-allowing `pull_request_target` (policy 28094 here, 15:41Z).
+    // The row must say "closed 2026-12-09" with both boundary facts
+    // (last in-class failure, first healthy start) - a still-open
+    // phrasing after the policy landed is the exact staleness this
+    // assertion now prevents, the mirror of the closed-window
+    // phrasing it prevented while the outage continued.
     //
     // The duration figure must be the WINDOW's duration (first
-    // startup_failure to verification), stated separately from the
-    // time since the last pull_request_target success: the first
-    // recording of this row printed ">72.8h" next to a start of
+    // startup_failure to the last in-class failure), stated separately
+    // from the time since the last pull_request_target success: the
+    // first recording of this row printed ">72.8h" next to a start of
     // 2026-12-04 02:55:46 and a verification 27.9h later, because the
     // 72.8h was the since-last-success clock, not the window duration
     // - a reader computing duration from the row's own timestamps
-    // found a 2.6x discrepancy. The pinned string now names both
-    // clocks so the conflation cannot return.
-    // The figures below are the 2026-12-08 19:25 UTC verification.
+    // found a 2.6x discrepancy. The pinned string names both clocks
+    // so the conflation cannot return.
+    // The figures below are the final 2026-12-09 18:45 UTC measurement.
     expect(runbook).toContain(
-      '2026-12-04 02:55:46 - **still open** at last verification (2026-12-08 19:25 UTC; window 112.5h, and 157.4h since the last `pull_request_target` success on any of the four',
+      '2026-12-04 02:55:46 - **closed 2026-12-09** (the window ended when the org owner applied repository Actions policies re-allowing `pull_request_target` at 15:41Z',
+    )
+    expect(runbook).toContain(
+      'last in-class failure PR Verifier 48314746508 at 13:39:36Z, first healthy start PR Verifier 48352779016 at 16:44:06Z; window 130.7h at the last failure, 133.8h at the first healthy start, and 175.6h since the last `pull_request_target` success on any of the four at that moment',
     )
     expect(runbook).toContain('two different clocks, do not conflate them')
-    expect(runbook).toContain('512 `startup_failure` runs total (PR Verifier 175, Greetings 92, AI Fix with Copilot 94, Copilot PR Automation 151; 250 at the 06:50 UTC verification this row first recorded, 282 at the 17:20 UTC one, 299 at the 01:48 UTC one, 313 at the 05:31 UTC one, 327 at the 06:53 UTC one, 446 at the 2026-12-07 18:40 UTC one, 450 at the 2026-12-07 19:55 UTC one, 512 at the 2026-12-08 19:25 UTC one)')
+    expect(runbook).toContain('**607 `startup_failure` runs total** (PR Verifier 205, Copilot PR Automation 176, AI Fix with Copilot 114, Greetings 112; 250 at the 06:50 UTC verification this row first recorded, 282 at the 17:20 UTC one, 299 at the 01:48 UTC one, 313 at the 05:31 UTC one, 327 at the 06:53 UTC one, 446 at the 2026-12-07 18:40 UTC one, 450 at the 2026-12-07 19:55 UTC one, 512 at the 2026-12-08 19:25 UTC one, 607 final: 203 Dec 4, 94 Dec 5, 93 Dec 6, 59 Dec 7, 100 Dec 8, 58 Dec 9 through 13:39:36Z)')
     expect(runbook).toContain(
-      'the last `pull_request_target` **success** on any of the four was 2026-12-02 06:02:28 (PR Verifier 46821558284, Greetings 46821558811)',
+      'the last `pull_request_target` **success** before the policy was 2026-12-02 06:02:28 (PR Verifier 46821558284, Greetings 46821558811) and the first after it was 2026-12-09 16:44:06 (PR Verifier 48352779016)',
     )
-    expect(runbook).toContain('86 PRs merged in the window with zero verify feedback')
+    expect(runbook).toContain('**104 PRs merged** in the window with zero verify feedback')
     // The Greetings issues-event control is what isolates the cause to
-    // the event; it must stay paired with the open-window row.
+    // the event; it must stay paired with the closed-window row.
     expect(runbook).toContain(
-      '`Greetings` also still succeeds on the `issues` event (54 successes since the window opened',
+      '`Greetings` also still succeeded on the `issues` event (54 successes in the window',
+    )
+    // The post-policy control is what proves the policy ended the
+    // window: healthy starts with zero startup_failure after it.
+    expect(runbook).toContain(
+      'after the policy, every `pull_request_target` start in the repository ran normally (11 healthy starts 16:44:06Z-18:30:22Z, zero `startup_failure`)',
     )
   })
 
@@ -312,7 +325,7 @@ describe('pull_request_target startup_failure burst runbook drift guards', () =>
     expect(runbook).toContain('a relay-rewritten closing\nkeyword in a merged PR body')
     expect(runbook).toContain('a sweep\nconnection over a non-closing citation')
     expect(runbook).toContain('the guard makes the record honest, it cannot stop a close that\nrequires no keyword')
-    expect(runbook).toContain('Any future close of a burst tracker while the\nwindow row above still says "still open" is a collateral close; check\nthe window, not the issue state')
+    expect(runbook).toContain('Any close of a burst tracker while the\nwindow row above still said "still open" was a collateral close;\ncheck the window, not the issue state (the row is closed as of\n2026-12-09, but the rule generalizes: check the row\'s current\nverification, not the issue state')
     // The reopen evidence must name the live-burst facts that made the
     // close condition unmet at 21:30 UTC.
     expect(runbook).toContain('zero `pull_request_target` successes here since\n2026-12-02 06:02:28Z, the newest in-class failure PR Verifier\n48149205743 at 20:02:59Z')
@@ -430,13 +443,14 @@ describe('pull_request_target startup_failure burst runbook drift guards', () =>
     expect(runbook).toContain('The sweep closed the tracker at 2026-12-09T00:06:43Z with\nno comment, no marker, and no merge anywhere near it: PR #4108 (the\nseventh-and-eighth-close record) was still open at that second - it\nmerged nine minutes later at 00:15:38Z')
     expect(runbook).toContain('Nothing on the timeline named\nthe close at all, and the reopen at 01:51:12Z was equally silent')
     expect(runbook).toContain('only the Actions API\nwindow row said otherwise')
-    expect(runbook).toContain('the ninth caught only because the\nrecord PR\'s watch re-read the timeline after the merge')
+    expect(runbook).toContain('the ninth caught only\nbecause the record PR\'s watch re-read the timeline after the merge,')
     // The audited-close paragraph's count must move from eight to
-    // nine, and the spec 9 why-the-audit-exists paragraph must name
-    // the silent shape as the audit-blind close kind.
-    expect(runbook).toContain('nine collateral closes while the burst was\nverifiably live')
+    // nine and on to ten (each recorded close bumps it), and the
+    // spec 9 why-the-audit-exists paragraph must name the silent
+    // shapes as the audit-blind close kinds.
+    expect(runbook).toContain('ten collateral closes while the\nburst was verifiably live, the first six caught')
     expect(runbook).toContain('a second silent direct sweep close\nat 2026-12-09T00:06:43Z with no comment, no marker and no merge')
-    expect(runbook).toContain('was violated nine times in this repository in under 42 hours')
+    expect(runbook).toContain('was violated ten times in this repository in under 58 hours')
     // docs/slo.md and the README index must carry the ninth
     // instance too, so an index-only or SLO-only reader cannot take
     // the tracker's closed state for the window closing.
@@ -445,6 +459,54 @@ describe('pull_request_target startup_failure burst runbook drift guards', () =>
     expect(slo).toContain('the shape only the window row can\ncontradict')
     const readme = readFileSync(join(REPO_ROOT, 'runbooks', 'README.md'), 'utf-8')
     expect(readme).toContain('a ninth followed at 2026-12-09T00:06:43Z, silent in both directions - no comment, no marker, no merge (PR #4108 still open then), reopened 01:51 UTC just as silently, so only the window row contradicted the closed state')
+  })
+
+  it('records the tenth close and the window\'s end: a silent sweep close over the owner\'s hold label, after the owner\'s stated condition was met but before the clean-window all-clear', () => {
+    // 2026-12-09T17:03:22Z: the hive's sweep closed the tracker a
+    // third time silently - no close comment, no marker, no merge
+    // near it (PR #4132 had merged at 16:56:40Z with
+    // closingIssuesReferences carrying only #4131) - and for the
+    // first time the close did not get a reopen. Two facts make this
+    // close unlike the nine before it: the window itself ended that
+    // day (the org owner applied repository Actions policies
+    // re-allowing pull_request_target, policy 28094 here at 15:41Z;
+    // last in-class failure PR Verifier 48314746508 at 13:39:36Z,
+    // first healthy start PR Verifier 48352779016 at 16:44:06Z), and
+    // the owner had stated the tracker's close condition in the fix
+    // comment at 15:41:09Z - "The issue will be closed once the next
+    // pull request produces a normal pull_request_target run" - which
+    // was met at 16:44:06Z, 19 minutes before the close. But the
+    // runbook's own contract (the patrol's clean-window all-clear on
+    // the timeline) was still unmet and cannot be met until the
+    // 2026-12-11 08:13 UTC patrol slot - the first whose 26-hour
+    // lookback reaches fully past the last in-class failure (the
+    // 2026-12-10 slot still sees it). The audit reports the close as
+    // the tracker's sixth VIOLATION; the operations lane records it
+    // without reopening because the hold label is the owner's and
+    // the owner's stated condition was met. The runbook must carry
+    // both readings without picking one, so a future responder knows
+    // the durable signal is the patrol's clean-window all-clear, not
+    // the tracker's closed state or any single close event.
+    expect(runbook).toContain('**Post-close verification 2026-12-09 18:45 UTC, the tenth close, the\nwindow\'s end, and the first close that did not follow the contract:**')
+    expect(runbook).toContain('The last in-class failure here is PR Verifier 48314746508\nat 2026-12-09T13:39:36Z on `scanner/fix-4095-org-scope-escalation`;\nthe first healthy `pull_request_target` start after the policy is PR\nVerifier 48352779016 at 16:44:06Z')
+    expect(runbook).toContain('The owner then stated the tracker\'s close condition\nin the fix comment itself at 15:41:09Z: "The issue will be closed\nonce the next pull request produces a normal `pull_request_target`\nrun"')
+    expect(runbook).toContain('The close itself arrived at 17:03:22Z: a third silent\ndirect sweep close by the hive bot, no comment, no marker, no merge\nnear it')
+    expect(runbook).toContain("The audit reports it as a VIOLATION by the contract this\nrunbook carries (`trackers:1, closes:6, violations:6` on the by-hand\nrun at 18:45 UTC)")
+    expect(runbook).toContain('the 2026-12-11 08:13 UTC patrol slot - the\nfirst whose 26-hour lookback reaches fully past the 13:39:36Z last\nin-class failure (the 2026-12-10 08:13 slot still sees it)')
+    expect(runbook).toContain('This lane does not reopen it: the hold label is the owner\'s,\nthe owner\'s stated close condition is met')
+    expect(runbook).toContain('the first to land while the issue carried a `hold`\nlabel')
+    // docs/slo.md must carry the tenth instance with the same
+    // both-readings framing, so an SLO-only reader treats the
+    // clean-window all-clear as the durable signal.
+    const slo = readFileSync(SLO, 'utf-8')
+    expect(slo).toContain('A tenth followed at\n2026-12-09T17:03:22Z')
+    expect(slo).toContain('the first in the class whose legitimacy the\nrunbook\'s contract and the owner\'s stated condition disagree on')
+    // The README index must carry the tenth clause and the window's
+    // end, so an index-only reader cannot take a closed tracker for a
+    // clean window either.
+    const readme = readFileSync(join(REPO_ROOT, 'runbooks', 'README.md'), 'utf-8')
+    expect(readme).toContain('the window itself ended 2026-12-09 when the org owner applied repository Actions policies re-allowing `pull_request_target`')
+    expect(readme).toContain('a tenth silent sweep close followed at 17:03:22Z, over the owner\'s `hold` label, 19 minutes after the owner\'s stated close condition was met but before the patrol\'s clean-window all-clear can first arrive (the 2026-12-11 08:13 UTC slot)')
   })
 
   it('records the collateral close of the first-slot record\'s own tracker, so its closed state is not misread as the window closing', () => {
@@ -510,16 +572,17 @@ describe('pull_request_target startup_failure burst runbook drift guards', () =>
     expect(slo).toContain('67 in-window `startup_failure` runs through 00:45:00Z that\nmorning')
     expect(slo).toContain('Both predictions held')
     // The open 2026-12-04 window must be recorded with its measured
-    // facts, not only as a burst that happened: open 112.5h at last
-    // verification (window duration, with the since-last-success clock
-    // named separately), 512 runs, zero pull_request_target successes
-    // since 2026-12-02, 86 PRs merged with no verify check, and the
-    // mid-outage pr-verifier.yml change (46c4ddfc) that changed
-    // nothing.
-    expect(slo).toContain('at last verification (2026-12-08 19:25 UTC) it had been open\n112.5 hours with 512 `startup_failure` runs (PR Verifier 175,\nGreetings 92, AI Fix with Copilot 94, Copilot PR Automation 151)')
-    expect(slo).toContain('(157.4 hours before that verification)')
+    // facts, not only as a burst that happened: the final measured
+    // state after the window ended 2026-12-09 by owner policy (window
+    // duration to the last in-class failure, with the
+    // since-last-success clock named separately), 607 runs, zero
+    // pull_request_target successes from 2026-12-02 until the policy,
+    // 104 PRs merged with no verify check, and the mid-outage
+    // pr-verifier.yml change (46c4ddfc) that changed nothing.
+    expect(slo).toContain('The 2026-12-04 window stayed open for\nover five days and ended 2026-12-09 by owner action, not by any\nrepository change: final measured state 130.7 hours from first\nfailure to the last in-class failure (2026-12-09T13:39:36Z), 607\n`startup_failure` runs (PR Verifier 205, Copilot PR Automation 176,\nAI Fix with Copilot 114, Greetings 112)')
+    expect(slo).toContain('(175.6 hours at the last failure)')
     expect(slo).toContain(
-      'and 86 PRs merged\nwith no verify check - while the same\nworkflows\' files kept working on other events (`Greetings` succeeded on\n`issues` throughout)',
+      'and\n104 PRs merged\nwith no verify check - while the same\nworkflows\' files kept working on other events (`Greetings` succeeded on\n`issues` throughout)',
     )
     expect(slo).toContain('commit `46c4ddfc`, 2026-12-04 04:02:54 UTC')
   })
@@ -534,11 +597,11 @@ describe('pull_request_target startup_failure burst runbook drift guards', () =>
     expect(readme).toContain('never visible to the automated alert')
     expect(readme).toContain('landed 2026-12-07 as `startup-failure-patrol.yml`')
     expect(readme).toContain('#3980')
-    // The index row must carry the open-window measurement, not only
+    // The index row must carry the final-window measurement, not only
     // the two burst dates (window duration, not the since-last-success
-    // clock).
+    // clock) and the owner-policy end with both boundary facts.
     expect(readme).toContain(
-      'the 2026-12-04 window never closed: still open at 112.5h at last verification (2026-12-08 19:25 UTC), 512 `startup_failure` runs, zero `pull_request_target` successes since 2026-12-02, 86 PRs merged with no verify check',
+      'the 2026-12-04 window stayed open five-plus days and ended 2026-12-09 by owner Actions policy, not by any repository change: 607 `startup_failure` runs over 130.7h (last in-class failure 2026-12-09T13:39:36Z, first healthy start 16:44:06Z), zero `pull_request_target` successes from 2026-12-02 until the policy, 104 PRs merged with no verify check',
     )
     // The index row must also carry the first-run record, so a reader
     // of the index alone cannot mistake the landed patrol for one that
