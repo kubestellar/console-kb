@@ -121,8 +121,7 @@ and run logs returning 404 because no job ever started):
 | 2026-11-09 17:42:57-17:43:00 | `quality/fix-mission-index-falco-3733` (PR #3917) | same four | every `pull_request`-triggered workflow on the same head |
 | 2026-12-04 02:55:46-02:56:24 | `hive/adopt-3936`/`3941`/`3942`/`3943`/`3944`/`3947` (PRs #3954-#3959) | same four, on all six PRs, 24 runs total | every `pull_request`-triggered workflow on all six heads |
 | 2026-12-04 02:55-10:49 (sustained, not a short burst) | every `pull_request_target`-triggered branch pushed in the window: `hive/adopt-3936`-`3947`, `quality/test-llm-env-isolation`, `ops/pr-target-startup-failure-alert`, `scanner/fix-3963`, `scanner/fix-3967-startup-failure-alert`, `outreach/*`, `telemetry/*` | all four, at a sustained elevated rate all morning: 31 PR Verifier, 18 Greetings, 18 AI Fix with Copilot, 28 Copilot PR Automation runs | every `pull_request`-triggered workflow on the same heads, throughout |
-| 2026-12-04 02:55:46 - **still open** at last verification (2026-12-08 19:25 UTC; window 112.5h, and 157.4h since the last `pull_request_target` success on any of the four - two different clocks, do not conflate them: the 72.8h this row first recorded was the second, not the first) | the window above never closed: every `pull_request_target`-triggered branch pushed since, including `quality/freshness-audit-runcli-seam`, `ci/4023-gate-summaries`, `architect/scheduled-fleet-inventory-4024`, `chore/4001-remove-dead-solutions-catalog`, `scanner/audit-workflow`, `ops/push-coverage-threshold-gap`, `telemetry/coverage-record-cause-b`, `telemetry/generator-run-summaries`, `cncf-mission/cilium-39843-*`, `cncf-mission/karmada-4969-*`, `guide/docs-contributing-generation-report-4003`, `sec/*`, `quality/cover-reexport-shims`, `outreach/readme-fix-format`, `strategy/*`, `dependabot/*`, the Dec-8 `telemetry/*`/`scanner/*`/`architect/*` branches the patrol's first tracker lists | all four, at a 100% failure rate for every `pull_request_target` run of any of them: 512 `startup_failure` runs total (PR Verifier 175, Greetings 92, AI Fix with Copilot 94, Copilot PR Automation 151; 250 at the 06:50 UTC verification this row first recorded, 282 at the 17:20 UTC one, 299 at the 01:48 UTC one, 313 at the 05:31 UTC one, 327 at the 06:53 UTC one, 446 at the 2026-12-07 18:40 UTC one, 450 at the 2026-12-07 19:55 UTC one, 512 at the 2026-12-08 19:25 UTC one); the last `pull_request_target` **success** on any of the four was 2026-12-02 06:02:28 (PR Verifier 46821558284, Greetings 46821558811); 86 PRs merged in the window with zero verify feedback | every `pull_request`-triggered workflow on the same heads, throughout; `Greetings` also still succeeds on the `issues` event (54 successes since the window opened, e.g. 2026-12-07 18:47:12, an hour after the window's then-newest `pull_request_target` failure on that workflow at 17:15:48; newest failure overall: PR Verifier 48077247078 at 2026-12-08 14:05:02 on `arch/extend-workflow-half-enum`, same zero-jobs/404-logs signature, re-verified: /jobs total_count: 0) |
-
+| 2026-12-04 02:55:46 - **closed 2026-12-09** (the window ended when the org owner applied repository Actions policies re-allowing `pull_request_target` at 15:41Z after a GitHub-side default-policy change had rejected the event since 2026-12-02; last in-class failure PR Verifier 48314746508 at 13:39:36Z, first healthy start PR Verifier 48352779016 at 16:44:06Z; window 130.7h at the last failure, 133.8h at the first healthy start, and 175.6h since the last `pull_request_target` success on any of the four at that moment - two different clocks, do not conflate them: the 72.8h this row first recorded was the second, not the first) | the window closed by owner policy, not by any repository change: every `pull_request_target`-triggered branch pushed in it failed, including `quality/freshness-audit-runcli-seam`, `ci/4023-gate-summaries`, `architect/scheduled-fleet-inventory-4024`, `chore/4001-remove-dead-solutions-catalog`, `scanner/audit-workflow`, `ops/push-coverage-threshold-gap`, `telemetry/coverage-record-cause-b`, `telemetry/generator-run-summaries`, `cncf-mission/cilium-39843-*`, `cncf-mission/karmada-4969-*`, `guide/docs-contributing-generation-report-4003`, `sec/*`, `quality/cover-reexport-shims`, `outreach/readme-fix-format`, `strategy/*`, `dependabot/*`, the Dec-8 `telemetry/*`/`scanner/*`/`architect/*` branches the patrol's first tracker lists | all four, at a 100% failure rate for every `pull_request_target` run of any of them: **607 `startup_failure` runs total** (PR Verifier 205, Copilot PR Automation 176, AI Fix with Copilot 114, Greetings 112; 250 at the 06:50 UTC verification this row first recorded, 282 at the 17:20 UTC one, 299 at the 01:48 UTC one, 313 at the 05:31 UTC one, 327 at the 06:53 UTC one, 446 at the 2026-12-07 18:40 UTC one, 450 at the 2026-12-07 19:55 UTC one, 512 at the 2026-12-08 19:25 UTC one, 607 final: 203 Dec 4, 94 Dec 5, 93 Dec 6, 59 Dec 7, 100 Dec 8, 58 Dec 9 through 13:39:36Z); the last `pull_request_target` **success** before the policy was 2026-12-02 06:02:28 (PR Verifier 46821558284, Greetings 46821558811) and the first after it was 2026-12-09 16:44:06 (PR Verifier 48352779016); **104 PRs merged** in the window with zero verify feedback | every `pull_request`-triggered workflow on the same heads, throughout; `Greetings` also still succeeded on the `issues` event (54 successes in the window, e.g. 2026-12-07 18:47:12, an hour after the window's then-newest `pull_request_target` failure on that workflow at 17:15:48; final newest failure: PR Verifier 48314746508 at 2026-12-09 13:39:36 on `scanner/fix-4095-org-scope-escalation`, same zero-jobs/404-logs signature, re-verified: /jobs total_count: 0); after the policy, every `pull_request_target` start in the repository ran normally (11 healthy starts 16:44:06Z-18:30:22Z, zero `startup_failure`) |
 **Why this is not the #3336 pin-drift class:**
 
 - `pr-verifier.yml` has been fully self-contained since #3441 (no
@@ -347,9 +346,13 @@ guard is what this section already carries - the tracker-state
 contract that burst-record PRs cite the tracker with `Refs` and the
 drift suite's pins - but note its limit, which this instance proves:
 the guard makes the record honest, it cannot stop a close that
-requires no keyword. Any future close of a burst tracker while the
-window row above still says "still open" is a collateral close; check
-the window, not the issue state.
+requires no keyword. Any close of a burst tracker while the
+window row above still said "still open" was a collateral close;
+check the window, not the issue state (the row is closed as of
+2026-12-09, but the rule generalizes: check the row's current
+verification, not the issue state - the tenth close landed after
+the row flipped, and only the row's close evidence plus the owner's
+stated condition distinguish it from the nine before it).
 
 **Post-merge verification 2026-12-08 23:30 UTC, the seventh collateral
 close**: PR #4107 (the close audit itself, #4106's script half)
@@ -433,6 +436,62 @@ direct sweep close, or a silent sweep close that leaves no trace at
 all. The tracker was reopened at 01:51:12Z and stays open; this
 paragraph is the record both silent events owe the timeline.
 
+**Post-close verification 2026-12-09 18:45 UTC, the tenth close, the
+window's end, and the first close that did not follow the contract:**
+the window ended today, and this paragraph is the record of both
+facts. The org owner applied narrowly scoped repository Actions
+policies re-allowing `pull_request_target` (policy 28094 here,
+15:41:09Z, applied with the same policy in five sibling repositories
+15:38Z; root cause confirmed as GitHub's default Actions event policy
+blocking `pull_request_target` on public repositories, enforced
+2026-12-02 - the org-wide scope and flip window the runbook already
+carries). The last in-class failure here is PR Verifier 48314746508
+at 2026-12-09T13:39:36Z on `scanner/fix-4095-org-scope-escalation`;
+the first healthy `pull_request_target` start after the policy is PR
+Verifier 48352779016 at 16:44:06Z on
+`telemetry/audit-reopened-tracker-closes-4131` (the audit-blind-spot
+fix PR #4132's own branch), followed by 10 more healthy starts
+through 18:30:22Z with zero `startup_failure` after 13:39:36Z. The
+window row below is flipped in the same change: 2026-12-04 02:55:46Z
+to 2026-12-09 13:39:36Z, 130.7h open at the last in-class failure
+(133.8h at the first observed healthy start, 175.6h since the last
+`pull_request_target` success on 2026-12-02 06:02:28Z at that
+moment), 607 in-window `startup_failure` runs (PR Verifier 205,
+Copilot PR Automation 176, AI Fix with Copilot 114, Greetings 112;
+per day: 203 on Dec 4, 94 Dec 5, 93 Dec 6, 59 Dec 7, 100 Dec 8, 58
+Dec 9 through 13:39:36Z), 104 PRs merged in the window with zero
+verify feedback. The owner then stated the tracker's close condition
+in the fix comment itself at 15:41:09Z: "The issue will be closed
+once the next pull request produces a normal `pull_request_target`
+run" - a weaker condition than this runbook's contract (the patrol's
+clean-window all-clear on the timeline), and one that was met at
+16:44:06Z. The close itself arrived at 17:03:22Z: a third silent
+direct sweep close by the hive bot, no comment, no marker, no merge
+near it (PR #4132 had merged at 16:56:40Z, 7 minutes earlier, and its
+`closingIssuesReferences` carried only the audit-gap issue #4131 it
+legitimately closed; the sweep had already stripped its own claim
+label at 15:02:26Z, and the owner's `hold` label had been on since
+15:17:34Z). The audit reports it as a VIOLATION by the contract this
+runbook carries (`trackers:1, closes:6, violations:6` on the by-hand
+run at 18:45 UTC): no clean-window all-clear is on the timeline, and
+none can arrive until the 2026-12-11 08:13 UTC patrol slot - the
+first whose 26-hour lookback reaches fully past the 13:39:36Z last
+in-class failure (the 2026-12-10 08:13 slot still sees it). The
+record keeps both readings and does not pick one: under the owner's
+stated condition the close was due (met at 16:44:06Z, closed at
+17:03:22Z); under the runbook's contract it is the tenth contract
+violation, and the first to land while the issue carried a `hold`
+label. This lane does not reopen it: the hold label is the owner's,
+the owner's stated close condition is met, and the tracker's own
+timeline (the owner's 15:41:09Z fix comment, the sweep's silent
+close) carries the decision. What this paragraph adds to the class
+record is the third close shape the audit-blind rule must cover: a
+silent close over a hold label after the owner's condition was met
+but before the contract's own all-clear arrived - the reason the
+2026-12-11 clean-window patrol run is the durable signal to watch,
+and the reason the tenth close is recorded here rather than reopened
+there.
+
 **Closing the loop: the tracker's close condition.** The burst-tracking
 issue the patrol opens (or comments on) stays open until TWO conditions
 hold: the burst clears (no new in-class `startup_failure` runs), AND a
@@ -478,14 +537,24 @@ keywordless connection (PR #4104 over its own `Refs` citation, and
 PR #4107's, which closed the tracker while legitimately closing
 #4106), the sweep closes of Dec 7, the sweep's own direct close
 over stale PR claim metadata (23:48:13Z, no merge and no keyword),
-and a second silent direct sweep close (2026-12-09T00:06:43Z, no
+a second silent direct sweep close (2026-12-09T00:06:43Z, no
 comment and no marker; PR #4108 still open at that second, so no
-merge at all) - nine collateral closes while the burst was
-verifiably live, the first six caught by a lane reading the tracker
-by hand and reopened manually, the seventh observed by the audit
-itself on its first by-hand run after the reopen, the eighth caught
-by the same by-hand read, and the ninth caught only because the
-record PR's watch re-read the timeline after the merge. The observer that
+merge at all), and a third silent direct sweep close
+(2026-12-09T17:03:22Z, no comment and no marker, over the owner's
+`hold` label, 19 minutes after the owner's stated close condition
+was met at 16:44:06Z but 39 hours before the contract's own
+clean-window all-clear can first arrive - the tenth-close paragraph
+above carries the full record) - ten collateral closes while the
+burst was verifiably live, the first six caught by a lane reading
+the tracker by hand and reopened manually, the seventh observed by
+the audit itself on its first by-hand run after the reopen, the
+eighth caught by the same by-hand read, the ninth caught only
+because the record PR's watch re-read the timeline after the merge,
+and the tenth observed by the audit's post-#4131 reopened-tracker
+read (`trackers:1, closes:6, violations:6`) - the first close the
+widened audit judged, and the first this lane records without
+reopening (the owner's `hold` label and stated condition). The
+observer that
 contract needed is the tested script half of runbook spec 9 (from
 #4106): `scripts/check-burst-tracker-closes.mjs --audit
 <owner/name>` re-derives the contract post-hoc, whatever the closing
@@ -1866,7 +1935,7 @@ clean-window all-clear comment - is now checked on every patrol run,
 not only by hand.
 
 Why the audit exists: the tracker-state contract this runbook carries
-was violated nine times in this repository in under 42 hours while the
+was violated ten times in this repository in under 58 hours while the
 burst was verifiably live (#4106: four sweep closes on Dec 7, PR
 #4096's relay-rewritten `Fixes` at 2026-12-08T14:07:18Z, PR
 #4104's keywordless close at 20:21:38Z, and PR #4107's at 22:38:39Z -
@@ -1879,7 +1948,13 @@ metadata, no merge involved; and a second silent direct sweep close
 at 2026-12-09T00:06:43Z with no comment, no marker and no merge -
 PR #4108 was still open then, and both the close and its 01:51:12Z
 reopen left the timeline unexplained, the audit-blind shape that
-only the window row could contradict). The
+only the window row could contradict; and a third silent direct
+sweep close at 2026-12-09T17:03:22Z, over the owner's `hold` label,
+after the owner's stated close condition was met but before the
+patrol's clean-window all-clear could arrive - the one this audit's
+own post-#4131 reopened-tracker read judged as its sixth violation
+on the tracker, and the one the tenth-close paragraph above records
+without a reopen). The
 written Refs-not-Closes rule cannot observe a close
 that arrives through no keyword at all; the audit classifies the
 close, not the mechanism: whatever closed it, a close with no

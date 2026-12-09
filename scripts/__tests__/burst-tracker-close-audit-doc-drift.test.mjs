@@ -104,15 +104,20 @@ describe('burst-tracker close-audit doc drift guards', () => {
     // Refs-not-Closes rule already covers the class. The count moved
     // to seven when PR #4107's own merge closed the tracker the
     // sweep had connected it to (the audit-landing PR, 22:38:39Z),
-    // to eight at the sweep's own direct close (23:48:13Z), and to
+    // to eight at the sweep's own direct close (23:48:13Z), to
     // nine at the silent direct sweep close (2026-12-09T00:06:43Z,
     // no comment and no marker on the timeline, PR #4108 still
     // open, the reopen equally silent at 01:51:12Z - the close kind
-    // whose only observer is the window row);
+    // whose only observer is the window row), and to ten at the
+    // third silent direct sweep close (2026-12-09T17:03:22Z, over
+    // the owner's hold label, after the owner's stated condition
+    // was met at 16:44:06Z but before the clean-window all-clear
+    // can first arrive; recorded without a reopen);
     // the pin follows the recorded count, whatever it is next.
     expect(runbook).toContain('keywordless connection (PR #4104 over its own `Refs` citation, and')
     expect(runbook).toContain('PR #4107\'s, which closed the tracker while legitimately closing')
-    expect(runbook).toContain('nine collateral closes while the burst was\nverifiably live')
+    expect(runbook).toContain('ten collateral closes while the\nburst was verifiably live')
+    expect(runbook).toContain('a third silent direct sweep close\n(2026-12-09T17:03:22Z, no comment and no marker, over the owner\'s\n`hold` label')
   })
 
   it('the docs match the wiring state: by-hand wording only while no workflow invokes the mode', () => {
