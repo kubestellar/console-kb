@@ -200,6 +200,17 @@ describe('mission-safety-scan.mjs scanFileForSafetyIssues (CI observability)', (
     expect(errors).toContain('Leaked cloud provider hostname detected — must be anonymized')
   })
 
+  it('flags an EC2 public hostname with a hyphenated region as an error', () => {
+    // Issue #4115 (detection side): real AWS region names contain hyphens
+    // (us-east-1, ...); the region subdomain is [\w-]+ so the hyphenated
+    // public-hostname shape is detected, not just the internal one.
+    const { errors } = scanFileForSafetyIssues(
+      'fixes/x.json',
+      'ssh ec2-52-90-123-45.us-east-1.compute.amazonaws.com'
+    )
+    expect(errors).toContain('Leaked cloud provider hostname detected — must be anonymized')
+  })
+
   it('warns on the deprecated k8s.gcr.io registry', () => {
     const { warnings } = scanFileForSafetyIssues('fixes/x.json', 'image: k8s.gcr.io/pause:3.9')
     expect(warnings).toContain('Uses deprecated k8s.gcr.io registry — should use registry.k8s.io')

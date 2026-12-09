@@ -94,5 +94,17 @@ describe('sanitizeInfraDetails unified coverage (post #3065)', () => {
     const localBody = extractFunctionBody(src, 'sanitizeInfraDetails')
     expect(localBody).toBeNull()
   })
+
+  it('the EC2-public region subdomain accepts hyphens (real AWS region shapes)', () => {
+    // Issue #4115: every real AWS region name contains hyphens (us-east-1,
+    // eu-west-3, cn-north-1, us-gov-west-1), so a region subdomain of \w+
+    // lets real EC2 public hostnames through the sanitizer untouched. The
+    // GCP arm next to it already uses [\w-] for the same reason. This probe
+    // fails if the region subdomain regresses from [\w-]+ back to \w+.
+    const src = readFileSync(join(scriptsDir, SHARED_SANITIZER_FILE), 'utf8')
+    const body = extractFunctionBody(src, 'sanitizeInfraDetails')
+    expect(body, `sanitizeInfraDetails not found in ${SHARED_SANITIZER_FILE}`).not.toBeNull()
+    expect(body).toContain('ec2-\\d+-\\d+-\\d+-\\d+\\.[\\w-]+\\.compute\\.amazonaws\\.com')
+  })
 })
 

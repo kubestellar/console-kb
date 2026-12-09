@@ -342,7 +342,7 @@ export function sanitizeInfraDetails(text) {
     'ip-10-0-1-100.us-east-1.compute.internal'
   )
   sanitized = sanitized.replace(
-    /\bec2-\d+-\d+-\d+-\d+\.\w+\.compute\.amazonaws\.com\b/g,
+    /\bec2-\d+-\d+-\d+-\d+\.[\w-]+\.compute\.amazonaws\.com\b/g,
     'ec2-192-0-2-1.us-east-1.compute.amazonaws.com'
   )
   sanitized = sanitized.replace(
