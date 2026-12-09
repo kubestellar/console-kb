@@ -12,6 +12,11 @@
  *   BATCH_SIZE         — files per batch (default 20)
  *   DRY_RUN            — if 'true', no files written
  *   CONCURRENCY        — parallel LLM calls (default 3)
+ *
+ * The orchestration loop lives in the exported runGeneration() seam (issue
+ * #3398 convention, landed for this file per #4111); runGeneration reads the
+ * env vars above per call, and the CLI entry maps its exit code to
+ * process.exitCode.
  */
 import { writeFileSync, readFileSync, readdirSync } from 'fs'
 import { join, dirname, basename, resolve } from 'path'
@@ -19,13 +24,13 @@ import { fileURLToPath } from 'url'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 
-import { DRY_RUN, BATCH_INDEX, BATCH_SIZE } from './lib/batch-env.mjs'
 import { createLogger } from './lib/logger.mjs'
 const log = createLogger('enrich-install-missions')
-const CONCURRENCY = parseInt(process.env.CONCURRENCY || '3', 10)
-const TARGET_PROJECTS = process.env.TARGET_PROJECTS
-  ? process.env.TARGET_PROJECTS.split(',').map(s => s.trim()).filter(Boolean)
-  : null
+// SOLUTIONS_DIR is the per-run root enrichFile()'s path guard validates
+// against; the seam (runGeneration) reads DRY_RUN/BATCH_INDEX/BATCH_SIZE
+// and TARGET_PROJECTS/CONCURRENCY per call from the injected env instead
+// of capturing them at module load, so in-process tests can vary them
+// (same move the sibling generators made in #4040/#4058/#4084).
 const SOLUTIONS_DIR = join(process.cwd(), 'fixes', 'cncf-install')
 
 const LLM_TIMEOUT_MS = 60_000
@@ -194,7 +199,7 @@ export function sanitizeSteps(steps, maxTitle = 120, maxDesc = 3000) {
 // Exported for tests covering the enrichFile branches (bad filename,
 // already-enriched short-circuit, null LLM, all-invalid sections, partial
 // merge, DRY_RUN write skip). No behavior change.
-export async function enrichFile(filePath, fileName) {
+export async function enrichFile(filePath, fileName, { dryRun = process.env.DRY_RUN === 'true' } = {}) {
   const safeBasename = basename(fileName)
   if (!/^install-[a-z0-9-]+\.json$/.test(safeBasename)) {
     throw new Error(`Unexpected install mission filename: ${fileName}`)
@@ -247,7 +252,7 @@ export async function enrichFile(filePath, fileName) {
     return { status: 'skipped', reason: 'no new sections needed' }
   }
 
-  if (!DRY_RUN) {
+  if (!dryRun) {
     writeFileSync(resolvedFilePath, JSON.stringify(mission, null, 2) + '\n')
   }
 
@@ -260,24 +265,69 @@ export async function enrichFile(filePath, fileName) {
   }
 }
 
-async function main() {
-  console.log('=== Enrich Install Missions ===')
-  const { model } = requireLlmProxyConfig(log)
-  console.log(`Model: ${model} | DRY_RUN: ${DRY_RUN} | Concurrency: ${CONCURRENCY}`)
+// ─── Main ────────────────────────────────────────────────────────────
 
-  let files = readdirSync(SOLUTIONS_DIR)
+/**
+ * The full enrichment run, extracted from main() as an injectable seam
+ * following the runCli/runGeneration convention of the sibling scripts
+ * (issue #3398 and its landed precedents: fuzz-mission-scanner #3399,
+ * fuzz-json-fixtures #3400, render-step-summary #3401,
+ * render-ci-step-summary #3402, mission-content-validation #3406,
+ * mission-freshness-audit / check-exec-sites-ledger via #4029,
+ * generate-cncf-missions via #4040, generate-cncf-install-missions via
+ * #4058, and generate-platform-missions via #4084). v8 coverage does not
+ * attribute subprocess execution back to the parent, so the batch/report
+ * orchestration loop could not be measured by the vitest suite until it
+ * was importable and injectable.
+ *
+ * Every side effect main() reaches for is injectable so in-process tests
+ * drive the whole loop deterministically without the network, the LLM
+ * proxy, or the repo checkout: env (TARGET_PROJECTS / BATCH_INDEX /
+ * BATCH_SIZE / DRY_RUN / CONCURRENCY), the solutions directory, the
+ * directory listing, the per-file enrichment worker, the inter-batch
+ * sleep, and the logger. Behavior of the real CLI entry is unchanged —
+ * runGeneration() returns the POSIX exit code (0 on a completed run, 1
+ * when more than 30% of files errored or the run aborted on a fleet-wide
+ * LlmConfigError/LlmResponseError, which still rejects the promise
+ * exactly as before) and main() maps that to process.exitCode.
+ */
+export async function runGeneration({
+  env = process.env,
+  logger = log,
+  cwd = process.cwd(),
+  readdir = readdirSync,
+  enrich = enrichFile,
+  sleepImpl = sleep,
+} = {}) {
+  console.log('=== Enrich Install Missions ===')
+  const { model } = requireLlmProxyConfig(logger)
+  // Per-call env reads (not module-load captures, which the sibling
+  // generators moved off in #4040/#4058/#4084): DRY_RUN/BATCH_INDEX/
+  // BATCH_SIZE share lib/batch-env.mjs's exact parsing semantics.
+  const dryRun = env.DRY_RUN === 'true'
+  const batchIndex = env.BATCH_INDEX != null && env.BATCH_INDEX !== '' ? parseInt(env.BATCH_INDEX, 10) : null
+  const batchSize = parseInt(env.BATCH_SIZE || '20', 10)
+  const concurrency = parseInt(env.CONCURRENCY || '3', 10)
+  const targetProjects = env.TARGET_PROJECTS
+    ? env.TARGET_PROJECTS.split(',').map(s => s.trim()).filter(Boolean)
+    : null
+  const solutionsDir = join(cwd, 'fixes', 'cncf-install')
+
+  console.log(`Model: ${model} | DRY_RUN: ${dryRun} | Concurrency: ${concurrency}`)
+
+  let files = readdir(solutionsDir)
     .filter(f => f.startsWith('install-') && f.endsWith('.json'))
     .sort()
 
-  if (TARGET_PROJECTS) {
-    files = files.filter(f => TARGET_PROJECTS.some(t => f.includes(t)))
+  if (targetProjects) {
+    files = files.filter(f => targetProjects.some(t => f.includes(t)))
   }
 
   // Batch slicing
-  if (BATCH_INDEX != null) {
-    const start = BATCH_INDEX * BATCH_SIZE
-    const end = start + BATCH_SIZE
-    console.log(`Batch ${BATCH_INDEX}: files ${start}–${Math.min(end, files.length) - 1} of ${files.length}`)
+  if (batchIndex != null) {
+    const start = batchIndex * batchSize
+    const end = start + batchSize
+    console.log(`Batch ${batchIndex}: files ${start}–${Math.min(end, files.length) - 1} of ${files.length}`)
     files = files.slice(start, end)
   }
 
@@ -286,13 +336,13 @@ async function main() {
   const report = { enriched: 0, skipped: 0, errors: 0, total: files.length }
 
   // Process with concurrency limit
-  for (let i = 0; i < files.length; i += CONCURRENCY) {
-    const batch = files.slice(i, i + CONCURRENCY)
+  for (let i = 0; i < files.length; i += concurrency) {
+    const batch = files.slice(i, i + concurrency)
     const results = await Promise.all(
       batch.map(async (fileName) => {
-        const filePath = join(SOLUTIONS_DIR, fileName)
+        const filePath = join(solutionsDir, fileName)
         try {
-          const result = await enrichFile(filePath, fileName)
+          const result = await enrich(filePath, fileName, { dryRun })
           if (result.status === 'enriched') {
             console.log(`  ✅ ${fileName}: +${result.sections} sections (u:${result.uninstall} up:${result.upgrade} t:${result.troubleshooting})`)
             report.enriched++
@@ -307,23 +357,28 @@ async function main() {
         } catch (err) {
           // Proxy misconfiguration / non-JSON responses are fleet-wide: abort the run.
           if (err instanceof LlmConfigError || err instanceof LlmResponseError) throw err
-          log.error(`  ❌ ${fileName}: ${err.message}`)
+          logger.error(`  ❌ ${fileName}: ${err.message}`)
           report.errors++
           return { status: 'error', reason: err.message }
         }
       })
     )
     // Brief pause between batches
-    if (i + CONCURRENCY < files.length) await sleep(500)
+    if (i + concurrency < files.length) await sleepImpl(500)
   }
 
   console.log(`\n=== Report ===`)
   console.log(`Enriched: ${report.enriched} | Skipped: ${report.skipped} | Errors: ${report.errors} | Total: ${report.total}`)
 
   if (report.errors > report.total * 0.3) {
-    log.error('Too many errors (>30%), exiting with failure')
-    process.exit(1)
+    logger.error('Too many errors (>30%), exiting with failure')
+    return 1
   }
+  return 0
+}
+
+async function main() {
+  process.exitCode = await runGeneration()
 }
 
 if (process.argv[1]?.endsWith('enrich-install-missions.mjs')) {
