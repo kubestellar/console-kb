@@ -104,7 +104,7 @@ describe('burst-tracker close-audit doc drift guards', () => {
     // the pin follows the recorded count, whatever it is next.
     expect(runbook).toContain('keywordless connection (PR #4104 over its own `Refs` citation, and')
     expect(runbook).toContain('PR #4107\'s, which closed the tracker while legitimately closing')
-    expect(runbook).toContain('seven collateral closes in\nunder 37 hours')
+    expect(runbook).toContain('eight collateral closes while the burst was verifiably live')
   })
 
   it('the docs match the wiring state: by-hand wording only while no workflow invokes the mode', () => {

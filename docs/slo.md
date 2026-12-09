@@ -371,7 +371,12 @@ merge closed both; reopened 23:30 UTC over live burst evidence,
 newest in-class failure 22:48:08Z, and observed by the audit #4107
 itself landed - its first by-hand run returned VIOLATION for the
 close it had been seconds too late to stop, which is why the spec 9
-workflow half stays owed).
+workflow half stays owed). An eighth followed at 23:48:13Z - no merge, no keyword:
+the hive's own sweep closed the tracker directly over stale PR claim
+metadata ("Fixed by #4096", the spec 8 wiring PR from ten hours
+earlier; reopened 23:57 UTC, window unchanged), a third mechanism:
+the class now covers keyword closes, sweep associations, and the
+sweep's own direct closes.
 The manual history check in the
 runbook's Detection section remains the way to audit a window between
 patrol runs or to triage a firing.
