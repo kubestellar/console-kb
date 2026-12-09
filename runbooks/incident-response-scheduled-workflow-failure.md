@@ -450,8 +450,11 @@ timeline carries the patrol's clean-window all-clear comment (the
 Historical violations are reported and exit 0 (recorded facts, not
 gate regressions); only a failed query exits 1, so a dead query can
 never read as a clean audit. The workflow half - running the audit
-from the patrol on every run - is spec 9's step, which needs a
-workflows-capable lane. Until it lands, run the audit by hand after
+from the patrol on every run - is spec 9's step, and it has landed:
+the patrol workflow's "Audit closed burst trackers" step
+(`if: always()` after the outcome-record step) invokes the mode on
+every patrol run, burst and clean window alike. The by-hand command
+below remains the way to audit a close between patrol runs, or after
 any tracker close you did not watch happen:
 
 ```bash
@@ -1751,14 +1754,16 @@ Notes for the applier:
 
 ### Spec 9: `startup-failure-patrol.yml` close-audit step (from #4106)
 
-Not yet landed. The tested script half exists on `master`:
-`scripts/check-burst-tracker-closes.mjs`'s live `--audit` mode (pure
-helpers in `scripts/lib/burst-tracker-close-audit.mjs`, pinned by
-`scripts/__tests__/burst-tracker-close-audit.test.mjs` and
-`burst-tracker-close-audit-cli.test.mjs`). No executed line of any
-workflow invokes the audit yet, so the contract it re-derives - a
-closed burst-tracking issue must carry the patrol's clean-window
-all-clear comment - is still checked only by hand.
+**Landed**: the patrol workflow's "Audit closed burst trackers" step
+runs the audit on every patrol run. The tested script half exists on
+`master`: `scripts/check-burst-tracker-closes.mjs`'s live `--audit`
+mode (pure helpers in `scripts/lib/burst-tracker-close-audit.mjs`,
+pinned by `scripts/__tests__/burst-tracker-close-audit.test.mjs` and
+`burst-tracker-close-audit-cli.test.mjs`). The step YAML below is the
+wiring that landed, kept here as the record of what runs; the contract
+it re-derives - a closed burst-tracking issue must carry the patrol's
+clean-window all-clear comment - is now checked on every patrol run,
+not only by hand.
 
 Why the audit exists: the tracker-state contract this runbook carries
 was violated nine times in this repository in under 42 hours while the
@@ -1831,10 +1836,12 @@ Notes for the applier:
   job log and the step summary; the record is already registered in
   `render-ci-step-summary.mjs`'s KNOWN_EVENTS, so a tee'd log through
   that renderer posts the same table the CLI appends in-process.
-- When this lands, extend the patrol's own doc-drift suite
-  (`scripts/__tests__/startup-failure-patrol-doc-drift.test.mjs`) or
-  add a sibling suite that flips the not-yet-wired wording this spec
-  carries in the same change, the same flip the spec 8 wiring made.
+- The landing carried the doc flip the spec's own note named: the
+  `burst-tracker-close-audit-doc-drift` suite
+  (`scripts/__tests__/burst-tracker-close-audit-doc-drift.test.mjs`)
+  pins the wired state - the workflow step invoking the mode, the
+  runbook no longer carrying the not-yet-wired wording - the same
+  flip the spec 8 wiring made.
 
 The live audit is also runnable by hand at any time, no workflow
 change needed:

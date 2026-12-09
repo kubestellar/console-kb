@@ -371,7 +371,7 @@ merge closed both; reopened 23:30 UTC over live burst evidence,
 newest in-class failure 22:48:08Z, and observed by the audit #4107
 itself landed - its first by-hand run returned VIOLATION for the
 close it had been seconds too late to stop, which is why the spec 9
-workflow half stays owed). An eighth followed at 23:48:13Z - no merge, no keyword:
+workflow half was owed). An eighth followed at 23:48:13Z - no merge, no keyword:
 the hive's own sweep closed the tracker directly over stale PR claim
 metadata ("Fixed by #4096", the spec 8 wiring PR from ten hours
 earlier; reopened 23:57 UTC, window unchanged), a third mechanism:
@@ -382,8 +382,9 @@ comment, no marker and no merge (PR #4108, the record, was still
 open then), and the 01:51:12Z reopen was equally quiet, so for 104
 minutes the issue alone read closed with no explanation while the
 burst was verifiably live - the shape only the window row can
-contradict, and the reason the spec 9 workflow half stays owed).
-The manual history check in the
+contradict, and the reason the spec 9 workflow half was owed until it
+landed: the patrol workflow's "Audit closed burst trackers" step now
+runs the audit on every patrol run). The manual history check in the
 runbook's Detection section remains the way to audit a window between
 patrol runs or to triage a firing.
 
