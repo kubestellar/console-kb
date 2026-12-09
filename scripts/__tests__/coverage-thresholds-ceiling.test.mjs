@@ -110,8 +110,9 @@ describe('staleThresholdMetrics — the ceiling detector', () => {
   });
 
   it('honors an injectable tolerance (the seam the enforcement flip reuses)', () => {
-    expect(staleThresholdMetrics({ lines: 88 }, { lines: 85 }, 5)).toEqual(['lines']);
-    expect(staleThresholdMetrics({ lines: 88 }, { lines: 85 }, 3)).toEqual(['lines']);
+    // slack 3 (88 - 85): stale only when the tolerance is tighter than 3
+    expect(staleThresholdMetrics({ lines: 88 }, { lines: 85 }, 2)).toEqual(['lines']);
+    expect(staleThresholdMetrics({ lines: 88 }, { lines: 85 }, 3)).toEqual([]);
     expect(staleThresholdMetrics({ lines: 88 }, { lines: 85 }, 10)).toEqual([]);
   });
 

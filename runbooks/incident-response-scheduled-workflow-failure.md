@@ -635,7 +635,9 @@ instance is PR #4022 (the `solutions/` catalog removal): deleting eight
 branch ratio from 84.11% (merge `d202e47e`, green) to 83.97%, and all
 four push runs on the next two master merges failed the vitest gate with
 `ERROR: Coverage for branches (83.97%) does not meet global threshold
-(84%)`. The PR's own checks never ran (see the detection note below), so
+(84%)` - the branch floor at the time; it was re-baselined to 87% on
+2026-12-09 (issue #4123, measured baseline minus the stale-tolerance
+slack). The PR's own checks never ran (see the detection note below), so
 nothing caught the dip before it reached `master`. The third merge
 (`65f7b7a8`, PR #4024's in-process test additions) lifted the ratio back
 to 84.07% and the next push runs went green - a self-heal by luck of
@@ -709,7 +711,7 @@ the next push):
 | 2026-12-04 03:39-03:40 | Fuzzing 47260819090 + 47260942071 (merges of #3956/#3957) | orphan-index (cause A) | `argo-workflows-5037-ui-dark-mode.json`; `keycloak-55293-...` | auto-index commits 58594897..41aad602, next push green |
 | 2026-12-04 09:15-09:19 | Fuzzing 47304791351 + 47304958502 + 47305417340 (merges of #3955/#3974/#3954) | orphan-index (cause A, 2 runs); slo generated-count split (1 run, pre-#3982 scoping) | `containerd-14485-...`; kyverno orphan; `1,702` vs `1,703` pin | same |
 | 2026-12-04 19:38 | Fuzzing 47410367160 + Scripts Tests 47410367167 (merge 9005acb, PR #3994) | orphan-index (cause A) | `argo-14947-server-side-pagination-to-make-argocd-ui-a-rocket.json` | auto-index commit 0b33c82 at 19:38:24Z (13s after merge), next push run 47410703489 green |
-| 2026-12-05 04:22 | Fuzzing 47478282436 + Scripts Tests 47478282443 (merge 0d5e70fc, PR #4022) | coverage threshold: branches 83.97% vs 84% (cause B; no orphan, no index change) | none | next merge 65f7b7a8 lifted branches to 84.07%, next push runs green |
+| 2026-12-05 04:22 | Fuzzing 47478282436 + Scripts Tests 47478282443 (merge 0d5e70fc, PR #4022) | coverage threshold: branches 83.97% vs 87% (cause B; no orphan, no index change; 84% was the floor at run time - re-baselined 2026-12-09 by #4123) | none | next merge 65f7b7a8 lifted branches to 84.07% (over the then-84% floor), next push runs green |
 | 2026-12-05 04:23 | Fuzzing 47478371665 + Scripts Tests 47478371686 (merge 3b1b9543, PR #4028) | same coverage-threshold failure, same 83.97% (cause B) | none | same |
 | 2026-12-05 00:42 | Fuzzing 47456284840 + Scripts Tests 47456284809 (merge f57bec50, PR #4016; `scripts/ exec-site ledger` job also failed) | exec-site ledger line drift: mission-content-validation.mjs 162/206 -> 200/244 (cause C; no orphan, no index change, coverage healthy, 2,466 of 2,469 tests passing) | none | PRs #4017/#4015 re-pinned the ledger lines; next green push 47461331044 on 821f07a at 01:26:16Z (44 minutes red) |
 
@@ -719,7 +721,8 @@ assertion naming the just-merged mission file, and the corresponding
 `Scripts Tests` push run on the same SHA failed identically where one
 exists in the record. The two cause-B rows failed the same step at the
 vitest global coverage gate instead (`ERROR: Coverage for branches
-(83.97%) does not meet global threshold (84%)`), with all 2,467 tests
+(83.97%) does not meet global threshold (87%)` - the floor since the
+2026-12-09 re-baseline, issue #4123; 84% at the time of the run), with all 2,467 tests
 passing and the full coverage table printed in the log - the suite is
 healthy, the aggregate ratio is not. The cause-C row failed the two
 ledger ratchet tests (`check-exec-sites-ledger.test.mjs`'s real-tree
