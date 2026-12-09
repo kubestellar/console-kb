@@ -1566,11 +1566,26 @@ Notes for the applier:
   (cncf-mission-gen, platform-install-gen, fuzz, codeql 05:30) so the
   canary does not contend with the same-window runners; it also lands
   after `stale.yml`'s midnight sweep.
-- If the maintainers prefer the canary to also verify the patrol (once
-  spec 1 lands) the way kubestellar/homebrew-tap's canary gained its
-  patrol-liveness half, that is an additive second step calling the
-  patrol's own `list-runs` count; keep it out of this spec until the
-  patrol exists here.
+- **The patrol-liveness half this note deferred now has its tested
+  script half** ([#4135](https://github.com/kubestellar/console-kb/issues/4135),
+  the port of kubestellar/homebrew-tap's #837 shape): the note below
+  said "keep it out of this spec until the patrol exists here", the
+  patrol landed 2026-12-07, and the modes a patrol-liveness step calls
+  are now landed and tested -
+  `patrol-canary-run-count` / `patrol-canary-body` of
+  `scripts/workflow-failure-notify.mjs`, pure helpers in
+  `scripts/lib/patrol-canary.mjs`, pinned by
+  `scripts/__tests__/patrol-canary.test.mjs` and
+  `scripts/__tests__/workflow-failure-notify-patrol-canary-cli.test.mjs`.
+  The count query scopes to the patrol's own runs endpoint
+  (`repos/<repo>/actions/workflows/startup-failure-patrol.yml/runs`)
+  with the window stated server-side and `.total_count` as the count,
+  so a window holding more runs than any client page still counts
+  exactly; a failed query exits 1 with no count line (a dead query
+  must never read as a clean window); and `PATROL_FILE`, not
+  `ALERT_FILE`, is the required variable, so a step that sets the
+  alert's variable fails loudly instead of silently counting the
+  alert's runs (the exact one-workflow-short hole #4135 filed).
 - After this lands, update the "alerting workflow's own silent failure"
   bullet above (the tested-half note) and the corresponding
   `docs/slo.md` paragraph in the same change: both must flip from
@@ -1966,3 +1981,143 @@ change needed:
 ```bash
 node scripts/check-burst-tracker-closes.mjs --audit kubestellar/console-kb
 ```
+
+### Spec 10: `alert-canary.yml` patrol-liveness step (from #4135)
+
+**Not yet landed.** The tested script half exists on `master`:
+`patrol-canary-run-count` / `patrol-canary-body` modes of
+`scripts/workflow-failure-notify.mjs` (pure helpers in
+`scripts/lib/patrol-canary.mjs`, pinned by
+`scripts/__tests__/patrol-canary.test.mjs` and
+`scripts/__tests__/workflow-failure-notify-patrol-canary-cli.test.mjs`).
+No executed line of any workflow invokes them yet - this section is
+the durable in-repo home for the step YAML, so a workflows-capable
+lane can apply it mechanically without archaeology (the same recovery
+specs 6 and 9 performed for the folded specs #4063 and #4106 carried).
+
+Why the step exists: the spec 1 "Feedback loop into the alert"
+paragraph above records that "a dead patrol is caught by nothing
+automated today: the canary counts the ALERT's runs, not the
+patrol's, and no other workflow watches the patrol's own run
+history". The alert's gate reaches the patrol only through
+`failure AND schedule`, so a patrol run that merely fails is seen
+(it reds the alert) while a patrol that NEVER runs produces zero
+`workflow_run` events, zero gate evaluations and zero signal - and a
+healthy patrol never trips the gate either, so silence cannot
+distinguish alive-and-clean from dead. The never-runs modes are real:
+GitHub's 60-day scheduled-workflow inactivity auto-disable, a
+`schedule:` block dropped or renamed in a refactor, a cron-parsing
+regression, or a manual disable in the Actions UI - each leaves the
+burst class with no detector at all (the pre-#3980 state) while every
+`pull_request` merge gate stays green. The patrol was verified alive
+at filing (two daily slots green, 2026-12-08 08:22:17Z run 48018929376
+and 2026-12-09 08:26:03Z run 48260786961) and the class it watches
+was live again in the filing window (76 in-class `startup_failure`
+runs in the 26 hours to 2026-12-09 23:38Z; last in-class
+`startup_failure` 13:39:36Z run 48314746508, first post-policy
+`pull_request_target` successes from 16:44Z). The port is
+kubestellar/homebrew-tap's #837 shape (its script half PR #872),
+adapted to this repository's Node layout.
+
+One edit to `.github/workflows/alert-canary.yml`: a second step in
+the existing `canary` job, after the "Check alert workflow ran in
+last 24h" step (the job's existing permissions already cover it:
+`actions: read` for the runs query, `issues: write` for the alarm,
+`contents: read` for the script checkout):
+
+```yaml
+      - name: Check startup-failure patrol ran in last 24h
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          PATROL_FILE: startup-failure-patrol.yml
+        # The patrol is the only detector for the pull_request_target
+        # startup_failure burst class, and a patrol that never runs at
+        # all is invisible to every existing layer: the alert's
+        # workflow_run arm fires only when a patrol run completes, and
+        # the step above checks only scheduled-workflow-failure-issue.yml
+        # (#4135). The count query is delegated to the tested
+        # patrol-canary-run-count mode of
+        # scripts/workflow-failure-notify.mjs (pinned by
+        # scripts/__tests__/workflow-failure-notify-patrol-canary-cli.test.mjs):
+        # it queries the Actions API scoped to the patrol's own runs
+        # endpoint with the window stated server-side and .total_count
+        # as the count, prints one run_count=<N> line, and exits 1 on a
+        # failed query - so a dead query reds this step instead of
+        # leaving COUNT empty for the -gt 0 guard below (the
+        # empty-string false-alarm path). Any conclusion counts: the
+        # patrol's job is to run, whatever it finds.
+        run: |
+          COUNT=$(node scripts/workflow-failure-notify.mjs patrol-canary-run-count)
+          COUNT=${COUNT#run_count=}
+          echo "Patrol runs in the last 24h: $COUNT"
+          if [ "$COUNT" -gt 0 ]; then
+            exit 0
+          fi
+
+          # Dedup + body rendering: the same check-existing-issue shape
+          # the step above uses, against the alert workflow's own
+          # "Workflow failure: <name>" title shape with the PATROL's
+          # workflow name - so a dead-patrol alarm dedups onto the same
+          # tracker a FAILING patrol run already files through the
+          # alert's failure arm, instead of opening a second one.
+          WORKFLOW_NAME="Startup Failure Patrol"
+          TITLE="Workflow failure: $WORKFLOW_NAME"
+          export WORKFLOW_NAME
+          EXISTING=$(gh issue list --repo "$REPOSITORY" --state open \
+            --label workflow-failure \
+            --search "in:title \"$TITLE\"" \
+            --json number,title \
+            --jq "[.[] | select(.title == \"$TITLE\")] | .[0].number // empty")
+          BODY=$(node scripts/workflow-failure-notify.mjs patrol-canary-body)
+          if [ -n "$EXISTING" ]; then
+            gh issue comment "$EXISTING" --repo "$REPOSITORY" --body "$BODY"
+          else
+            gh issue create --repo "$REPOSITORY" --title "$TITLE" \
+              --label "workflow-failure,kind/bug,lifecycle/frozen" --body "$BODY"
+          fi
+          exit 1
+```
+
+Notes for the applier:
+
+- `PATROL_FILE` is the mode's required variable; setting `ALERT_FILE`
+  instead fails the step loudly (the tested mode refuses the
+  substitution), which is the guard against the one misconfiguration
+  that would defeat the step's purpose: silently counting the alert's
+  runs and reporting a healthy patrol while the patrol is dead.
+- The dedup title `Workflow failure: Startup Failure Patrol` reuses
+  the alert's own `Workflow failure: <name>` shape with the patrol's
+  workflow name, so the dead-patrol alarm and a failing-patrol alarm
+  (the alert's `failure AND schedule` arm) share one tracker. The
+  label set matches the alert's arm; `lifecycle/frozen` keeps
+  `stale.yml` from auto-closing an unresolved dead-patrol alarm.
+- The body comes from the tested `patrol-canary-body` mode, whose
+  wording names the schedule-trigger failure modes a patrol dies of -
+  not the alert's `workflow_run` wording, which would send an
+  operator hunting for a trigger the patrol does not have.
+- `WORKFLOW_NAME` must be exported for the
+  `check-existing-issue`-shaped dedup (the same export the step above
+  uses); if the dedup is delegated to a tested
+  `check-existing-issue` mode later (the tap's shape), the step
+  shrinks to the count guard, the body call and the create/comment.
+- After this lands, flip the docs in the same change: the spec 5
+  note's "patrol-liveness half" paragraph, the "Feedback loop into
+  the alert" paragraph's "caught by nothing automated today" line,
+  and the corresponding `docs/slo.md` paragraph must all flip from
+  the not-yet-wired caveat to naming the landed step. The
+  `patrol-canary-doc-drift` suite
+  (`scripts/__tests__/patrol-canary-doc-drift.test.mjs`) pins both
+  directions, the same flip the alert canary's own
+  `alert-canary-doc-drift.test.mjs` enforces.
+
+The by-hand form, between canary runs:
+
+```bash
+node scripts/workflow-failure-notify.mjs patrol-canary-run-count
+```
+
+(with `REPOSITORY=kubestellar/console-kb` and
+`PATROL_FILE=startup-failure-patrol.yml` in the environment), which
+prints the patrol's own run count for the last 24 hours straight
+from the Actions API - the exact query the step wires.

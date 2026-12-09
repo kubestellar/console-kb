@@ -560,6 +560,37 @@ window files (or comments on) a liveness issue and reds the canary
 job. The runbook's Detection section (the manual history check)
 remains the fallback for triaging a firing.
 
+A fifth blind spot of the same shape exists one workflow short: the
+startup-failure patrol - the only detector for the correlated
+`pull_request_target` `startup_failure` burst class the section above
+records - has no liveness check of its own. The canary's count query
+scopes to the alert workflow (`ALERT_WORKFLOW_FILE` in
+`scripts/lib/alert-canary.mjs`), and the alert's gate reaches the
+patrol only through `failure AND schedule`, so a patrol that silently
+stops being scheduled (GitHub's 60-day inactivity auto-disable, a
+dropped or renamed `schedule:` block, a manual disable in the Actions
+UI) produces zero `workflow_run` events, zero gate evaluations and
+zero signal anywhere, while every `pull_request` merge gate stays
+green - the same liveness hole the canary closed for the alert
+itself, one workflow short, and the exact pre-patrol blindness
+[#4135](https://github.com/kubestellar/console-kb/issues/4135)
+filed. The tested script half has landed (same PR as this
+paragraph): `scripts/workflow-failure-notify.mjs` gained
+`patrol-canary-run-count` (one `run_count=<N>` line from the Actions
+API's own `.total_count` for the patrol's runs endpoint, the window
+stated server-side, exit 1 on a failed query so a dead query can
+never read as a clean or stale window) and `patrol-canary-body` (the
+single-line alarm body with the schedule-trigger failure-mode
+wording), pure helpers in `scripts/lib/patrol-canary.mjs`, coverage
+in `scripts/__tests__/patrol-canary.test.mjs` /
+`scripts/__tests__/workflow-failure-notify-patrol-canary-cli.test.mjs`,
+and the runbook's spec 10 carries the workflow-half step (a
+`Check startup-failure patrol ran in last 24h` step in
+`alert-canary.yml`) for a workflows-capable lane to apply - this
+lane's token cannot push workflow files. Until that step lands, the
+patrol's liveness stays manually detected (the Actions history check
+the spec 10 by-hand form shortcuts).
+
 Separately, the section 2 "known exception" above (`cncf-mission-gen.yml`'s
 `--admin` auto-merge bypassing `Mission Safety Scan` and `Validate Mission Schema`)
 is now resolved: PR [#3418](https://github.com/kubestellar/console-kb/pull/3418)
