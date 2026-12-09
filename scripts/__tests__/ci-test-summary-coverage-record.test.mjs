@@ -27,6 +27,11 @@ import {
  * the aggregate percentages, the thresholds, and the below-floor metrics.
  */
 
+// The thresholds of the 2026-12-05 cause-B incident (the config's floors
+// at the time). Kept as the historical fixture so the cause-B shape below
+// reproduces exactly what the record saw that day; the config's CURRENT
+// floors are read dynamically in the readCoverageThresholds describe
+// block at the bottom (issue #4123 re-baselined them to 93/92/90/87).
 const THRESHOLDS = { lines: 85, statements: 85, functions: 86, branches: 84 };
 
 // The exact shape of the 2026-12-05 04:22Z failing run's inputs (job
@@ -247,10 +252,12 @@ describe('readCoverageTotals (file reader)', () => {
 describe('readCoverageThresholds (config reader)', () => {
   it('reads the thresholds from the real vitest.config.mjs', async () => {
     const thresholds = await readCoverageThresholds();
-    // The four floors the config sets today. If a maintainer re-baselines
-    // the config, this test updates with it — that is the point of
-    // reading the config instead of copying the numbers.
-    expect(thresholds).toEqual(THRESHOLDS);
+    // The four floors the config sets today (re-baselined 2026-12-09 by
+    // issue #4123 to the measured baseline minus the stale-tolerance
+    // slack). If a maintainer re-baselines the config, this test updates
+    // with it — that is the point of reading the config instead of
+    // copying the numbers.
+    expect(thresholds).toEqual({ lines: 93, statements: 92, functions: 90, branches: 87 });
   });
 
   it('returns null when the config module cannot be imported', async () => {

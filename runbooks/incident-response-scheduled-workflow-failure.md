@@ -853,6 +853,17 @@ Triage any push `failure` by its log, not by its position in the table:
    can silently cross it. If master is already red from cause B, the
    fastest repair is a follow-up PR that either restores the deleted
    coverage or re-baselines the threshold with the maintainer's consent.
+   The margin has an upper bound too, added 2026-12-09 (issue #4123,
+   after the thresholds went stale twice - #3359, #3935, then
+   85/84/86/85 against a measured 93.33/88.79/91.15/94.1):
+   `scripts/lib/ci-test-summary.mjs`'s `staleThresholdMetrics` names any
+   metric whose measured total sits more than 2 points above its
+   threshold, records it as `coverage_stale` in the `scripts-test-summary`
+   line, and marks the step-summary row `ratchet stale` - warning-only
+   for one release per the owner ruling, then enforced by flipping
+   `ENFORCE_STALE_THRESHOLDS`. A `ratchet stale` marker means the bump,
+   not a code fix: re-measure, raise the threshold to the new baseline
+   minus ~2 points, and update the floor test's pins in the same PR.
 5. Cause C: before merging any PR that edits a file listed in
    `.github/exec-sites.txt` (or that inserts lines above a listed site),
    run `cd scripts && node check-exec-sites-ledger.mjs --strict` on the

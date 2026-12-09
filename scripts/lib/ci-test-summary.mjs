@@ -68,6 +68,62 @@ export function belowThresholdMetrics(totals, thresholds) {
 }
 
 /**
+ * How far a metric's measured total may sit above its configured
+ * threshold before the ratchet is called stale (issue #4123). The floor
+ * side has no tolerance by design - a single point below is a real
+ * regression - but the ceiling side measures *slack*, not regression:
+ * the thresholds exist to catch a regression of a few points, so a
+ * slack wider than this tolerance means the gate can no longer catch
+ * the regression class it was pinned for.
+ */
+export const STALE_THRESHOLD_TOLERANCE = 2;
+
+/**
+ * Names the metrics whose measured total exceeds their configured
+ * threshold by more than STALE_THRESHOLD_TOLERANCE points: the
+ * ratchet-has-drifted-upward half of issue #4123. The floor test
+ * (belowThresholdMetrics) keeps the ratchet from moving DOWN; this
+ * keeps its slack from growing unbounded, which is how the gate went
+ * stale twice (thresholds 85/84/86/85 against a measured
+ * 93.33/88.79/91.15/94.1 on 2026-12-09 - #3359, #3935, #4123).
+ *
+ * Enforcement is a ratchet per the #4123 owner ruling: warning-only
+ * for one release, then enforced. The warning lands as the
+ * `coverage_stale` record field plus a step-summary marker; flipping
+ * `ENFORCE_STALE_THRESHOLDS` to true turns the same list into a
+ * failure without touching the detection.
+ *
+ * @param {Record<string, number>} totals - output of pickCoverageTotals().
+ * @param {Record<string, number>} thresholds - `{lines: 85, ...}` floors.
+ * @param {number} [tolerance=STALE_THRESHOLD_TOLERANCE]
+ * @returns {string[]} the metric names whose slack exceeds the
+ *   tolerance, in COVERAGE_METRICS order; empty when every metric is
+ *   within tolerance (or when no coverage data or thresholds exist).
+ */
+export function staleThresholdMetrics(
+  totals,
+  thresholds,
+  tolerance = STALE_THRESHOLD_TOLERANCE,
+) {
+  return COVERAGE_METRICS.filter(
+    (metric) =>
+      typeof thresholds?.[metric] === 'number' &&
+      typeof totals?.[metric] === 'number' &&
+      totals[metric] - thresholds[metric] > tolerance,
+  );
+}
+
+/**
+ * Issue #4123's owner ruling: the ceiling check lands warning-only for
+ * one release, then enforces. While false, staleThresholdMetrics()
+ * output is recorded (coverage_stale) but cannot fail the run; when a
+ * maintainer flips this to true, the same list fails the summary the
+ * way coverage_below does. The flip is one line and the detection is
+ * already tested either way.
+ */
+export const ENFORCE_STALE_THRESHOLDS = false;
+
+/**
  * Builds the bounded summary record for one test run.
  * @param {object|null} report - parsed vitest JSON reporter output, or
  *   null if the report file could not be read (e.g. vitest crashed before
@@ -151,6 +207,19 @@ export function buildSummary(report, exitCode, coverage) {
     if (coverage.thresholds) {
       summary.coverage_thresholds = coverage.thresholds;
     }
+    // Issue #4123's ceiling half: the slack between the measured
+    // baseline and the configured thresholds, so a gate that can no
+    // longer catch a mid-sized regression (the twice-stale 85/84/86/85
+    // vs 93/89/91/94 shape) is named in the record instead of waiting
+    // for a fresh issue to re-measure it. Warning-only while
+    // ENFORCE_STALE_THRESHOLDS is false (the owner's one-release
+    // ratchet ruling); the record field and step-summary marker land
+    // now so the signal exists before enforcement.
+    const stale = staleThresholdMetrics(coverage.totals, coverage.thresholds);
+    if (stale.length > 0) {
+      summary.coverage_stale = stale;
+      summary.coverage_stale_enforced = ENFORCE_STALE_THRESHOLDS;
+    }
   }
 
   return summary;
@@ -177,8 +246,10 @@ export function buildStepSummaryMarkdown(summary) {
     const threshold = summary.coverage_thresholds?.[metric];
     const below =
       Array.isArray(summary.coverage_below) && summary.coverage_below.includes(metric);
+    const stale =
+      Array.isArray(summary.coverage_stale) && summary.coverage_stale.includes(metric);
     rows.push(
-      `| Coverage ${metric} | ${pct}%${typeof threshold === 'number' ? ` (floor ${threshold}%)` : ''}${below ? ' — below floor' : ''} |`,
+      `| Coverage ${metric} | ${pct}%${typeof threshold === 'number' ? ` (floor ${threshold}%)` : ''}${below ? ' — below floor' : ''}${stale ? ` — ratchet stale (measured >${STALE_THRESHOLD_TOLERANCE} points above floor; bump the threshold, issue #4123${summary.coverage_stale_enforced ? '' : '; warning-only until enforcement lands'})` : ''} |`,
     );
   }
   return [
