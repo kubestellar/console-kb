@@ -66,14 +66,30 @@ describe('sanitizeInfraDetails', () => {
     expect(result).toContain('ip-10-0-1-100.us-east-1.compute.internal')
   })
 
-  it('redacts EC2 public DNS matching the expected format', () => {
-    // Note: the regex uses \w+ which doesn't match hyphenated region names.
-    // This documents current behavior — only single-word subdomain formats match.
+  it('redacts EC2 public DNS with hyphenated region names', () => {
+    // Real AWS regions all contain hyphens (us-east-1, eu-west-3, ...); the
+    // region subdomain is [\w-]+ so the hyphenated shape is caught, not just
+    // the legacy no-hyphen subdomain format (issue #4115).
     const input = 'Host ec2-52-90-123-45.us-east-1.compute.amazonaws.com'
     const result = sanitizeInfraDetails(input)
-    // Current behavior: hyphenated regions like us-east-1 are NOT matched
-    // This is a known limitation — the regex expects \w+ (no hyphens)
-    expect(typeof result).toBe('string')
+    expect(result).not.toContain('ec2-52-90-123-45.us-east-1')
+    expect(result).toContain('ec2-192-0-2-1.us-east-1.compute.amazonaws.com')
+  })
+
+  it('redacts EC2 public DNS with eu-west-3, cn-north-1 and us-gov-west-1 regions', () => {
+    for (const region of ['eu-west-3', 'cn-north-1', 'us-gov-west-1']) {
+      const input = `Host ec2-52-90-123-45.${region}.compute.amazonaws.com`
+      const result = sanitizeInfraDetails(input)
+      expect(result).not.toContain(`ec2-52-90-123-45.${region}`)
+      expect(result).toContain('ec2-192-0-2-1.us-east-1.compute.amazonaws.com')
+    }
+  })
+
+  it('still redacts the legacy no-hyphen EC2 subdomain format', () => {
+    const input = 'Host ec2-52-90-123-45.useast1.compute.amazonaws.com'
+    const result = sanitizeInfraDetails(input)
+    expect(result).not.toContain('ec2-52-90-123-45.useast1')
+    expect(result).toContain('ec2-192-0-2-1.us-east-1.compute.amazonaws.com')
   })
 
   it('redacts GCP internal hostnames', () => {
