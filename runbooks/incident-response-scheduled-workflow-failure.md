@@ -176,6 +176,52 @@ original "short window" framing did not anticipate. A window this long
 stops being a transient to wait out and becomes an outage to escalate
 (see the mitigation bound below).
 
+**Org-wide scope and flip-window bound (verified 2026-12-09 13:20 UTC,
+Actions API, the same per-repo `event=pull_request_target` pagination
+the sibling-correlation checks use).** The open 2026-12-04 window is
+not six sibling repositories failing in correlated fashion; it is
+every `pull_request_target` workflow in the whole `kubestellar` org.
+Beyond the five hive-managed siblings this runbook's sibling
+correlation checks already name (console, console-marketplace, docs,
+homebrew-tap, kubestellar-mcp), the same total failure holds in
+repositories no hive touches and no hive token has ever triggered:
+`kubestellar/infra` (last `pull_request_target` success: Greetings
+46471240706, 2026-11-30 17:15:23Z by `clubanderson`; first in-window
+failure: Greetings 47269770634 at 2026-12-04 04:52:54Z, triggered by
+`clubanderson` opening PR #162, a human), `kubestellar/kubestellar`
+(last success 2026-12-01 11:34:20Z by an outside contributor; first
+in-window failure 2026-12-03 14:05:43Z, triggered by an outside
+contributor's PR), and `kubestellar/galaxy` (failures on outside
+contributor PRs as recent as 2026-12-09). The failure is
+actor-independent (hive App bot, prow bot, dependabot, outside
+contributors, the org owner all fail identically), source-independent
+(same-repo branches and fork PRs), and workflow-shape-independent
+(self-contained workflows and `kubestellar/infra` reusable-workflow
+callers fail alike; the infra-caller `pr-verifier.yml` repos show the
+callee-missing `failure` variant documented in #3336 on top of the
+event-wide `startup_failure`).
+
+The tightest flip bound comes from `kubestellar/console`: its last
+healthy `pull_request_target` workflow start (a `skipped` Hold Issue
+Guard run at 2026-12-02 18:39:10Z - `skipped`, not `startup_failure`,
+so the workflow still parsed and its job-level `if:` evaluated) and
+its first `startup_failure` (Hold Issue Guard at 2026-12-02 23:27:52Z)
+bracket the flip to 2026-12-02 18:39-23:28 UTC. That window overlaps
+the tail of GitHub's own critical incident 2026-12-02 16:26-20:51 UTC
+("Incident with Webhooks and Actions": a cascading,
+database-related failure where "some Actions workflow runs may be
+delayed or fail to start"; status-page history, incident id
+`121bhnw0ptrb`, https://stspg.io/1vhl5mtky7g3). The correlation explains the timing
+but not the persistence: the status page resolved that incident at
+20:51 UTC and reports Actions operational as of 2026-12-09, while
+every `pull_request_target` start in this org has been rejected for
+seven days. Nothing observable from inside any repository in the org
+- workflow files, pins, actors, permissions, rulesets (repo rulesets
+read empty; org rulesets and org Actions-permission settings are
+owner-read-only) - distinguishes the cause further. That is exactly
+the evidence bar the mitigation bound below sets for the owner-only
+step: this outage needs GitHub Support, contacted by the org owner.
+
 **Detection** (the `scheduled-workflow-failure-issue.yml` alert's
 `startup_failure` arm cannot see these runs - GitHub does not start a
 `workflow_run`-triggered run for a source run that never started jobs,
@@ -530,6 +576,29 @@ SHAs succeeded, you have this incident class, not a repository defect.
    no required check blocks on it (branch protection's required status
    checks are off; the loss is silent hygiene enforcement, not merge
    blocking).
+   **Escalation is an owner-only step, and it is now the live one for
+   the open window**: contacting GitHub Support requires the org
+   owner's account, and the org-wide-scope verification above (every
+   `pull_request_target` start in the org rejected since 2026-12-02,
+   repository-content-independent, actor-independent) is the package
+   to send. The support ticket should carry: the org name; the flip
+   window 2026-12-02 18:39-23:28 UTC (console's last healthy start to
+   its first rejection); the overlap with GitHub's own
+   2026-12-02 16:26-20:51 UTC critical incident; representative run
+   IDs with the zero-jobs/zero-check-runs/404-logs signature from at
+   least three repos and three distinct triggering actors (e.g.
+   console-kb PR Verifier 48242463568, hive bot, 2026-12-09;
+   infra Greetings 47269770634, human, 2026-12-04; console Hold
+   Issue Guard 2026-12-02 23:27:52Z, hive bot); and the control
+   facts - `pull_request` runs on the same head SHAs succeed,
+   `issues`-event runs of the same workflows succeed, `workflow_run`
+   and `schedule` events fire normally, so the rejection is scoped to
+   the `pull_request_target` event's start path org-wide. While the
+   ticket is open, the patrol keeps the tracker's close condition
+   honest: no repo-side change can end this window, so the tracker
+   waits for either a GitHub-side fix (the next `pull_request_target`
+   run succeeding, which the patrol's clean-window path detects) or
+   the owner's support resolution.
 
 ## Incident class: push-triggered `Fuzzing`/`Scripts Tests` failures raise no alert (three causes: the merge-race red flash, the coverage-threshold dip, and the exec-site ledger line drift)
 
