@@ -43,7 +43,7 @@ The console-side field definitions (which event answers which adoption-metrics r
 the community-vs-generated author split this repo can compute locally from
 `fixes/index.json`'s `author` fields, excluding the automation and placeholder
 identities that are not external contributors (#4087): 18 community-authored missions from 3 authors,
-9 owner-authored under a partner project's name, against 1,705 generated ones, ~1% community content) are mapped in
+9 owner-authored under a partner project's name, against 1,707 generated ones, ~1% community content) are mapped in
 [kubestellar/console#25218](https://github.com/kubestellar/console/pull/25218)'s
 `docs/ADOPTION-METRICS.md` update. A doc-drift test pins this section's claims to the
 files that carry them (`scripts/__tests__/slo-ga4-adoption-signals-drift.test.mjs`).
@@ -363,6 +363,20 @@ burst evidence, all five siblings still firing) - recorded in the
 runbook's post-merge verification paragraph, with the operational
 rule it proves: a burst tracker's closed state is not evidence the
 window closed; check the runbook's window row, not the issue state.
+A seventh followed within the hour
+(2026-12-08 22:38:39Z, one second after the audit-landing PR #4107
+merged: the PR's own `Fixes` closes the audit-gap issue #4106, but
+the sweep's association had also connected it to the tracker, so the
+merge closed both; reopened 23:30 UTC over live burst evidence,
+newest in-class failure 22:48:08Z, and observed by the audit #4107
+itself landed - its first by-hand run returned VIOLATION for the
+close it had been seconds too late to stop, which is why the spec 9
+workflow half stays owed). An eighth followed at 23:48:13Z - no merge, no keyword:
+the hive's own sweep closed the tracker directly over stale PR claim
+metadata ("Fixed by #4096", the spec 8 wiring PR from ten hours
+earlier; reopened 23:57 UTC, window unchanged), a third mechanism:
+the class now covers keyword closes, sweep associations, and the
+sweep's own direct closes.
 The manual history check in the
 runbook's Detection section remains the way to audit a window between
 patrol runs or to triage a firing.

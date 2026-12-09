@@ -330,6 +330,82 @@ describe('pull_request_target startup_failure burst runbook drift guards', () =>
     expect(readme).toContain('check the runbook\'s window row')
   })
 
+  it('records the seventh collateral close: the audit-landing PR\'s merge closed the tracker the sweep had connected, and the landed audit observed it', () => {
+    // 2026-12-08 22:38:39Z, one second after PR #4107 (the
+    // burst-tracker close audit, issue #4106's script half) merged:
+    // prow closed the tracker AGAIN through the association-sweep
+    // connection - the PR's own body closes #4106 with `Fixes` and
+    // says its workflow half remains, but closingIssuesReferences
+    // also carried 4095 from the sweep's cross-reference, so the
+    // merge closed the burst tracker too. Same mechanism 3 shape as
+    // the 20:21:38Z close via #4104. What makes this instance the
+    // decisive record: the close observer (#4107's own subject, the
+    // `--audit` mode) was on main seconds after the merge, and the
+    // by-hand run after the reopen returned VIOLATION for the close
+    // it had just been too late to stop - the first collateral close
+    // a landed tool observed rather than a lane reading by hand.
+    // The runbook must record it so the count stays honest (seven,
+    // not six) and so the observer's own timing limit is stated:
+    // the audit classifies closes after they happen; only the spec 9
+    // workflow half can observe one close enough to matter.
+    expect(runbook).toContain('**Post-merge verification 2026-12-08 23:30 UTC, the seventh collateral\nclose**')
+    expect(runbook).toContain('PR #4107 (the close audit itself, #4106\'s script half)\nmerged at 22:38:37Z and prow closed the tracker one second later')
+    expect(runbook).toContain('its body closes #4106 with `Fixes` and says the workflow\nhalf remains, but `closingIssuesReferences` also carried 4095')
+    expect(runbook).toContain('the seventh collateral close of this tracker in 36 hours')
+    expect(runbook).toContain('the first\ncollateral close a landed tool observed rather\nthan a lane reading the tracker by hand')
+    // The observer verdict line, quoted as the record's evidence:
+    // the by-hand audit run after the reopen.
+    expect(runbook).toContain('2026-12-08T22:38:39Z: VIOLATION - closed at\n2026-12-08T22:38:39Z with no\nclean-window all-clear comment on its timeline')
+    // The audited-close paragraph's count must move from six to
+    // seven, and name the new close kind: the sweep connection
+    // attached to the audit-landing PR itself.
+    expect(runbook).toContain('the seventh collateral close of this tracker in 36 hours')
+    // The reopen evidence must name the live-burst facts at 23:30
+    // UTC: zero successes since Dec 2 and the newest in-class
+    // failure per sibling.
+    expect(runbook).toContain('newest in-class failure Bug Fix Forensics at 22:48:08Z')
+    // docs/slo.md and the README index must carry the seventh
+    // instance too, so an index-only or SLO-only reader cannot take
+    // the tracker's closed state for the window closing.
+    const slo = readFileSync(SLO, 'utf-8')
+    expect(slo).toContain('A seventh followed within the hour\n(2026-12-08 22:38:39Z, one second after the audit-landing PR #4107\nmerged')
+    expect(slo).toContain('reopened 23:30 UTC over live burst evidence')
+    const readme = readFileSync(join(REPO_ROOT, 'runbooks', 'README.md'), 'utf-8')
+    expect(readme).toContain('a seventh collateral close followed at 22:38:39Z, one second after the audit-landing PR #4107 merged')
+    expect(readme).toContain('the landed audit observed it as a VIOLATION on its first by-hand run')
+  })
+
+  it('records the eighth collateral close: the sweep closed the tracker directly over stale PR claim metadata, with no merge and no keyword', () => {
+    // 2026-12-08 23:48:13Z, 87 minutes after the seventh: the hive's
+    // own sweep closed the tracker directly (actor
+    // hivecommons-hive[bot], NOT prow), with the comment "Fixed by
+    // #4096 ... Closing because Hive's PR claim metadata says this PR
+    // was the full fix" and a hive:closed-by-merged-pr pr=4096
+    // marker. PR #4096 is the spec 8 wiring PR that merged
+    // 2026-12-08T14:07:17Z - ten hours earlier - and whose merge had
+    // already produced the fifth collateral close. This is a THIRD
+    // distinct mechanism in the class: (1) a relay-rewritten closing
+    // keyword, (2) a sweep association over a non-closing citation,
+    // and now (3) a direct sweep close over PR claim metadata, with
+    // no GitHub closing semantics involved at all. The runbook must
+    // record it so the mechanism list is complete and the rule stays
+    // stated for every shape: check the window row, not the issue
+    // state. Reopened 23:57:37Z over live burst evidence.
+    expect(runbook).toContain('**Post-merge verification 2026-12-08 23:57 UTC, the eighth collateral\nclose**')
+    expect(runbook).toContain('the hive\'s own sweep shut the tracker directly at 23:48:13Z\n(actor `hivecommons-hive[bot]`, not prow)')
+    expect(runbook).toContain('PR #4096 is the spec 8 wiring PR that merged ten hours\nearlier')
+    expect(runbook).toContain('a third distinct mechanism: a direct sweep close over PR\nclaim metadata, with no merge and no keyword')
+    expect(runbook).toContain('eight collateral closes')
+    // The reopen evidence and the timing.
+    expect(runbook).toContain('Reopened 23:57 UTC; the window row was unchanged')
+    // docs/slo.md and the README index must carry the eighth
+    // instance too.
+    const slo = readFileSync(SLO, 'utf-8')
+    expect(slo).toContain('An eighth followed at 23:48:13Z - no merge, no keyword:\nthe hive\'s own sweep closed the tracker directly over stale PR claim\nmetadata')
+    const readme = readFileSync(join(REPO_ROOT, 'runbooks', 'README.md'), 'utf-8')
+    expect(readme).toContain('an eighth followed at 23:48:13Z when the hive\'s own sweep closed the tracker directly over stale PR claim metadata (no merge, no keyword; reopened 23:57 UTC)')
+  })
+
   it('records the collateral close of the first-slot record\'s own tracker, so its closed state is not misread as the window closing', () => {
     // #4079 (the tracking issue for this first-slot record) was closed
     // by the hive's closed-by-merged-pr sweep at 2026-12-07T22:34:31Z

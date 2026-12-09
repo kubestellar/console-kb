@@ -305,6 +305,57 @@ requires no keyword. Any future close of a burst tracker while the
 window row above still says "still open" is a collateral close; check
 the window, not the issue state.
 
+**Post-merge verification 2026-12-08 23:30 UTC, the seventh collateral
+close**: PR #4107 (the close audit itself, #4106's script half)
+merged at 22:38:37Z and prow closed the tracker one second later at
+22:38:39Z - through the same keywordless mechanism the sixth used:
+its body closes #4106 with `Fixes` and says the workflow
+half remains, but `closingIssuesReferences` also carried 4095,
+put there by the association sweep's cross-reference, so the merge
+closed the burst tracker alongside the issue it legitimately closed.
+That makes the seventh collateral close of this tracker in 36 hours
+(four sweep closes Dec 7, the #4096 keyword rewrite 14:07:18Z, the
+#4104 association close 20:21:38Z, this one 22:38:39Z). What this
+instance adds to the record is the observer's own timing: the audit
+PR #4107 landed on master seconds before the close it could not
+stop, and the by-hand run after the reopen returned the verdict
+line `#4095 closed 2026-12-08T22:38:39Z: VIOLATION - closed at
+2026-12-08T22:38:39Z with no
+clean-window all-clear comment on its timeline` - the first
+collateral close a landed tool observed rather
+than a lane reading the tracker by hand. The audit classifies a
+close after it happens; only the spec 9 workflow half (below) can
+observe one in time to matter, which is why that spec stays owed.
+The close condition was unmet again at the reopen: zero
+`pull_request_target` successes here since 2026-12-02 06:02:28Z,
+newest in-class failure Bug Fix Forensics at 22:48:08Z (console),
+PR Verifier 22:22:36Z here, and every sibling within the previous
+100 minutes (console-marketplace 21:16:16Z, homebrew-tap 21:36:21Z,
+docs 21:11:10Z, kubestellar-mcp 20:22:00Z). The tracker was
+reopened at 23:30:26Z by the operations lane over that evidence.
+
+**Post-merge verification 2026-12-08 23:57 UTC, the eighth collateral
+close**: no merge was involved at all this time. At 23:48:13Z
+the hive's own sweep shut the tracker directly at 23:48:13Z
+(actor `hivecommons-hive[bot]`, not prow), posting "Fixed by
+#4096 ... Closing because Hive's PR claim metadata says this PR was
+the full fix" with a `hive:closed-by-merged-pr pr=4096` marker.
+PR #4096 is the spec 8 wiring PR that merged ten hours
+earlier (14:07:17Z, whose merge had already produced the fifth
+collateral close) - it wired the clean-window comment path, it was
+never the burst's fix, and the claim metadata it keys on is stale
+twice over. That makes eight collateral closes of this tracker and
+a third distinct mechanism: a direct sweep close over PR
+claim metadata, with no merge and no keyword, no GitHub closing
+semantics anywhere in the path. The rule the runbook carries
+generalizes unchanged: whatever the mechanism - keyword, sweep
+association, or the sweep's own close - a close with no patrol
+clean-window all-clear on the timeline is a collateral close; check
+the window row, not the issue state. Reopened 23:57 UTC; the window row was unchanged
+(zero `pull_request_target` successes since 2026-12-02 06:02:28Z,
+newest in-class failure Bug Fix Forensics 22:48:08Z on console and
+PR Verifier 22:22:36Z here).
+
 **Closing the loop: the tracker's close condition.** The burst-tracking
 issue the patrol opens (or comments on) stays open until TWO conditions
 hold: the burst clears (no new in-class `startup_failure` runs), AND a
@@ -346,10 +397,15 @@ its count, so a failed query can never read as a clean window.
 **The close event is audited, not just trusted.** The contract above
 has been violated by every close kind this repository has recorded -
 keyword (#4096's relay-rewritten `Fixes`), the association sweep's
-keywordless connection (PR #4104 over its own `Refs` citation), and
-the sweep closes of Dec 7 - six collateral closes in under 36 hours
-while the burst was verifiably live, every one caught by a lane
-reading the tracker by hand and reopened manually. The observer that
+keywordless connection (PR #4104 over its own `Refs` citation, and
+PR #4107's, which closed the tracker while legitimately closing
+#4106), the sweep closes of Dec 7, and the sweep's own direct close
+over stale PR claim metadata (23:48:13Z, no merge and no keyword) -
+eight collateral closes while the burst was verifiably live, the
+first six caught by a lane reading the tracker by hand and reopened
+manually, the seventh observed by the audit itself on its first
+by-hand run after the reopen, and the eighth caught by the same
+by-hand read. The observer that
 contract needed is the tested script half of runbook spec 9 (from
 #4106): `scripts/check-burst-tracker-closes.mjs --audit
 <owner/name>` re-derives the contract post-hoc, whatever the closing
@@ -1664,12 +1720,17 @@ closed burst-tracking issue must carry the patrol's clean-window
 all-clear comment - is still checked only by hand.
 
 Why the audit exists: the tracker-state contract this runbook carries
-was violated six times in this repository in under 36 hours while the
+was violated eight times in this repository in under 40 hours while the
 burst was verifiably live (#4106: four sweep closes on Dec 7, PR
-#4096's relay-rewritten `Fixes` at 2026-12-08T14:07:18Z, and PR
-#4104's keywordless close at 20:21:38Z, which rode the `connected`
+#4096's relay-rewritten `Fixes` at 2026-12-08T14:07:18Z, PR
+#4104's keywordless close at 20:21:38Z, and PR #4107's at 22:38:39Z -
+both rode the `connected`
 event the association sweep created over the PR's own `Refs`
-citation). The written Refs-not-Closes rule cannot observe a close
+citation; #4107 is the audit's own landing PR, and the by-hand run
+after its reopen was the audit's first live violation verdict; and
+the sweep's own direct close at 23:48:13Z over stale PR claim
+metadata, no merge involved). The
+written Refs-not-Closes rule cannot observe a close
 that arrives through no keyword at all; the audit classifies the
 close, not the mechanism: whatever closed it, a close with no
 all-clear on the timeline is reported as a contract violation with
