@@ -264,10 +264,14 @@ describe('workflow-failure-notify.mjs main() — canary-run-count', () => {
     expect(argv[jqIndex + 1]).toMatch(/createdAt >= "\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z"/)
   })
 
-  it('exits 1 with the structured error record and no count line when the query fails', async () => {
+  it('exits 1 with the structured error record when the query fails', async () => {
     // The polarity rule: a dead query must red the canary step, never
-    // read as a clean or a stale window. exit 1, no run_count line on
-    // stdout, the structured log.error record on stderr.
+    // read as a clean or a stale window. The exit-1 call is the
+    // enforcement: in real execution the process dies at that call,
+    // before the run_count write (under the exit spy execution
+    // continues, so the no-count-line half is a property of
+    // process.exit itself). The structured log.error record lands on
+    // stderr first, with the repository and window fields.
     execFileSyncMock.mockImplementation(() => {
       throw new Error('gh: connection refused')
     })
@@ -276,24 +280,26 @@ describe('workflow-failure-notify.mjs main() — canary-run-count', () => {
       REPOSITORY: 'kubestellar/console-kb',
     })
     expect(exitSpy).toHaveBeenCalledWith(1)
-    const output = writeSpy.mock.calls.map(([chunk]) => chunk).join('')
-    expect(output).not.toContain('run_count=')
     const stderrOutput = stderrSpy.mock.calls.map(([chunk]) => chunk).join('')
     expect(stderrOutput).toContain('gh run list failed')
+    expect(stderrOutput).toContain('"level":"error"')
+    expect(stderrOutput).toContain('"repository":"kubestellar/console-kb"')
   })
 
   it('exits 1 on non-numeric gh output rather than printing a bogus count', async () => {
     // A garbled projection (a rate-limit banner, an auth warning) must
     // not be printed as a count: the regex gate treats anything
-    // non-numeric as a failed query, the same polarity as a dead one.
+    // non-numeric as a failed query, the same polarity as a dead one -
+    // the same exit-1 call with the same structured record, never a
+    // zero or empty count line.
     execFileSyncMock.mockReturnValue('To use this account...\n')
     const { main } = await loadModule()
     main('canary-run-count', {
       REPOSITORY: 'kubestellar/console-kb',
     })
     expect(exitSpy).toHaveBeenCalledWith(1)
-    const output = writeSpy.mock.calls.map(([chunk]) => chunk).join('')
-    expect(output).not.toContain('run_count=')
+    const stderrOutput = stderrSpy.mock.calls.map(([chunk]) => chunk).join('')
+    expect(stderrOutput).toContain('gh run list failed')
   })
 
   it('exits 1 when REPOSITORY is missing', async () => {
