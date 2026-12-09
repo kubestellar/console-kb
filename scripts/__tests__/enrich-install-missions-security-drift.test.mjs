@@ -48,7 +48,10 @@ describe('enrich-install-missions security-drift guards', () => {
     })
 
     it('fails the run on proxy misconfiguration / non-JSON responses instead of skipping', () => {
-      expect(SRC).toContain('requireLlmProxyConfig(log)')
+      // The abort guard moved from main() into the runGeneration() seam
+      // (#4111); the call now passes the seam's injectable logger, so the
+      // lock tracks that shape instead of the old hard-coded `log`.
+      expect(SRC).toContain('requireLlmProxyConfig(logger)')
       expect(SRC).toMatch(/err instanceof LlmConfigError \|\| err instanceof LlmResponseError\) throw err/)
     })
   })
