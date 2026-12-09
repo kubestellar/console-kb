@@ -458,6 +458,13 @@ any tracker close you did not watch happen:
 node scripts/check-burst-tracker-closes.mjs --audit kubestellar/console-kb
 ```
 
+A red `comment timeline for #<n> possibly truncated` from that command
+(#4118) is the audit refusing to judge a tracker whose comment page
+came back full (100 comments): the all-clear it looks for can sit past
+page 1, so the close is never judged on a possibly-truncated timeline.
+Read that tracker's timeline by hand (or raise `COMMENTS_PAGE_SIZE`
+after triage) instead of re-running the audit unchanged.
+
 ```bash
 gh run list --repo kubestellar/console-kb --workflow=pr-verifier.yml \
   --limit 40 --json conclusion,createdAt,headBranch \
