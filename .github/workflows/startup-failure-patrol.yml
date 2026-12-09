@@ -241,3 +241,19 @@ jobs:
           RUN_COUNT: ${{ steps.list.outputs.run_count || 'unknown' }}
           PATROL_ACTION: ${{ env.PATROL_ACTION || 'unknown' }}
         run: node scripts/startup-failure-patrol.mjs patrol-summary
+
+      - name: Audit closed burst trackers
+        # Spec 9's close-audit step (#4106), applied verbatim from the
+        # runbook's Prevention section: the close-event observer for
+        # the tracker-state contract. Whatever closed a
+        # burst-tracking issue - keyword, association-sweep
+        # connection, or hand - the close is compliant only when the
+        # issue's own timeline carries the patrol's clean-window
+        # all-clear comment. Historical violations are reported
+        # (exit 0, warn-level record); only a failed query reds the
+        # job (a dead query must never read as a clean audit).
+        if: always() && steps.list.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+        run: node scripts/check-burst-tracker-closes.mjs --audit "$REPOSITORY"
