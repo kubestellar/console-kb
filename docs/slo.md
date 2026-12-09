@@ -290,12 +290,15 @@ same minute. Two bursts are on record: 2026-11-09 (three windows across
 02:55:46-02:56:24 UTC (all four workflows, all six adoption PRs
 #3954-#3959, 24 runs). Neither burst was visible to the alert as it
 stood then: its gate was `conclusion == 'failure'` only, and these runs
-conclude `startup_failure`. The 2026-12-04 window then **did not
-close**: at last verification (2026-12-08 19:25 UTC) it had been open
-112.5 hours with 512 `startup_failure` runs (PR Verifier 175,
-Greetings 92, AI Fix with Copilot 94, Copilot PR Automation 151), zero
-`pull_request_target` successes on any of the four since 2026-12-02
-06:02:28 UTC (157.4 hours before that verification), and 86 PRs merged
+conclude `startup_failure`. The 2026-12-04 window stayed open for
+over five days and ended 2026-12-09 by owner action, not by any
+repository change: final measured state 130.7 hours from first
+failure to the last in-class failure (2026-12-09T13:39:36Z), 607
+`startup_failure` runs (PR Verifier 205, Copilot PR Automation 176,
+AI Fix with Copilot 114, Greetings 112), zero
+`pull_request_target` successes on any of the four from 2026-12-02
+06:02:28 UTC until the policy (175.6 hours at the last failure), and
+104 PRs merged
 with no verify check - while the same
 workflows' files kept working on other events (`Greetings` succeeded on
 `issues` throughout) and a mid-outage change to `pr-verifier.yml`
@@ -386,7 +389,28 @@ contradict, and the reason the spec 9 workflow half was owed until it
 landed: the patrol workflow's "Audit closed burst trackers" step now
 runs the audit on every patrol run). The manual history check in the
 runbook's Detection section remains the way to audit a window between
-patrol runs or to triage a firing.
+patrol runs or to triage a firing. A tenth followed at
+2026-12-09T17:03:22Z, and it is the shape the class record had to
+keep honest: the window itself ended that day (the org owner applied
+repository Actions policies re-allowing `pull_request_target` at
+15:41Z; last in-class failure 13:39:36Z, first healthy start
+16:44:06Z; 607 in-window runs over 130.7h, 104 PRs merged with no
+verify feedback), the owner stated the tracker would close "once the
+next pull request produces a normal `pull_request_target` run"
+(met at 16:44:06Z), and the sweep then closed it silently at
+17:03:22Z - no comment, no marker, over the owner's `hold` label -
+19 minutes after the owner's condition was met but before the
+patrol's clean-window all-clear can first arrive (the 2026-12-11
+08:13 UTC slot is the first whose 26h lookback reaches fully past
+the last in-class failure; the 2026-12-10 slot still sees it). The
+audit reports it as the tracker's sixth VIOLATION, and the
+operations lane records it without reopening: the hold label is the
+owner's and the owner's stated close condition was met, so the
+tenth close stands as the first in the class whose legitimacy the
+runbook's contract and the owner's stated condition disagree on -
+which is exactly why the durable signal is the patrol's own
+clean-window all-clear, not the tracker's closed state or any
+single close event.
 
 **The audit's own blind spot, found and fixed the day after its
 wiring landed (#4131)**: the audit as landed walked only the
