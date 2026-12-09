@@ -38,7 +38,7 @@ Your fixer file must conform to the `kc-mission-v1` format:
 - **Naming**: Use kebab-case for the filename and `name` field (e.g., `install-cert-manager.yaml`)
 - **Required fields**: `version`, `name`, `mission`
 - **Author fields**: set `author` to the human contributor's name (and `authorGithub` to their GitHub handle) so the catalog's community-vs-generated author split stays meaningful (#4087); automation and placeholder labels are excluded from the community count
-- **Schema reference**: [`docs/fixer-schema.yaml`](docs/fixer-schema.yaml) contains the complete annotated field reference and example
+- **Schema reference**: [`docs/fixer-schema.yaml`](docs/fixer-schema.yaml) contains the complete annotated field reference and example (note: beyond schema validity, every mission is also scored against the 60/100 quality bar described in Step 3)
 - **Local validation**: Before opening a PR, run the mission validator described in Step 3 (`npm run validate` or `node scripts/validate-schema.mjs <path>`) to catch schema issues early
 
 **Minimal example:**
@@ -153,21 +153,68 @@ node scripts/scan-pr.mjs fixes/your-category/your-fix.yaml
 node scripts/scan-pr.mjs runbooks/your-runbook.json
 ```
 
+#### Run the other PR gates locally
+
+Every check that will judge your PR has a local entry point. Running them before pushing saves a review round-trip:
+
+```bash
+# From the repository root
+
+# Mission Safety Scan: dangerous-command patterns (curl|bash from
+# non-allow-listed hosts, $() command substitution). A distinct check
+# from Scan Mission Files above; exit 0 = pass.
+node scripts/mission-safety-scan.mjs fixes/your-category/your-fix.yaml
+
+# Mission Content Validation: skeleton steps, unreachable Helm repos,
+# missing inline manifests, container image references. NOTE: makes the
+# same network calls the workflow makes (Helm index.yaml fetches, crane
+# digest lookups, HTTP HEAD probes), so it is not an offline check.
+node scripts/mission-content-validation.mjs fixes/your-category/your-fix.json
+
+# KB Quality Enforcement: scores the mission against the quality bar
+# (see below). Exit 1 = below threshold.
+node scripts/test-kb-quality-ci.mjs fixes/your-category/your-fix.json
+```
+
+For changes under `scripts/`, the `Scripts Tests` check also carries two ratchets that run from the `scripts/` directory:
+
+```bash
+cd scripts
+
+# jscpd duplication ratchet: fails only when the clone count grows past
+# scripts/jscpd-baseline.json (existing debt never fails; a PR that
+# lowers duplication should lower the baseline in the same PR).
+npm run duplication-check
+
+# Exec-site ledger: every subprocess call site under scripts/ must be
+# listed in .github/exec-sites.txt with its named validators. A NEW or
+# MOVED exec site fails until a maintainer reviews it and the ledger is
+# updated - see the ledger file's header for the format.
+node check-exec-sites-ledger.mjs --strict
+```
+
+#### The quality bar
+
+`KB Quality Enforcement` scores every changed mission on five dimensions (clarity, completeness, correctness, structure, observability) and fails below **60/100** (`MIN_SCORE` in `scripts/advanced-quality-scorer.mjs`). The scorer prints the per-dimension breakdown and actionable suggestions; the most common miss is observability, which wants expected outputs or log checks in the resolution. The threshold can be overridden locally via the `KB_QUALITY_THRESHOLD` environment variable for tuning experiments, but CI always uses the default.
+
 #### What CI checks run on pull requests?
 
-The repository runs these checks automatically on PRs:
+The repository runs these checks automatically on PRs (the full required-checks list for `master`, including the `actionlint` and CodeQL checks that run on `.github/workflows/**` PRs, is in [`docs/BRANCH_PROTECTION.md`](docs/BRANCH_PROTECTION.md)):
 
 - **Validate Mission Schema** (`.github/workflows/validate-schema.yml`) — checks changed `fixes/` and `runbooks/` files with `scripts/validate-schema.mjs`
 - **Scan Mission Files** (`.github/workflows/scan-missions.yml`) — runs `scripts/scan-pr.mjs` against changed mission files
+- **Mission Safety Scan** (`.github/workflows/mission-safety-scan.yml`) — checks changed `fixes/` and `runbooks/` files for dangerous command patterns with `scripts/mission-safety-scan.mjs`
 - **Mission Content Validation** (`.github/workflows/mission-content-validation.yml`) — validates changed JSON mission content and referenced assets
-- **KB Quality Enforcement** (`.github/workflows/kb-quality-enforcement.yml`) — scores changed JSON KB entries against the quality threshold
+- **KB Quality Enforcement** (`.github/workflows/kb-quality-enforcement.yml`) — scores changed JSON KB entries against the quality threshold (60/100)
+- **Scripts Tests** (`.github/workflows/scripts-tests.yml`) — runs the `scripts/` vitest suite plus the jscpd duplication ratchet and the exec-site ledger; triggers on PRs to `master` for any file, not only `scripts/`
 
 **Checklist:**
 - [ ] File uses `kc-mission-v1` format
 - [ ] `name` field matches filename (without extension) in kebab-case
 - [ ] All required fields are present (`version`, `name`, `mission`)
 - [ ] `node scripts/validate-schema.mjs <path>` passes for every changed fix or runbook
-- [ ] `cd scripts && npm run test` passes
+- [ ] `node scripts/mission-safety-scan.mjs <path>` and `node scripts/test-kb-quality-ci.mjs <path>` pass for every changed mission
+- [ ] `cd scripts && npm run test` passes (plus `npm run duplication-check` and `node check-exec-sites-ledger.mjs --strict` when `scripts/` changed)
 - [ ] Install missions have integration validation via `node scripts/mission-executor.mjs <path>`
 - [ ] Mission has been tested in a real environment
 - [ ] Tags and metadata accurately describe the fix
