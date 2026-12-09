@@ -406,6 +406,47 @@ describe('pull_request_target startup_failure burst runbook drift guards', () =>
     expect(readme).toContain('an eighth followed at 23:48:13Z when the hive\'s own sweep closed the tracker directly over stale PR claim metadata (no merge, no keyword; reopened 23:57 UTC)')
   })
 
+  it('records the ninth collateral close: a silent direct sweep close with no comment, no marker and no merge, and an equally silent reopen', () => {
+    // 2026-12-09T00:06:43Z: the hive's sweep closed the tracker
+    // directly for the second time (mechanism 3 again), but silently:
+    // no close comment, no hive:closed-by-merged-pr marker, and no
+    // merge anywhere near it - PR #4108 (the seventh-and-eighth-close
+    // record) was still OPEN at that second and merged nine minutes
+    // later (00:15:38Z), so no PR, keyword or association event
+    // produced the close; the sweep acted on its own stale claim
+    // metadata (the hive/likely-done label from 22:08:07Z the
+    // previous evening). The reopen at 01:51:12Z was equally silent,
+    // so for one hour and forty-four minutes the tracker read closed
+    // with nothing on its own timeline saying why - the first close
+    // of the class whose only observer is the Actions API window row
+    // (the burst verifiably live: all five siblings still firing,
+    // newest in-class failure AI Fix with Copilot 01:37:33Z here).
+    // The runbook must record it so the silent shape is in the
+    // mechanism list and the rule covers it explicitly: a close with
+    // no clean-window all-clear on the timeline is collateral
+    // whatever the mechanism, including one that leaves no trace.
+    expect(runbook).toContain('**Post-merge verification 2026-12-09 02:00 UTC, the ninth collateral\nclose**')
+    expect(runbook).toContain('a second direct sweep close (mechanism 3 again), and the\nfirst two events of the class to leave no trace on the tracker\'s own\ntimeline')
+    expect(runbook).toContain('The sweep closed the tracker at 2026-12-09T00:06:43Z with\nno comment, no marker, and no merge anywhere near it: PR #4108 (the\nseventh-and-eighth-close record) was still open at that second - it\nmerged nine minutes later at 00:15:38Z')
+    expect(runbook).toContain('Nothing on the timeline named\nthe close at all, and the reopen at 01:51:12Z was equally silent')
+    expect(runbook).toContain('only the Actions API\nwindow row said otherwise')
+    expect(runbook).toContain('the ninth caught only because the\nrecord PR\'s watch re-read the timeline after the merge')
+    // The audited-close paragraph's count must move from eight to
+    // nine, and the spec 9 why-the-audit-exists paragraph must name
+    // the silent shape as the audit-blind close kind.
+    expect(runbook).toContain('nine collateral closes while the burst was\nverifiably live')
+    expect(runbook).toContain('a second silent direct sweep close\nat 2026-12-09T00:06:43Z with no comment, no marker and no merge')
+    expect(runbook).toContain('was violated nine times in this repository in under 42 hours')
+    // docs/slo.md and the README index must carry the ninth
+    // instance too, so an index-only or SLO-only reader cannot take
+    // the tracker's closed state for the window closing.
+    const slo = readFileSync(SLO, 'utf-8')
+    expect(slo).toContain('A ninth followed at 2026-12-09T00:06:43Z,\nsilent in both directions')
+    expect(slo).toContain('the shape only the window row can\ncontradict')
+    const readme = readFileSync(join(REPO_ROOT, 'runbooks', 'README.md'), 'utf-8')
+    expect(readme).toContain('a ninth followed at 2026-12-09T00:06:43Z, silent in both directions - no comment, no marker, no merge (PR #4108 still open then), reopened 01:51 UTC just as silently, so only the window row contradicted the closed state')
+  })
+
   it('records the collateral close of the first-slot record\'s own tracker, so its closed state is not misread as the window closing', () => {
     // #4079 (the tracking issue for this first-slot record) was closed
     // by the hive's closed-by-merged-pr sweep at 2026-12-07T22:34:31Z
