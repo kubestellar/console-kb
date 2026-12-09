@@ -356,6 +356,37 @@ the window row, not the issue state. Reopened 23:57 UTC; the window row was unch
 newest in-class failure Bug Fix Forensics 22:48:08Z on console and
 PR Verifier 22:22:36Z here).
 
+**Post-merge verification 2026-12-09 02:00 UTC, the ninth collateral
+close**: a second direct sweep close (mechanism 3 again), and the
+first two events of the class to leave no trace on the tracker's own
+timeline. The sweep closed the tracker at 2026-12-09T00:06:43Z with
+no comment, no marker, and no merge anywhere near it: PR #4108 (the
+seventh-and-eighth-close record) was still open at that second - it
+merged nine minutes later at 00:15:38Z - so no PR, no keyword, and no
+association event produced the close; the sweep acted on its own
+stale claim metadata (the `hive/likely-done` label it had put on the
+tracker at 22:08:07Z the previous evening, keyed on #4096 and
+#4104's already-merged record PRs). Nothing on the timeline named
+the close at all, and the reopen at 01:51:12Z was equally silent,
+which is the proof this instance adds to the record: the close and
+its reopen both passed unobserved by every human-visible surface,
+so for one hour and forty-four minutes a reader of the issue alone
+saw a closed tracker with no explanation - only the Actions API
+window row said otherwise (the burst verifiably live: all five
+siblings still firing, newest in-class failure AI Fix with Copilot
+01:37:33Z here, and zero `pull_request_target` successes anywhere
+since 2026-12-02 06:02:28Z). That is the audit-blind shape the
+spec 9 workflow half exists for, one step further than the eighth
+close: not merely a close the audit classifies after the fact, but
+one whose only observer is the window row. The rule the runbook
+carries is unchanged and now covers the silent shape explicitly:
+check the window row, not the issue state, and treat any close of a
+burst tracker with no clean-window all-clear comment on its timeline
+as collateral whatever the mechanism - keyword, sweep association,
+direct sweep close, or a silent sweep close that leaves no trace at
+all. The tracker was reopened at 01:51:12Z and stays open; this
+paragraph is the record both silent events owe the timeline.
+
 **Closing the loop: the tracker's close condition.** The burst-tracking
 issue the patrol opens (or comments on) stays open until TWO conditions
 hold: the burst clears (no new in-class `startup_failure` runs), AND a
@@ -399,13 +430,16 @@ has been violated by every close kind this repository has recorded -
 keyword (#4096's relay-rewritten `Fixes`), the association sweep's
 keywordless connection (PR #4104 over its own `Refs` citation, and
 PR #4107's, which closed the tracker while legitimately closing
-#4106), the sweep closes of Dec 7, and the sweep's own direct close
-over stale PR claim metadata (23:48:13Z, no merge and no keyword) -
-eight collateral closes while the burst was verifiably live, the
-first six caught by a lane reading the tracker by hand and reopened
-manually, the seventh observed by the audit itself on its first
-by-hand run after the reopen, and the eighth caught by the same
-by-hand read. The observer that
+#4106), the sweep closes of Dec 7, the sweep's own direct close
+over stale PR claim metadata (23:48:13Z, no merge and no keyword),
+and a second silent direct sweep close (2026-12-09T00:06:43Z, no
+comment and no marker; PR #4108 still open at that second, so no
+merge at all) - nine collateral closes while the burst was
+verifiably live, the first six caught by a lane reading the tracker
+by hand and reopened manually, the seventh observed by the audit
+itself on its first by-hand run after the reopen, the eighth caught
+by the same by-hand read, and the ninth caught only because the
+record PR's watch re-read the timeline after the merge. The observer that
 contract needed is the tested script half of runbook spec 9 (from
 #4106): `scripts/check-burst-tracker-closes.mjs --audit
 <owner/name>` re-derives the contract post-hoc, whatever the closing
@@ -1720,16 +1754,20 @@ closed burst-tracking issue must carry the patrol's clean-window
 all-clear comment - is still checked only by hand.
 
 Why the audit exists: the tracker-state contract this runbook carries
-was violated eight times in this repository in under 40 hours while the
+was violated nine times in this repository in under 42 hours while the
 burst was verifiably live (#4106: four sweep closes on Dec 7, PR
 #4096's relay-rewritten `Fixes` at 2026-12-08T14:07:18Z, PR
 #4104's keywordless close at 20:21:38Z, and PR #4107's at 22:38:39Z -
 both rode the `connected`
 event the association sweep created over the PR's own `Refs`
 citation; #4107 is the audit's own landing PR, and the by-hand run
-after its reopen was the audit's first live violation verdict; and
-the sweep's own direct close at 23:48:13Z over stale PR claim
-metadata, no merge involved). The
+after its reopen was the audit's first live violation verdict; the
+sweep's own direct close at 23:48:13Z over stale PR claim
+metadata, no merge involved; and a second silent direct sweep close
+at 2026-12-09T00:06:43Z with no comment, no marker and no merge -
+PR #4108 was still open then, and both the close and its 01:51:12Z
+reopen left the timeline unexplained, the audit-blind shape that
+only the window row could contradict). The
 written Refs-not-Closes rule cannot observe a close
 that arrives through no keyword at all; the audit classifies the
 close, not the mechanism: whatever closed it, a close with no

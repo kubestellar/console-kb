@@ -21,7 +21,10 @@
  * What a regression here would hide: the sixth and seventh collateral
  * closes of the burst tracker arrived through no closing keyword at
  * all (PR #4104's and PR #4107's association-sweep connections,
- * 2026-12-08T20:21:38Z and 22:38:39Z), so
+ * 2026-12-08T20:21:38Z and 22:38:39Z), the eighth and ninth were the
+ * sweep's own direct closes (23:48:13Z over stale PR claim metadata,
+ * and 2026-12-09T00:06:43Z silent: no comment, no marker, no merge),
+ * so
  * the written Refs-not-Closes rule cannot observe the class; the
  * audit is the observer, and a spec that silently disappeared from
  * the runbook would leave the workflow half unlandable and the
@@ -100,11 +103,16 @@ describe('burst-tracker close-audit doc drift guards', () => {
     // name the mechanism so a reader does not conclude the
     // Refs-not-Closes rule already covers the class. The count moved
     // to seven when PR #4107's own merge closed the tracker the
-    // sweep had connected it to (the audit-landing PR, 22:38:39Z);
+    // sweep had connected it to (the audit-landing PR, 22:38:39Z),
+    // to eight at the sweep's own direct close (23:48:13Z), and to
+    // nine at the silent direct sweep close (2026-12-09T00:06:43Z,
+    // no comment and no marker on the timeline, PR #4108 still
+    // open, the reopen equally silent at 01:51:12Z - the close kind
+    // whose only observer is the window row);
     // the pin follows the recorded count, whatever it is next.
     expect(runbook).toContain('keywordless connection (PR #4104 over its own `Refs` citation, and')
     expect(runbook).toContain('PR #4107\'s, which closed the tracker while legitimately closing')
-    expect(runbook).toContain('eight collateral closes while the burst was verifiably live')
+    expect(runbook).toContain('nine collateral closes while the burst was\nverifiably live')
   })
 
   it('the docs match the wiring state: by-hand wording only while no workflow invokes the mode', () => {
