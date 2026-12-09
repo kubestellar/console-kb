@@ -16,16 +16,24 @@ import { defineConfig } from 'vitest/config';
 // has already landed — see .github/workflows/scripts-tests.yml.
 //
 // Current measured baseline with the include/exclude below
-// (2026-11-12, `npm test -- --coverage`):
-//   Statements  85.92%
-//   Branches    84.93%
-//   Functions   87.28%
-//   Lines       85.88%
+// (2026-12-09, `npm test -- --coverage` on origin/master 9f8ec05,
+// issue #4123):
+//   Statements  93.33%
+//   Branches    88.79%
+//   Functions   91.15%
+//   Lines       94.10%
 //
-// Thresholds are set a few points below each of these so a legitimate
+// Thresholds are set 1-2 points below each of these so a legitimate
 // small dip does not fail CI, but a real regression (a suite deleted,
 // a whole file un-tested, a mocked-out helper) does. Ratchet upward
 // in follow-up PRs.
+//
+// The ~2-point slack is itself ratcheted: scripts/lib/ci-test-summary.mjs's
+// staleThresholdMetrics (issue #4123, warning-only for one release per
+// the owner ruling, then enforced) names any metric whose measured total
+// drifts more than 2 points above its threshold, so the gate cannot go
+// stale again the way it did twice before (#3359, #3935: thresholds sat
+// at 85/84/86/85 while the baseline had climbed to 93/89/91/94).
 //
 // v8 does not instrument subprocesses, so files that are exercised
 // through `spawnSync` from a __tests__/ harness (e.g. validate-schema,
@@ -63,10 +71,10 @@ export default defineConfig({
         '**/*.config.*',
       ],
       thresholds: {
-        lines: 85,
-        statements: 85,
-        functions: 86,
-        branches: 84,
+        lines: 93,
+        statements: 92,
+        functions: 90,
+        branches: 87,
       },
     },
   },
