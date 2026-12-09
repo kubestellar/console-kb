@@ -40,6 +40,7 @@ import {
   buildCommentsPath,
   hasMoreListingPages,
   listingHitPageCap,
+  commentsHitPageFull,
   selectBurstTrackers,
   buildAuditSummaryRecord,
   auditStatus,
@@ -206,6 +207,17 @@ describe('query shaping', () => {
   it('flags the page cap exactly at the cap', () => {
     expect(listingHitPageCap(LISTING_PAGE_CAP)).toBe(true)
     expect(listingHitPageCap(LISTING_PAGE_CAP - 1)).toBe(false)
+  })
+
+  it('flags a full comment page as possibly truncated (#4118)', () => {
+    // The per-tracker comment read is one page; a full page means the
+    // timeline may continue past it, and the all-clear can be among
+    // the unseen comments. The guard fires at exactly the page size
+    // and not one below it (the boundary is a complete read).
+    expect(commentsHitPageFull(COMMENTS_PAGE_SIZE)).toBe(true)
+    expect(commentsHitPageFull(COMMENTS_PAGE_SIZE + 5)).toBe(true)
+    expect(commentsHitPageFull(COMMENTS_PAGE_SIZE - 1)).toBe(false)
+    expect(commentsHitPageFull(0)).toBe(false)
   })
 })
 

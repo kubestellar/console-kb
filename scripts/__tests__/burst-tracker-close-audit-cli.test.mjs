@@ -182,6 +182,78 @@ describe('check-burst-tracker-closes.mjs CLI (stubbed gh)', () => {
     }
   })
 
+  it('refuses to audit a tracker whose comment page is full (truncation polarity, #4118)', () => {
+    // COMMENTS_PAGE_SIZE is the page size of the per-tracker comment
+    // read. A page that comes back full means the timeline may hold
+    // more comments than were read, and the all-clear the classifier
+    // keys on can sit past page 1 - the audit must fail loudly rather
+    // than guess, the same polarity rule the listing walk carries.
+    // Red-first: the pristine audit consumes the full page silently
+    // and reports a verdict.
+    const dir = mkdtempSync(join(tmpdir(), 'burst-audit-full-'))
+    try {
+      const tracker = [
+        { number: 4095, title: BURST_TITLE, state: 'closed', closed_at: '2026-12-08T20:21:38Z' },
+      ]
+      const fullComments = Array.from({ length: 100 }, (_, i) => ({
+        body: `patrol comment ${i} (no all-clear on this page)`,
+        created_at: '2026-12-08T10:00:00Z',
+      }))
+      writeGhStub(dir, [
+        ['state=closed', tracker],
+        ['issues/4095/comments', fullComments],
+      ])
+      let stderrText = ''
+      try {
+        execFileSync(process.execPath, [CLI, '--audit', 'kubestellar/console-kb'], {
+          encoding: 'utf8',
+          env: { ...process.env, GH: join(dir, 'gh') },
+          stdio: ['ignore', 'ignore', 'pipe'],
+        })
+      } catch (err) {
+        stderrText = err.stderr?.toString() || ''
+      }
+      const code = runCliExit(['--audit', 'kubestellar/console-kb'], { GH: join(dir, 'gh') })
+      expect(code).toBe(1)
+      expect(stderrText).toContain('comment timeline for #4095')
+      expect(stderrText).toContain('possibly truncated')
+      expect(stderrText).toContain('walk the timeline by hand')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('audits a tracker at the comment-count boundary (99 comments, one short of the page)', () => {
+    // The boundary arm: a page one comment short of COMMENTS_PAGE_SIZE
+    // is a complete read (the API would have filled the page), so the
+    // audit proceeds - the guard must not false-alarm at 99.
+    const dir = mkdtempSync(join(tmpdir(), 'burst-audit-boundary-'))
+    try {
+      const tracker = [
+        { number: 4095, title: BURST_TITLE, state: 'closed', closed_at: '2026-12-08T20:21:38Z' },
+      ]
+      const comments = Array.from({ length: 98 }, (_, i) => ({
+        body: `comment ${i}`,
+        created_at: '2026-12-08T10:00:00Z',
+      }))
+      // The all-clear sits LAST: exactly the comment a page-1-only read
+      // keeps iff the page held everything (99 total < 100, so it does).
+      comments.push({
+        body: CLEAN_HEADING + '\n\nzero in-window runs.',
+        created_at: '2026-12-09T08:24:00Z',
+      })
+      expect(comments.length).toBe(99)
+      writeGhStub(dir, [
+        ['state=closed', tracker],
+        ['issues/4095/comments', comments],
+      ])
+      const out = runCli(['--audit', 'kubestellar/console-kb'], { GH: join(dir, 'gh') })
+      expect(out).toContain('#4095 closed 2026-12-08T20:21:38Z: OK')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it('exits 2 on a usage error', () => {
     expect(runCliExit([], {})).toBe(2)
     expect(runCliExit(['--audit'], {})).toBe(2)

@@ -57,12 +57,14 @@ import {
   buildCommentsPath,
   hasMoreListingPages,
   listingHitPageCap,
+  commentsHitPageFull,
   selectBurstTrackers,
   buildAuditSummaryRecord,
   auditStatus,
   AUDIT_SUMMARY_ROWS,
   LISTING_PAGE_CAP,
   LISTING_PAGE_SIZE,
+  COMMENTS_PAGE_SIZE,
   LISTING_JQ,
   COMMENTS_JQ,
   MAX_BUFFER_BYTES,
@@ -144,6 +146,21 @@ function auditRepository(ghBin, repository) {
   const verdicts = []
   for (const tracker of trackers) {
     const comments = ghApi(ghBin, buildCommentsPath(repository, tracker.number), COMMENTS_JQ)
+    // The full-page guard the lib's COMMENTS_PAGE_SIZE contract states
+    // (#4118): a page that came back full may be page 1 of a longer
+    // timeline, and the all-clear the classification keys on can sit
+    // past it. A possibly-truncated timeline is never judged - the
+    // same polarity rule the listing walk's cap carries, applied to
+    // the one read that walks no further.
+    if (commentsHitPageFull(comments.length)) {
+      throw new Error(
+        `comment timeline for #${tracker.number} possibly truncated: ` +
+        `the page returned exactly ${COMMENTS_PAGE_SIZE} comments, so the ` +
+        `timeline may hold more past page 1 and the all-clear can be among ` +
+        `them; walk the timeline by hand (or raise COMMENTS_PAGE_SIZE) ` +
+        `before judging this close`,
+      )
+    }
     const verdict = classifyClose(
       comments.map(c => ({ body: c.body ?? '', created_at: c.created_at })),
       tracker.closed_at,

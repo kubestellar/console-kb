@@ -214,6 +214,22 @@ export function listingHitPageCap(page) {
 }
 
 /**
+ * Whether a tracker's comment-timeline read may have truncated: a
+ * page that comes back full (exactly COMMENTS_PAGE_SIZE items) can
+ * hold more comments past page 1, and the all-clear the classifier
+ * keys on can be one of them. The audit refuses to judge a possibly
+ * truncated timeline instead of guessing - the same truncation
+ * polarity rule the listing walk carries (#4118: the doc block on
+ * COMMENTS_PAGE_SIZE stated this guard; the code now holds it).
+ *
+ * @param {number} commentCount - items in the comment page just read
+ * @returns {boolean} true when the timeline may be truncated
+ */
+export function commentsHitPageFull(commentCount) {
+  return commentCount >= COMMENTS_PAGE_SIZE
+}
+
+/**
  * Selects the burst trackers from one closed-issue listing page.
  *
  * The listing carries every closed issue AND closed PR; the exact
