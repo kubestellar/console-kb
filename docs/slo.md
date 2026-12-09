@@ -388,6 +388,25 @@ runs the audit on every patrol run). The manual history check in the
 runbook's Detection section remains the way to audit a window between
 patrol runs or to triage a firing.
 
+**The audit's own blind spot, found and fixed the day after its
+wiring landed (#4131)**: the audit as landed walked only the
+closed-issue listing, so a collateral-closed tracker that a lane
+reopens - the established remediation for this class - returned to
+`state=open` and vanished from the audit's read entirely, taking its
+past closes with it. The live proof was the 2026-12-09 08:26Z patrol
+run: the wired audit step reported a `pass`/`trackers: 0` record
+minutes after the same run's comment step posted the burst table on
+the tracker carrying all five recorded collateral closes, every one
+ended in a reopen, zero carrying the clean-window all-clear. The fix
+(all in the pushable script half; the wired step flows through on
+the next patrol run) walks the open listing beside the closed one
+and reads each tracker's close-event history from the events
+endpoint, judging one verdict per close event; verified live after
+the fix, the by-hand run returns one VIOLATION per recorded close
+(`trackers:1, closes:5, violations:5`) where the pre-fix run
+returned `trackers:0`. The full record is the incident-response
+runbook's spec 9 section.
+
 Pre-slot record (verified 2026-12-07 19:55 UTC, re-verified 2026-12-08
 03:48 UTC pre-first-slot): both halves of the split landed 12:12 UTC
 that day and neither had run yet at either verification; the first

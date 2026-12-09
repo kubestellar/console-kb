@@ -35,12 +35,19 @@ import {
   LISTING_PAGE_SIZE,
   LISTING_PAGE_CAP,
   COMMENTS_PAGE_SIZE,
+  EVENTS_PAGE_SIZE,
+  EVENTS_PAGE_CAP,
   classifyClose,
+  classifyTrackerCloses,
   buildIssuesPath,
   buildCommentsPath,
+  buildEventsPath,
   hasMoreListingPages,
   listingHitPageCap,
   commentsHitPageFull,
+  hasMoreEventsPages,
+  eventsHitPageCap,
+  selectCloseEvents,
   selectBurstTrackers,
   buildAuditSummaryRecord,
   auditStatus,
@@ -72,6 +79,16 @@ const NO_ALL_CLEAR_TIMELINE = [
 const ALL_CLEAR_TIMELINE = [
   { body: 'classification comment', created_at: '2026-12-08T08:30:00Z' },
   { body: ALL_CLEAR_BODY, created_at: '2026-12-09T08:24:00Z' },
+]
+
+// The #4095 reopen cycle's close events (five closes, five reopens,
+// zero finally closed - the shape a closed-only listing cannot see;
+// #4131). Two of the five suffice to pin the per-close verdict.
+const REOPENED_TRACKER_CLOSE_EVENTS = [
+  { event: 'closed', created_at: '2026-12-08T14:07:19Z' },
+  { event: 'reopened', created_at: '2026-12-08T19:20:55Z' },
+  { event: 'closed', created_at: '2026-12-08T20:21:38Z' },
+  { event: 'reopened', created_at: '2026-12-08T21:28:39Z' },
 ]
 
 describe('constants', () => {
@@ -187,6 +204,80 @@ describe('classifyClose', () => {
   })
 })
 
+describe('classifyTrackerCloses', () => {
+  it('returns one verdict per close event on a reopened tracker (#4131)', () => {
+    // The pristine audit hid this shape entirely: the tracker reads
+    // open, the closed-only listing never selects it, and its five
+    // recorded collateral closes produce zero verdicts. The per-close
+    // classifier judges every close the history carries.
+    const verdicts = classifyTrackerCloses(
+      NO_ALL_CLEAR_TIMELINE,
+      REOPENED_TRACKER_CLOSE_EVENTS,
+      'open',
+      null,
+    )
+    expect(verdicts).toHaveLength(2)
+    expect(verdicts[0].closedAt).toBe('2026-12-08T14:07:19Z')
+    expect(verdicts[1].closedAt).toBe('2026-12-08T20:21:38Z')
+    expect(verdicts.every(v => !v.compliant)).toBe(true)
+  })
+
+  it('notes the reopen in each violation reason on an open tracker', () => {
+    const verdicts = classifyTrackerCloses(
+      NO_ALL_CLEAR_TIMELINE,
+      REOPENED_TRACKER_CLOSE_EVENTS,
+      'open',
+      null,
+    )
+    expect(verdicts[0].reason).toContain('the tracker was reopened (state: open)')
+  })
+
+  it('an open tracker with no close events is not judged', () => {
+    const verdicts = classifyTrackerCloses(NO_ALL_CLEAR_TIMELINE, [], 'open', null)
+    expect(verdicts).toEqual([])
+  })
+
+  it('a compliant reopen cycle (all-clear then close then reopen) is OK', () => {
+    // The all-clear is present-or-absent on the timeline, not
+    // time-ordered against each close (the tap's ruling): a tracker
+    // whose patrol all-clear landed before its close-and-reopen cycle
+    // judges OK on every close after it.
+    const verdicts = classifyTrackerCloses(
+      ALL_CLEAR_TIMELINE,
+      REOPENED_TRACKER_CLOSE_EVENTS,
+      'open',
+      null,
+    )
+    expect(verdicts).toHaveLength(2)
+    expect(verdicts.every(v => v.compliant)).toBe(true)
+  })
+
+  it('a finally-closed tracker with no readable close events falls back to the listing closed_at', () => {
+    // The events endpoint can lag or page oddly; the finally-closed
+    // verdict must not silently disappear when it returns nothing.
+    const verdicts = classifyTrackerCloses(NO_ALL_CLEAR_TIMELINE, [], 'closed', '2026-12-08T20:21:38Z')
+    expect(verdicts).toHaveLength(1)
+    expect(verdicts[0].closedAt).toBe('2026-12-08T20:21:38Z')
+    expect(verdicts[0].compliant).toBe(false)
+  })
+
+  it('a finally-closed tracker with readable close events judges each close', () => {
+    const verdicts = classifyTrackerCloses(
+      NO_ALL_CLEAR_TIMELINE,
+      REOPENED_TRACKER_CLOSE_EVENTS,
+      'closed',
+      '2026-12-08T23:48:13Z',
+    )
+    expect(verdicts).toHaveLength(2)
+    expect(verdicts[0].reason).not.toContain('reopened (state: open)')
+  })
+
+  it('tolerates a null closeEvents array without crashing', () => {
+    const verdicts = classifyTrackerCloses(NO_ALL_CLEAR_TIMELINE, null, 'open', null)
+    expect(verdicts).toEqual([])
+  })
+})
+
 describe('query shaping', () => {
   it('builds the closed-issue listing path with state, page size and page', () => {
     expect(buildIssuesPath('kubestellar/console-kb', 1)).toBe(
@@ -195,10 +286,27 @@ describe('query shaping', () => {
     expect(buildIssuesPath('a/b', 3)).toContain('page=3')
   })
 
+  it('builds the open-issue listing path for the reopened-tracker walk (#4131)', () => {
+    expect(buildIssuesPath('kubestellar/console-kb', 1, 'open')).toBe(
+      'repos/kubestellar/console-kb/issues?state=open&per_page=100&page=1',
+    )
+  })
+
+  it('refuses an unknown listing state', () => {
+    expect(() => buildIssuesPath('a/b', 1, 'all')).toThrow("state must be 'closed' or 'open'")
+  })
+
   it('builds the per-tracker comments path', () => {
     expect(buildCommentsPath('kubestellar/console-kb', 4095)).toBe(
       'repos/kubestellar/console-kb/issues/4095/comments?per_page=100',
     )
+  })
+
+  it('builds the per-tracker close-event history path with page', () => {
+    expect(buildEventsPath('kubestellar/console-kb', 4095)).toBe(
+      'repos/kubestellar/console-kb/issues/4095/events?per_page=100&page=1',
+    )
+    expect(buildEventsPath('a/b', 867, 2)).toContain('page=2')
   })
 
   it('pages only while a listing page is full', () => {
@@ -221,6 +329,48 @@ describe('query shaping', () => {
     expect(commentsHitPageFull(COMMENTS_PAGE_SIZE + 5)).toBe(true)
     expect(commentsHitPageFull(COMMENTS_PAGE_SIZE - 1)).toBe(false)
     expect(commentsHitPageFull(0)).toBe(false)
+  })
+
+  it('pages only while an events page is full, and flags the events cap', () => {
+    // A missed close event is a missed verdict: the events history
+    // walk carries the listing walk's polarity (page while full, fail
+    // loudly at the cap) rather than the comment read's single-page
+    // refusal.
+    expect(hasMoreEventsPages(EVENTS_PAGE_SIZE)).toBe(true)
+    expect(hasMoreEventsPages(EVENTS_PAGE_SIZE - 1)).toBe(false)
+    expect(eventsHitPageCap(EVENTS_PAGE_CAP)).toBe(true)
+    expect(eventsHitPageCap(EVENTS_PAGE_CAP - 1)).toBe(false)
+  })
+})
+
+describe('selectCloseEvents', () => {
+  it('keeps only closed events from the mixed history', () => {
+    // #4095's day-two history held 28 labeled, 22 unlabeled, 20
+    // commented, 15 cross-referenced, 5 closed and 5 reopened among
+    // 112 events; only the closes are verdicts.
+    const history = [
+      { event: 'labeled', created_at: '2026-12-08T08:22:28Z' },
+      { event: 'commented', created_at: '2026-12-08T09:46:51Z' },
+      { event: 'closed', created_at: '2026-12-08T14:07:19Z' },
+      { event: 'reopened', created_at: '2026-12-08T19:20:55Z' },
+      { event: 'cross-referenced', created_at: '2026-12-08T19:38:22Z' },
+      { event: 'closed', created_at: '2026-12-08T20:21:38Z' },
+    ]
+    const closes = selectCloseEvents(history)
+    expect(closes).toEqual([
+      { event: 'closed', created_at: '2026-12-08T14:07:19Z' },
+      { event: 'closed', created_at: '2026-12-08T20:21:38Z' },
+    ])
+  })
+
+  it('returns [] for a non-array history', () => {
+    expect(selectCloseEvents(null)).toEqual([])
+    expect(selectCloseEvents(undefined)).toEqual([])
+  })
+
+  it('tolerates a close event with a missing created_at', () => {
+    const closes = selectCloseEvents([{ event: 'closed' }])
+    expect(closes).toEqual([{ event: 'closed', created_at: null }])
   })
 })
 
@@ -253,10 +403,11 @@ describe('summary record', () => {
   })
 
   it('builds the bounded record with the warn level on violations', () => {
-    expect(buildAuditSummaryRecord({ status: 'violations', trackers: 2, violations: 1 })).toEqual({
+    expect(buildAuditSummaryRecord({ status: 'violations', trackers: 2, violations: 1, closes: 5 })).toEqual({
       level: 'warn',
       status: 'violations',
       trackers: 2,
+      closes: 5,
       violations: 1,
     })
   })
@@ -268,7 +419,8 @@ describe('summary record', () => {
   it('carries the table rows in record-key order', () => {
     expect(AUDIT_SUMMARY_ROWS).toEqual([
       ['status', 'Status'],
-      ['trackers', 'Closed trackers audited'],
+      ['trackers', 'Trackers audited'],
+      ['closes', 'Close events judged'],
       ['violations', 'Contract violations'],
     ])
   })
@@ -294,10 +446,13 @@ describe('runCli wiring', () => {
     }
   }
 
-  const COMPLIANT_AUDIT = () => [
-    { number: 4090, closed_at: '2026-12-07T11:23:15Z', compliant: false, reason: 'closed at 2026-12-07T11:23:15Z with no clean-window all-clear comment on its timeline' },
-    { number: 4091, closed_at: '2026-12-09T09:00:00Z', compliant: true, reason: 'clean-window all-clear present on the timeline' },
-  ]
+  const COMPLIANT_AUDIT = () => ({
+    trackers: 2,
+    verdicts: [
+      { number: 4090, closed_at: '2026-12-07T11:23:15Z', compliant: false, reason: 'closed at 2026-12-07T11:23:15Z with no clean-window all-clear comment on its timeline' },
+      { number: 4091, closed_at: '2026-12-09T09:00:00Z', compliant: true, reason: 'clean-window all-clear present on the timeline' },
+    ],
+  })
 
   it('prints one verdict line per closed tracker and exits 0 with historical violations', () => {
     // The tap's ruling, kept identical: historical violations are
@@ -321,7 +476,7 @@ describe('runCli wiring', () => {
       audit: COMPLIANT_AUDIT,
     })
     expect(logger.lines[0]).toBe(
-      '{"event":"burst-tracker-close-audit-summary","level":"warn","status":"violations","trackers":2,"violations":1}',
+      '{"event":"burst-tracker-close-audit-summary","level":"warn","status":"violations","trackers":2,"closes":2,"violations":1}',
     )
   })
 
@@ -335,12 +490,12 @@ describe('runCli wiring', () => {
       stderr: out.stderr,
       logger: loggerStub(),
       appendFile: (p, c) => appended.push([p, c]),
-      audit: () => [],
+      audit: () => ({ trackers: 0, verdicts: [] }),
     })
     expect(appended).toHaveLength(1)
     expect(appended[0][1]).toContain('## Burst Tracker Close Audit')
     expect(appended[0][1]).toContain('| Status | pass |')
-    expect(appended[0][1]).toContain('| Closed trackers audited | 0 |')
+    expect(appended[0][1]).toContain('| Trackers audited | 0 |')
 
     const out2 = capture()
     const appended2 = []
@@ -351,10 +506,11 @@ describe('runCli wiring', () => {
       stderr: out2.stderr,
       logger: loggerStub(),
       appendFile: (p, c) => appended2.push([p, c]),
-      audit: () => [],
+      audit: () => ({ trackers: 0, verdicts: [] }),
     })
     expect(appended2).toHaveLength(0)
-    expect(out2.text()).toContain('no closed')
+    expect(out2.text()).toContain('no ')
+    expect(out2.text()).toContain(BURST_TRACKER_TITLE)
   })
 
   it('exits 1 and records query_error when the audit query fails', () => {
@@ -387,11 +543,14 @@ describe('runCli wiring', () => {
     expect(out.text()).toContain('expected --audit')
   })
 
-  it('selftest prints the fixture verdict and exits 0', () => {
+  it('selftest prints both fixture verdicts and exits 0', () => {
     const out = capture()
     const code = runCli({ argv: ['--selftest'], env: {}, stdout: out.stdout, stderr: out.stderr })
     expect(code).toBe(0)
     expect(out.text()).toContain('compliant=false')
+    // The reopened-tracker fixture: two closes, two violations, the
+    // #4131 shape the closed-only walk hid.
+    expect(out.text()).toContain('reopened tracker closes=2 violations=2')
   })
 })
 
@@ -463,10 +622,13 @@ describe('helper layer in-process (ghBin stub through runCli)', () => {
       const page2 = fillerPage(1, 3999)
       const gh = writeGhStub(dir, [
         // Needles carry '&' so 'page=1' cannot match inside 'per_page=100'.
-        ['&page=1', page1],
-        ['&page=2', page2],
+        ['state=closed&per_page=100&page=1', page1],
+        ['state=closed&per_page=100&page=2', page2],
+        ['state=open&per_page=100&page=1', []],
         ['issues/4095/comments', NO_ALL_CLEAR_TIMELINE.map(c => ({ body: c.body, created_at: c.created_at }))],
         ['issues/4090/comments', ALL_CLEAR_TIMELINE.map(c => ({ body: c.body, created_at: c.created_at }))],
+        ['issues/4095/events', []],
+        ['issues/4090/events', []],
       ])
       const out = capture()
       const code = runCli({
@@ -484,6 +646,117 @@ describe('helper layer in-process (ghBin stub through runCli)', () => {
     }
   })
 
+  it('judges a reopened tracker found in the open listing: one VIOLATION per past close (#4131)', () => {
+    // Red-first verified against the pristine audit: the closed-only
+    // listing never selects an open tracker, so #4095's five recorded
+    // collateral closes produced zero verdicts while the wired patrol
+    // step reported `trackers: 0` pass over a live incident. The
+    // two-state walk plus the close-event history read returns one
+    // verdict per close.
+    const dir = mkdtempSync(join(tmpdir(), 'burst-audit-reopened-'))
+    try {
+      const openPage = [
+        { number: 4001, title: 'some ordinary open issue', state: 'open', closed_at: null },
+        { number: 4095, title: BURST_TRACKER_TITLE, state: 'open', closed_at: null },
+      ]
+      const gh = writeGhStub(dir, [
+        ['state=closed&per_page=100&page=1', []],
+        ['state=open&per_page=100&page=1', openPage],
+        ['issues/4095/comments', NO_ALL_CLEAR_TIMELINE.map(c => ({ body: c.body, created_at: c.created_at }))],
+        ['issues/4095/events', REOPENED_TRACKER_CLOSE_EVENTS],
+      ])
+      const out = capture()
+      const lines = []
+      const logger = { summary: (event, fields) => lines.push(JSON.stringify({ event, ...fields })) }
+      const code = runCli({
+        argv: ['--audit', 'kubestellar/console-kb'],
+        env: {},
+        stdout: out.stdout,
+        stderr: out.stderr,
+        logger,
+        ghBin: gh,
+      })
+      expect(code).toBe(0)
+      expect(out.text()).toContain('#4095 closed 2026-12-08T14:07:19Z: VIOLATION')
+      expect(out.text()).toContain('#4095 closed 2026-12-08T20:21:38Z: VIOLATION')
+      expect(out.text()).toContain('the tracker was reopened (state: open)')
+      // The record distinguishes trackers from closes: 1 tracker, 2
+      // closes judged, 2 violations.
+      expect(lines[0]).toBe(
+        '{"event":"burst-tracker-close-audit-summary","level":"warn","status":"violations","trackers":1,"closes":2,"violations":2}',
+      )
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('judges the same tracker once when both listings select it (dedup by number)', () => {
+    // A close landing between the two listing reads can put the same
+    // tracker number in both walks; the audit must not double-judge.
+    const dir = mkdtempSync(join(tmpdir(), 'burst-audit-dedup-'))
+    try {
+      const tracker = { number: 4095, title: BURST_TRACKER_TITLE, state: 'closed', closed_at: '2026-12-08T20:21:38Z' }
+      const gh = writeGhStub(dir, [
+        ['state=closed&per_page=100&page=1', [tracker]],
+        ['state=open&per_page=100&page=1', [{ ...tracker, state: 'open', closed_at: null }]],
+        ['issues/4095/comments', NO_ALL_CLEAR_TIMELINE.map(c => ({ body: c.body, created_at: c.created_at }))],
+        ['issues/4095/events', REOPENED_TRACKER_CLOSE_EVENTS],
+      ])
+      const out = capture()
+      const code = runCli({
+        argv: ['--audit', 'kubestellar/console-kb'],
+        env: {},
+        stdout: out.stdout,
+        stderr: out.stderr,
+        ghBin: gh,
+      })
+      expect(code).toBe(0)
+      // Two verdict lines total (two closes), not four.
+      const verdictLines = out.text().split('\n').filter(l => l.includes(': VIOLATION') || l.includes(': OK'))
+      expect(verdictLines).toHaveLength(2)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('refuses to judge a close-event history still full at the events cap', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'burst-audit-events-cap-'))
+    try {
+      // Every events page comes back full, so the history walk hits
+      // its cap and must refuse rather than judge a truncated read -
+      // a missed close event is a missed verdict.
+      const tracker = { number: 4095, title: BURST_TRACKER_TITLE, state: 'open', closed_at: null }
+      const fullEventsPage = () =>
+        Array.from({ length: EVENTS_PAGE_SIZE }, (_, i) => ({
+          event: 'labeled',
+          created_at: '2026-12-08T10:00:00Z',
+        }))
+      const routes = [
+        ['state=closed&per_page=100&page=1', []],
+        ['state=open&per_page=100&page=1', [tracker]],
+        ['issues/4095/comments', NO_ALL_CLEAR_TIMELINE.map(c => ({ body: c.body, created_at: c.created_at }))],
+        ...Array.from({ length: EVENTS_PAGE_CAP + 1 }, (_, i) => [
+          `issues/4095/events?per_page=${EVENTS_PAGE_SIZE}&page=${i + 1}`,
+          fullEventsPage(),
+        ]),
+      ]
+      const gh = writeGhStub(dir, routes)
+      const out = capture()
+      const code = runCli({
+        argv: ['--audit', 'kubestellar/console-kb'],
+        env: {},
+        stdout: out.stdout,
+        stderr: out.stderr,
+        ghBin: gh,
+      })
+      expect(code).toBe(1)
+      expect(out.text()).toContain('close-event history for #4095 still full at page')
+      expect(out.text()).toContain('refusing to audit a possibly truncated read')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it('stops the walk at a short page (no further gh api call is made)', () => {
     const dir = mkdtempSync(join(tmpdir(), 'burst-audit-short-'))
     try {
@@ -495,8 +768,10 @@ describe('helper layer in-process (ghBin stub through runCli)', () => {
         { number: 4090, title: BURST_TRACKER_TITLE, state: 'closed', closed_at: '2026-12-09T09:00:00Z' },
       ]
       const gh = writeGhStub(dir, [
-        ['&page=1', page1],
+        ['state=closed&per_page=100&page=1', page1],
+        ['state=open&per_page=100&page=1', []],
         ['issues/4090/comments', ALL_CLEAR_TIMELINE.map(c => ({ body: c.body, created_at: c.created_at }))],
+        ['issues/4090/events', []],
       ])
       const out = capture()
       const code = runCli({
@@ -519,7 +794,7 @@ describe('helper layer in-process (ghBin stub through runCli)', () => {
       // Every listing page comes back full, so the walk reaches the
       // cap and must refuse rather than audit a truncated read.
       const fullPage = () => fillerPage(LISTING_PAGE_SIZE, 5000)
-      const routes = Array.from({ length: LISTING_PAGE_CAP + 1 }, (_, i) => [`&page=${i + 1}`, fullPage()])
+      const routes = Array.from({ length: LISTING_PAGE_CAP + 1 }, (_, i) => [`state=closed&per_page=100&page=${i + 1}`, fullPage()])
       const gh = writeGhStub(dir, routes)
       const out = capture()
       const code = runCli({
@@ -551,7 +826,8 @@ describe('helper layer in-process (ghBin stub through runCli)', () => {
         created_at: '2026-12-08T10:00:00Z',
       }))
       const gh = writeGhStub(dir, [
-        ['&page=1', page1],
+        ['state=closed&per_page=100&page=1', page1],
+        ['state=open&per_page=100&page=1', []],
         ['issues/4090/comments', comments],
       ])
       const out = capture()
@@ -573,7 +849,7 @@ describe('helper layer in-process (ghBin stub through runCli)', () => {
   it('exits 1 with query_error when the listing query dies (a dead query is never a clean audit)', () => {
     const dir = mkdtempSync(join(tmpdir(), 'burst-audit-dead-'))
     try {
-      const gh = writeGhStub(dir, [['&page=1', null]])
+      const gh = writeGhStub(dir, [['state=closed&per_page=100&page=1', null]])
       const out = capture()
       const code = runCli({
         argv: ['--audit', 'kubestellar/console-kb'],
@@ -596,8 +872,10 @@ describe('helper layer in-process (ghBin stub through runCli)', () => {
       // array; ghApi wraps it so the listing walk stays array-shaped.
       const page1 = { number: 4090, title: BURST_TRACKER_TITLE, state: 'closed', closed_at: '2026-12-09T09:00:00Z' }
       const gh = writeGhStub(dir, [
-        ['&page=1', page1],
+        ['state=closed&per_page=100&page=1', page1],
+        ['state=open&per_page=100&page=1', []],
         ['issues/4090/comments', ALL_CLEAR_TIMELINE.map(c => ({ body: c.body, created_at: c.created_at }))],
+        ['issues/4090/events', []],
       ])
       const out = capture()
       const code = runCli({
