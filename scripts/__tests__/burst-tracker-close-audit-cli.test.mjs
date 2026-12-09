@@ -51,6 +51,19 @@ const VIOLATION_COMMENTS = [
   { body: 'Reopened: the close was a closing-keyword artifact, and this tracker\'s close condition is unmet.', created_at: '2026-12-08T19:20:55Z' },
 ]
 
+// #4095's close-event history through the same two closes: the
+// tracker reads open, so only the events carry the closes (#4131).
+const REOPENED_CLOSE_EVENTS = [
+  { event: 'closed', created_at: '2026-12-08T14:07:19Z' },
+  { event: 'reopened', created_at: '2026-12-08T19:20:55Z' },
+  { event: 'closed', created_at: '2026-12-08T20:21:38Z' },
+  { event: 'reopened', created_at: '2026-12-08T21:28:39Z' },
+]
+
+// An empty history for finally-closed fixtures that need the
+// listing closed_at fallback path.
+const NO_EVENTS = []
+
 /**
  * Writes a `gh` stub that serves one scripted `gh api` call per
  * invocation, keyed by path substring, then exits.
@@ -115,13 +128,16 @@ describe('check-burst-tracker-closes.mjs CLI (stubbed gh)', () => {
       )
       // Page 2: a short page (the listing is exhausted).
       const page2 = [{ number: 3999, title: 'some other closed issue', state: 'closed', closed_at: '2026-12-07T00:00:00Z' }]
-      // Needles carry the leading '&' so 'page=1' cannot match inside
-      // 'per_page=100' (per_page contains the substring 'page=1').
+      // Needles carry the state so the closed and open walks cannot
+      // cross-match (and 'page=1' cannot match inside 'per_page=100').
       writeGhStub(dir, [
-        ['&page=1', page1],
-        ['&page=2', page2],
+        ['state=closed&per_page=100&page=1', page1],
+        ['state=closed&per_page=100&page=2', page2],
+        ['state=open&per_page=100&page=1', []],
         ['issues/4095/comments', VIOLATION_COMMENTS],
         ['issues/4090/comments', COMPLIANT_COMMENTS],
+        ['issues/4095/events', NO_EVENTS],
+        ['issues/4090/events', NO_EVENTS],
       ])
       const out = runCli(['--audit', 'kubestellar/console-kb'], { GH: join(dir, 'gh') })
       expect(out).toContain('#4095 closed 2026-12-08T20:21:38Z: VIOLATION')
@@ -131,6 +147,7 @@ describe('check-burst-tracker-closes.mjs CLI (stubbed gh)', () => {
       expect(out).toContain('"event":"burst-tracker-close-audit-summary"')
       expect(out).toContain('"status":"violations"')
       expect(out).toContain('"trackers":2')
+      expect(out).toContain('"closes":2')
       expect(out).toContain('"violations":1')
     } finally {
       rmSync(dir, { recursive: true, force: true })
@@ -150,7 +167,7 @@ describe('check-burst-tracker-closes.mjs CLI (stubbed gh)', () => {
         state: 'closed',
         closed_at: '2026-12-08T00:00:00Z',
       }))
-      writeGhStub(dir, [['state=closed', fullPage]])
+      writeGhStub(dir, [['state=closed&per_page=100&page=1', fullPage]])
       const code = runCliExit(['--audit', 'kubestellar/console-kb'], { GH: join(dir, 'gh') })
       expect(code).toBe(1)
     } finally {
@@ -161,11 +178,47 @@ describe('check-burst-tracker-closes.mjs CLI (stubbed gh)', () => {
   it('reports a clean repository (no closed trackers) with the pass record', () => {
     const dir = mkdtempSync(join(tmpdir(), 'burst-audit-'))
     try {
-      writeGhStub(dir, [[`state=closed`, []]])
+      writeGhStub(dir, [
+        ['state=closed&per_page=100&page=1', []],
+        ['state=open&per_page=100&page=1', []],
+      ])
       const out = runCli(['--audit', 'kubestellar/console-kb'], { GH: join(dir, 'gh') })
-      expect(out).toContain('no closed')
+      expect(out).toContain('no ')
+      expect(out).toContain(BURST_TITLE)
       expect(out).toContain('"status":"pass"')
       expect(out).toContain('"trackers":0')
+      expect(out).toContain('"closes":0')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('judges a reopened tracker from the open listing: one VIOLATION per past close (#4131)', () => {
+    // Red-first against the pristine audit: the closed-only listing
+    // never selects the open tracker, so its two collateral closes
+    // produce no verdict and the run reports trackers 0 (the exact
+    // green-over-incident shape today's 08:26Z patrol run showed on
+    // #4095, which carries five).
+    const dir = mkdtempSync(join(tmpdir(), 'burst-audit-reopened-'))
+    try {
+      const openPage = [
+        { number: 4001, title: 'some ordinary open issue', state: 'open', closed_at: null },
+        { number: 4095, title: BURST_TITLE, state: 'open', closed_at: null },
+      ]
+      writeGhStub(dir, [
+        ['state=closed&per_page=100&page=1', []],
+        ['state=open&per_page=100&page=1', openPage],
+        ['issues/4095/comments', VIOLATION_COMMENTS],
+        ['issues/4095/events', REOPENED_CLOSE_EVENTS],
+      ])
+      const out = runCli(['--audit', 'kubestellar/console-kb'], { GH: join(dir, 'gh') })
+      expect(out).toContain('#4095 closed 2026-12-08T14:07:19Z: VIOLATION')
+      expect(out).toContain('#4095 closed 2026-12-08T20:21:38Z: VIOLATION')
+      expect(out).toContain('the tracker was reopened (state: open)')
+      expect(out).toContain('"status":"violations"')
+      expect(out).toContain('"trackers":1')
+      expect(out).toContain('"closes":2')
+      expect(out).toContain('"violations":2')
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
@@ -174,7 +227,7 @@ describe('check-burst-tracker-closes.mjs CLI (stubbed gh)', () => {
   it('exits 1 on a dead query, with the query_error record emitted first', () => {
     const dir = mkdtempSync(join(tmpdir(), 'burst-audit-'))
     try {
-      writeGhStub(dir, [['state=closed', null]])
+      writeGhStub(dir, [['state=closed&per_page=100&page=1', null]])
       const code = runCliExit(['--audit', 'kubestellar/console-kb'], { GH: join(dir, 'gh') })
       expect(code).toBe(1)
     } finally {
@@ -200,7 +253,8 @@ describe('check-burst-tracker-closes.mjs CLI (stubbed gh)', () => {
         created_at: '2026-12-08T10:00:00Z',
       }))
       writeGhStub(dir, [
-        ['state=closed', tracker],
+        ['state=closed&per_page=100&page=1', tracker],
+        ['state=open&per_page=100&page=1', []],
         ['issues/4095/comments', fullComments],
       ])
       let stderrText = ''
@@ -244,8 +298,10 @@ describe('check-burst-tracker-closes.mjs CLI (stubbed gh)', () => {
       })
       expect(comments.length).toBe(99)
       writeGhStub(dir, [
-        ['state=closed', tracker],
+        ['state=closed&per_page=100&page=1', tracker],
+        ['state=open&per_page=100&page=1', []],
         ['issues/4095/comments', comments],
+        ['issues/4095/events', NO_EVENTS],
       ])
       const out = runCli(['--audit', 'kubestellar/console-kb'], { GH: join(dir, 'gh') })
       expect(out).toContain('#4095 closed 2026-12-08T20:21:38Z: OK')
@@ -264,7 +320,7 @@ describe('check-burst-tracker-closes.mjs CLI (stubbed gh)', () => {
     const dir = mkdtempSync(join(tmpdir(), 'burst-audit-'))
     const summaryPath = join(dir, 'step-summary.md')
     try {
-      writeGhStub(dir, [['state=closed', []]])
+      writeGhStub(dir, [['state=closed&per_page=100&page=1', []], ['state=open&per_page=100&page=1', []]])
       const out = runCli(['--audit', 'kubestellar/console-kb'], {
         GH: join(dir, 'gh'),
         GITHUB_STEP_SUMMARY: summaryPath,
@@ -273,7 +329,8 @@ describe('check-burst-tracker-closes.mjs CLI (stubbed gh)', () => {
       const summary = readFileSync(summaryPath, 'utf8')
       expect(summary).toContain('## Burst Tracker Close Audit')
       expect(summary).toContain('| Status | pass |')
-      expect(summary).toContain('| Closed trackers audited | 0 |')
+      expect(summary).toContain('| Trackers audited | 0 |')
+      expect(summary).toContain('| Close events judged | 0 |')
       expect(summary).toContain('| Contract violations | 0 |')
     } finally {
       rmSync(dir, { recursive: true, force: true })
@@ -288,7 +345,7 @@ describe('check-burst-tracker-closes.mjs CLI (stubbed gh)', () => {
     // green runs into the assertion.
     const dir = mkdtempSync(join(tmpdir(), 'burst-audit-'))
     try {
-      writeGhStub(dir, [['state=closed', []]])
+      writeGhStub(dir, [['state=closed&per_page=100&page=1', []], ['state=open&per_page=100&page=1', []]])
       const code = runCliExit(['--audit', 'kubestellar/console-kb'], { GH: join(dir, 'gh') })
       expect(code).toBe(0)
     } finally {

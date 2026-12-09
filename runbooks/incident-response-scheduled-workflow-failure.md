@@ -489,9 +489,11 @@ record PR's watch re-read the timeline after the merge. The observer that
 contract needed is the tested script half of runbook spec 9 (from
 #4106): `scripts/check-burst-tracker-closes.mjs --audit
 <owner/name>` re-derives the contract post-hoc, whatever the closing
-mechanism was - for each closed issue matching the burst-tracker
-title exactly, the close is compliant only when the issue's own
-timeline carries the patrol's clean-window all-clear comment (the
+mechanism was - for each tracker matching the burst-tracker
+title exactly (finally closed or reopened alike; see the #4131 fix
+in the spec 9 section below), the close is compliant only when the
+issue's own timeline carries the patrol's clean-window all-clear
+comment (the
 `## Clean window:` heading the `clean-window-body` mode renders).
 Historical violations are reported and exit 0 (recorded facts, not
 gate regressions); only a failed query exits 1, so a dead query can
@@ -1911,6 +1913,38 @@ Notes for the applier:
   pins the wired state - the workflow step invoking the mode, the
   runbook no longer carrying the not-yet-wired wording - the same
   flip the spec 8 wiring made.
+
+**2026-12-09 fix (#4131): the audit now judges reopened trackers
+too.** The audit as landed walked only the closed-issue listing, so a
+collateral-closed tracker that a lane reopens - the established
+remediation for this class - returned to `state=open` and vanished
+from the audit's read entirely, taking its past closes with it. The
+live proof was the 2026-12-09 08:26Z patrol run: the wired audit step
+reported `no closed ... issues found` with a `pass`/`trackers: 0`
+record minutes after the same run's comment step posted run 130's
+burst table on #4095 - the tracker whose five recorded collateral
+closes (14:07:19Z, 20:21:38Z, 22:38:39Z, 23:48:13Z, 00:06:43Z) every
+one ended in a reopen and zero carried a clean-window all-clear. A
+green observer over the exact state it exists to judge is the worst
+reading an audit can produce. The fix, all in the pushable script
+half (the workflow step needs no change; it flows through on the
+next patrol run): `buildIssuesPath` gained a state parameter so the
+walk covers the open listing beside the closed one (deduped by
+number); each tracker's close-event history is read from
+`repos/{repo}/issues/{n}/events` (paged, with the same
+loud-refusal-at-the-cap polarity the listing walk and the #4118
+comment guard carry, because a missed close event is a missed
+verdict); the new pure classifier `classifyTrackerCloses` returns
+one verdict per close event judged by the same all-clear rule
+`classifyClose` applies, notes the reopen in each violation reason,
+and falls back to the listing's `closed_at` for a finally-closed
+tracker whose events read returns nothing; and the
+`burst-tracker-close-audit-summary` record gained a `closes` count
+beside `trackers` and `violations` so "N closes judged on M
+trackers" is distinguishable from "M trackers found". Verified live
+after the fix: the by-hand run returns one VIOLATION line per
+recorded close on #4095 (`trackers:1, closes:5, violations:5`) where
+the pre-fix run returned `trackers:0`.
 
 The live audit is also runnable by hand at any time, no workflow
 change needed:

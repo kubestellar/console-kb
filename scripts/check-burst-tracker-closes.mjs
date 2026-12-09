@@ -15,20 +15,27 @@
  *
  * Modes:
  *   node scripts/check-burst-tracker-closes.mjs --audit <owner/name>
- *     Live mode: walks the repository's closed-issue listing to its
- *     end (paged, with a loud page cap so a truncated read can never
- *     read as a clean audit - the #4049/#913 truncation polarity
- *     rule), reads each closed burst tracker's comment timeline, and
- *     prints one verdict line per closed tracker:
+ *     Live mode: walks the repository's closed AND open issue
+ *     listings to their ends (paged, with a loud page cap so a
+ *     truncated read can never read as a clean audit - the #4049/#913
+ *     truncation polarity rule), reads each burst tracker's comment
+ *     timeline and close-event history, and prints one verdict line
+ *     per close event:
  *     `burst-tracker close audit: #<n> closed <at>: OK|VIOLATION - <reason>`.
- *     Prints `no closed ... issues found` when no tracker matches.
- *     Historical violations are reported and exit 0 (recorded facts,
- *     not gate regressions - the tap's ruling, kept identical); only a
- *     failed query exits 1, so a dead query can never read as a clean
- *     audit. Emits the `burst-tracker-close-audit-summary` structured
- *     record plus the $GITHUB_STEP_SUMMARY table on every path.
+ *     The open listing matters because a collateral-closed tracker
+ *     that a lane reopens (the established remediation for the class)
+ *     carries its past closes as violations the closed-only walk
+ *     cannot see (#4131: all five recorded closes on #4095 ended in
+ *     a reopen, so a closed-only audit reported zero verdicts over a
+ *     live incident). Prints `no ... tracker issues found` when no
+ *     tracker matches either listing. Historical violations are
+ *     reported and exit 0 (recorded facts, not gate regressions -
+ *     the tap's ruling, kept identical); only a failed query exits 1,
+ *     so a dead query can never read as a clean audit. Emits the
+ *     `burst-tracker-close-audit-summary` structured record plus the
+ *     $GITHUB_STEP_SUMMARY table on every path.
  *   node scripts/check-burst-tracker-closes.mjs --selftest
- *     Prints the pure classification verdict for a built-in fixture
+ *     Prints the pure classification verdicts for a built-in fixture
  *     timeline (no network), so the contract is checkable in one
  *     command from anywhere.
  *
@@ -53,11 +60,16 @@ import { appendStepSummaryTable } from './lib/step-summary-table.mjs'
 import {
   BURST_TRACKER_TITLE,
   classifyClose,
+  classifyTrackerCloses,
   buildIssuesPath,
   buildCommentsPath,
+  buildEventsPath,
   hasMoreListingPages,
   listingHitPageCap,
   commentsHitPageFull,
+  hasMoreEventsPages,
+  eventsHitPageCap,
+  selectCloseEvents,
   selectBurstTrackers,
   buildAuditSummaryRecord,
   auditStatus,
@@ -65,8 +77,11 @@ import {
   LISTING_PAGE_CAP,
   LISTING_PAGE_SIZE,
   COMMENTS_PAGE_SIZE,
+  EVENTS_PAGE_SIZE,
+  EVENTS_PAGE_CAP,
   LISTING_JQ,
   COMMENTS_JQ,
+  EVENTS_JQ,
   MAX_BUFFER_BYTES,
 } from './lib/burst-tracker-close-audit.mjs'
 
@@ -106,8 +121,8 @@ function ghApi(ghBin, path, jq) {
 }
 
 /**
- * Walks the closed-issue listing to its end and returns every closed
- * burst tracker found, in listing order.
+ * Walks one state's issue listing to its end and returns every burst
+ * tracker found in it, in listing order.
  *
  * The walk pages until a short page (the listing is exhausted) and
  * fails loudly at the page cap on a full page, so a pathological
@@ -115,17 +130,18 @@ function ghApi(ghBin, path, jq) {
  *
  * @param {string} ghBin
  * @param {string} repository
+ * @param {'closed'|'open'} state - the listing state to walk
  * @returns {Array<{number: number, closed_at: string|null, title: string, state: string}>}
  */
-function listClosedTrackers(ghBin, repository) {
+function listTrackersInState(ghBin, repository, state) {
   const trackers = []
   for (let page = 1; page <= LISTING_PAGE_CAP; page += 1) {
-    const batch = ghApi(ghBin, buildIssuesPath(repository, page), LISTING_JQ)
+    const batch = ghApi(ghBin, buildIssuesPath(repository, page, state), LISTING_JQ)
     trackers.push(...selectBurstTrackers(batch))
     if (!hasMoreListingPages(batch.length)) break
     if (listingHitPageCap(page)) {
       throw new Error(
-        `closed-issue listing for ${repository} still full at page ${page} ` +
+        `${state} issue listing for ${repository} still full at page ${page} ` +
         `(> ${(LISTING_PAGE_CAP - 1) * LISTING_PAGE_SIZE} items); refusing to audit a truncated read`,
       )
     }
@@ -134,15 +150,78 @@ function listClosedTrackers(ghBin, repository) {
 }
 
 /**
- * Audits one repository's closed burst trackers. Network reads only;
+ * Walks both listing states and returns every burst tracker, deduped
+ * by number with the closed listing first.
+ *
+ * Why both states (#4131): a collateral-closed tracker that a lane
+ * reopens - the established remediation for the class - returns to
+ * `state=open` and carries its past closes as violations the
+ * closed-only walk cannot see. All five recorded closes on this
+ * repository's #4095 ended in a reopen, so a closed-only audit
+ * reported zero verdicts over a live incident. The open walk is
+ * normally short (the live tracker plus ordinary open issues), but
+ * it carries the same walk contract so its polarity cannot differ
+ * by state; dedup keeps a tracker that appears in both walks (a
+ * close landing between the two reads) audited once.
+ *
+ * @param {string} ghBin
+ * @param {string} repository
+ * @returns {Array<{number: number, closed_at: string|null, title: string, state: string}>}
+ */
+function listTrackers(ghBin, repository) {
+  const closed = listTrackersInState(ghBin, repository, 'closed')
+  const open = listTrackersInState(ghBin, repository, 'open')
+  const seen = new Set(closed.map(tracker => tracker.number))
+  return [...closed, ...open.filter(tracker => !seen.has(tracker.number))]
+}
+
+/**
+ * Reads one tracker's close-event history to its end.
+ *
+ * The events endpoint is the only read that carries a tracker's PAST
+ * closes (the issue object and the listing expose only the current
+ * state), so the reopened-tracker audit keys on it. The walk pages
+ * until a short page and fails loudly at the events page cap on a
+ * full page - a missed close event is a missed verdict, so a
+ * possibly-truncated history is never judged (the same polarity the
+ * listing walk and the #4118 comment guard carry).
+ *
+ * @param {string} ghBin
+ * @param {string} repository
+ * @param {number|string} issueNumber
+ * @returns {Array<{event: string, created_at: string|null}>} the
+ *         tracker's close events, in history order
+ */
+function listCloseEvents(ghBin, repository, issueNumber) {
+  const closeEvents = []
+  for (let page = 1; page <= EVENTS_PAGE_CAP; page += 1) {
+    const batch = ghApi(ghBin, buildEventsPath(repository, issueNumber, page), EVENTS_JQ)
+    closeEvents.push(...selectCloseEvents(batch))
+    if (!hasMoreEventsPages(batch.length)) break
+    if (eventsHitPageCap(page)) {
+      throw new Error(
+        `close-event history for #${issueNumber} still full at page ${page} ` +
+        `(> ${(EVENTS_PAGE_CAP - 1) * EVENTS_PAGE_SIZE} events); refusing to audit a possibly truncated read`,
+      )
+    }
+  }
+  return closeEvents
+}
+
+/**
+ * Audits one repository's burst trackers: every close each tracker's
+ * history carries, finally closed or reopened. Network reads only;
  * nothing is written.
  *
  * @param {string} ghBin
  * @param {string} repository
- * @returns {Array<{number: number, closed_at: string|null, compliant: boolean, reason: string}>}
+ * @returns {{trackers: number, verdicts: Array<{number: number, closed_at: string|null, compliant: boolean, reason: string}>}}
+ *         the tracker count audited (for the summary record) and one
+ *         verdict per close event (or per finally-closed tracker when
+ *         no close events are readable), in tracker then event order
  */
 function auditRepository(ghBin, repository) {
-  const trackers = listClosedTrackers(ghBin, repository)
+  const trackers = listTrackers(ghBin, repository)
   const verdicts = []
   for (const tracker of trackers) {
     const comments = ghApi(ghBin, buildCommentsPath(repository, tracker.number), COMMENTS_JQ)
@@ -161,14 +240,18 @@ function auditRepository(ghBin, repository) {
         `before judging this close`,
       )
     }
-    const verdict = classifyClose(
+    const closeEvents = listCloseEvents(ghBin, repository, tracker.number)
+    const trackerVerdicts = classifyTrackerCloses(
       comments.map(c => ({ body: c.body ?? '', created_at: c.created_at })),
-      tracker.closed_at,
+      closeEvents,
       tracker.state,
+      tracker.closed_at,
     )
-    verdicts.push({ number: tracker.number, closed_at: tracker.closed_at, ...verdict })
+    for (const verdict of trackerVerdicts) {
+      verdicts.push({ number: tracker.number, closed_at: verdict.closedAt, ...verdict })
+    }
   }
-  return verdicts
+  return { trackers: trackers.length, verdicts }
 }
 
 /**
@@ -192,13 +275,35 @@ export function runCli({
   const ghBin = ghBinOverride || env.GH || 'gh'
   const mode = argv[0]
   if (mode === '--selftest') {
-    const fixture = [
+    // Two fixtures, one per judgeable shape: a finally-closed
+    // tracker's close (no all-clear: violation), and a reopened
+    // tracker's two past closes (the #4131 shape the audit's own
+    // listing filter used to hide).
+    const closedFixture = [
       { body: 'classification comment', created_at: '2026-12-08T09:46:51Z' },
       { body: 'claim comment', created_at: '2026-12-08T11:03:37Z' },
     ]
-    const verdict = classifyClose(fixture, '2026-12-08T11:23:15Z')
+    const verdict = classifyClose(closedFixture, '2026-12-08T11:23:15Z')
     stdout.write(
       `burst-tracker close audit selftest: compliant=${verdict.compliant} (${verdict.reason})\n`,
+    )
+    const reopenedFixture = [
+      { body: '## pull_request_target startup_failure burst\n\n(run table)', created_at: '2026-12-08T08:22:27Z' },
+      { body: 'Reopened: the close condition is unmet.', created_at: '2026-12-08T19:20:55Z' },
+    ]
+    const reopenedVerdicts = classifyTrackerCloses(
+      reopenedFixture,
+      [
+        { event: 'closed', created_at: '2026-12-08T14:07:19Z' },
+        { event: 'closed', created_at: '2026-12-08T20:21:38Z' },
+      ],
+      'open',
+      null,
+    )
+    stdout.write(
+      `burst-tracker close audit selftest: reopened tracker closes=${reopenedVerdicts.length} ` +
+      `violations=${reopenedVerdicts.filter(v => !v.compliant).length} ` +
+      `(${reopenedVerdicts[0]?.reason ?? 'no verdict'})\n`,
     )
     return 0
   }
@@ -217,8 +322,11 @@ export function runCli({
   }
 
   let verdicts
+  let trackersAudited
   try {
-    verdicts = audit(ghBin, repository)
+    const auditResult = audit(ghBin, repository)
+    verdicts = auditResult.verdicts
+    trackersAudited = auditResult.trackers
   } catch (err) {
     // A dead query must fail the audit, never read as a clean one.
     // The record is emitted first (level error, status query_error,
@@ -228,13 +336,14 @@ export function runCli({
       level: 'error',
       status: 'query_error',
       trackers: 0,
+      closes: 0,
       violations: 0,
     })
     appendStepSummaryTable(
       'Burst Tracker Close Audit',
       AUDIT_SUMMARY_ROWS.map(([key, label]) => [
         label,
-        key === 'status' ? 'query_error' : key === 'trackers' ? 'unknown' : 'unknown',
+        key === 'status' ? 'query_error' : 'unknown',
       ]),
       { env, appendFile },
     )
@@ -243,7 +352,7 @@ export function runCli({
   }
 
   if (verdicts.length === 0) {
-    stdout.write(`burst-tracker close audit: no closed ${BURST_TRACKER_TITLE} issues found\n`)
+    stdout.write(`burst-tracker close audit: no ${BURST_TRACKER_TITLE} issues found\n`)
   }
   let violations = 0
   for (const verdict of verdicts) {
@@ -262,13 +371,15 @@ export function runCli({
   // finding this emission site.
   const record = buildAuditSummaryRecord({
     status: auditStatus(violations),
-    trackers: verdicts.length,
+    trackers: trackersAudited,
+    closes: verdicts.length,
     violations,
   })
   logger.summary('burst-tracker-close-audit-summary', {
     level: record.level,
     status: record.status,
     trackers: record.trackers,
+    closes: record.closes,
     violations: record.violations,
   })
   appendStepSummaryTable(
