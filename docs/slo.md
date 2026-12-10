@@ -412,6 +412,16 @@ which is exactly why the durable signal is the patrol's own
 clean-window all-clear, not the tracker's closed state or any
 single close event.
 
+**The successor tracker the next patrol run files (verified
+2026-12-10 07:00 UTC, pre-slot)**: the 2026-12-10 08:13 UTC patrol
+slot cannot comment on the finally-closed #4095 - its dedup read is
+open-only - so it files a successor burst tracker (10 in-window
+`startup_failure` runs at the verification, the lookback still
+reaching the 13:39:36Z last in-class failure). The file is the
+reporting half of the close condition, not a defect; the successor's
+own all-clear can first arrive at the 2026-12-11 08:13 UTC slot,
+and until then its close condition is unmet exactly as #4095's was.
+
 **The audit's own blind spot, found and fixed the day after its
 wiring landed (#4131)**: the audit as landed walked only the
 closed-issue listing, so a collateral-closed tracker that a lane
