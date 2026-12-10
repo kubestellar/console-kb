@@ -509,6 +509,46 @@ describe('pull_request_target startup_failure burst runbook drift guards', () =>
     expect(readme).toContain('a tenth silent sweep close followed at 17:03:22Z, over the owner\'s `hold` label, 19 minutes after the owner\'s stated close condition was met but before the patrol\'s clean-window all-clear can first arrive (the 2026-12-11 08:13 UTC slot)')
   })
 
+  it('records the successor tracker the 2026-12-10 patrol slot files: the pre-slot prediction of the file, its mechanism, and why it is correct behavior', () => {
+    // The 2026-12-10 08:13 UTC slot was verified 70 minutes before it
+    // ran: its 26h lookback starts at 2026-12-09T06:13:00Z and still
+    // contains the window's last in-class failure (PR Verifier
+    // 48314746508 at 13:39:36Z; 10 in-window runs across 3 branches
+    // at the 06:50 UTC verification), and the dedup step that decides
+    // comment-versus-file reads `--state open` only while #4095 is
+    // finally closed (17:03:22Z, the tenth close) - so the patrol
+    // cannot comment on the closed tracker and files a successor
+    // instead. The file is the reporting half of the close condition,
+    // not a defect: the successor's own all-clear can first arrive at
+    // the 2026-12-11 slot, the close audit reads it as an open
+    // tracker with zero closes, and #4095's tenth close stays the
+    // recorded contract violation with both readings kept. The
+    // runbook must predict the file BEFORE the slot lands it, so a
+    // responder reading the tenth-close paragraph's "2026-12-11 is
+    // when the all-clear can first arrive" framing is not surprised
+    // by a fresh frozen tracker at 08:13 UTC on Dec 10.
+    expect(runbook).toContain('**Pre-slot verification 2026-12-10 07:00 UTC, the successor tracker\nthe next patrol run files:**')
+    expect(runbook).toContain('the 2026-12-10 08:13 UTC slot does not\nrun its clean-window path, and it does not comment on #4095 - it\nFILES a successor burst tracker')
+    expect(runbook).toContain("slot's 26-hour lookback starts at 2026-12-09T06:13:00Z and the\nwindow's last in-class failure is still inside it")
+    expect(runbook).toContain('the dedup step\nthat decides comment-versus-file reads `--state open` only, and\n#4095 is finally closed')
+    expect(runbook).toContain('labeled `workflow-failure,kind/bug,\nlifecycle/frozen`')
+    expect(runbook).toContain('Third, the file is correct behavior, not a defect')
+    expect(runbook).toContain('no clean-window all-clear can be on\nits timeline until the 2026-12-11 08:13 UTC slot, the first whose\nlookback starts at 2026-12-10T06:13:00Z')
+    expect(runbook).toContain('the close audit reads it as an open tracker\nwith zero closes (compliant, nothing to judge), and #4095\'s tenth\nclose stays the recorded contract violation with both readings\nkept')
+    expect(runbook).toContain('its arrival is not a\nregression, a second burst, or a reason to touch any workflow\nfile')
+    expect(runbook).toContain('the\nreopen rule above applies to it exactly as it did to #4095')
+    // docs/slo.md must carry the same expectation, so an SLO-only
+    // reader is not surprised by the successor's arrival either.
+    const slo = readFileSync(SLO, 'utf-8')
+    expect(slo).toContain('**The successor tracker the next patrol run files (verified\n2026-12-10 07:00 UTC, pre-slot)**')
+    expect(slo).toContain('its dedup read is\nopen-only - so it files a successor burst tracker')
+    expect(slo).toContain('The file is the\nreporting half of the close condition, not a defect')
+    // The README index must carry the clause, so an index-only
+    // reader sees the file expectation beside the tenth-close clause.
+    const readme = readFileSync(join(REPO_ROOT, 'runbooks', 'README.md'), 'utf-8')
+    expect(readme).toContain('the next patrol run (the 2026-12-10 08:13 UTC slot) then files a successor burst tracker - its 26h lookback still sees the pre-recovery runs and its dedup read is open-only over the finally-closed tracker - which is the reporting half of the close condition, not a defect, and whose own all-clear can first arrive at the 2026-12-11 slot')
+  })
+
   it('records the collateral close of the first-slot record\'s own tracker, so its closed state is not misread as the window closing', () => {
     // #4079 (the tracking issue for this first-slot record) was closed
     // by the hive's closed-by-merged-pr sweep at 2026-12-07T22:34:31Z
