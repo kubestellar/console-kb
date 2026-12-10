@@ -13,6 +13,8 @@
  *   node scripts/workflow-failure-notify.mjs failed-jobs
  *   node scripts/workflow-failure-notify.mjs canary-run-count
  *   node scripts/workflow-failure-notify.mjs canary-body
+ *   node scripts/workflow-failure-notify.mjs patrol-canary-run-count
+ *   node scripts/workflow-failure-notify.mjs patrol-canary-body
  *
  * Required env vars (mirroring the workflow_run event context):
  *   WORKFLOW_NAME   - e.g. "CodeQL Analysis"
@@ -48,10 +50,46 @@
  *   GITHUB_RUN_ID     - the canary's own run id
  * canary-body prints the single-line issue/comment body used when the
  * alert workflow itself has not run in the window.
+ * patrol-canary-run-count and patrol-canary-body modes use (to be called
+ * from a patrol-liveness step of alert-canary.yml once the workflow half
+ * of #4135 lands - the same script-first, wiring-after two-half shape
+ * canary-run-count/canary-body took; see scripts/lib/patrol-canary.mjs
+ * for the gap: the patrol is the only detector for the burst class, and
+ * its never-runs mode is invisible to every layer this repository has):
+ *   REPOSITORY      - e.g. "kubestellar/console-kb"
+ *   PATROL_FILE     - must equal the lib-pinned watched workflow
+ *                     "startup-failure-patrol.yml" (setting ALERT_FILE
+ *                     instead fails fast rather than silently counting
+ *                     the alert workflow's runs, and any other value
+ *                     fails fast too: the watched file is pinned in
+ *                     scripts/lib/patrol-canary.mjs, so a renamed
+ *                     patrol cannot be silently miscounted)
+ * patrol-canary-run-count optional:
+ *   GH              - override the gh binary (used by tests)
+ *   WINDOW_HOURS    - lookback window in hours (default 24)
+ * patrol-canary-run-count prints one `run_count=<N>` line - the Actions
+ * API's own server-computed `total_count` for the window, so a window
+ * holding more runs than any client page still counts exactly - and
+ * exits 1 on a failed query, never printing a zero or empty count, so
+ * a dead query reds the canary step instead of reading as a clean or
+ * stale window. A zero count (zero patrol runs in the window, the
+ * detected state) still prints `run_count=0` and exits 0: the alarm
+ * branch is the workflow step's, not this mode's.
+ * patrol-canary-body also requires:
+ *   GITHUB_SERVER_URL - e.g. "https://github.com"
+ *   GITHUB_RUN_ID     - the canary's own run id
+ *   PATROL_FILE       - the watched workflow file; must equal the
+ *                       lib-pinned PATROL_WORKFLOW_FILE (same rule the
+ *                       count mode carries), so the body cannot name a
+ *                       file the pin disagrees with
+ * patrol-canary-body prints the single-line alarm body used when the
+ * patrol itself has not run in the window (the failure-mode wording
+ * names the schedule-trigger modes a patrol dies of, not the alert's
+ * workflow_run modes).
  *
  * Exit status: 0 on success (including failed-jobs' swallow-on-error
  * case), 1 on an unknown mode, a missing required env var, or a failed
- * canary-run-count query.
+ * canary-run-count / patrol-canary-run-count query.
  */
 import { execFileSync } from 'node:child_process'
 import { createLogger } from './lib/logger.mjs'
@@ -66,6 +104,11 @@ import {
   windowCutoffIso,
   DEFAULT_WINDOW_HOURS,
 } from './lib/alert-canary.mjs'
+import {
+  buildPatrolRunsUrl,
+  renderPatrolCanaryBody,
+  PATROL_WORKFLOW_FILE,
+} from './lib/patrol-canary.mjs'
 
 const log = createLogger('workflow-failure-notify')
 
@@ -218,9 +261,93 @@ export function main(mode, env = process.env) {
       )
       return 0
     }
+    case 'patrol-canary-run-count': {
+      const repository = requireEnv('REPOSITORY', env)
+      // PATROL_FILE, not ALERT_FILE: a step that sets ALERT_FILE and
+      // forgets to switch must fail loudly, not silently fall back to
+      // counting the alert workflow's runs (the exact misconfiguration
+      // that would defeat this canary's purpose, #4135).
+      const patrolFile = requireEnv('PATROL_FILE', env)
+      // The watched file is pinned in the lib half
+      // (PATROL_WORKFLOW_FILE, the one file the canary must never
+      // silently drift away from); the env var's value must agree
+      // with it or the step fails loudly. Without this check a
+      // step configured for a renamed patrol file would count the
+      // pinned constant's runs instead - answering a different
+      // question than the configuration asked (the PR #4136
+      // review's rename-divergence finding).
+      if (patrolFile !== PATROL_WORKFLOW_FILE) {
+        process.stderr.write(
+          `workflow-failure-notify.mjs: PATROL_FILE '${patrolFile}' does not match the watched workflow '${PATROL_WORKFLOW_FILE}' (the watched file is pinned in scripts/lib/patrol-canary.mjs; update the pin and this step together)\n`,
+        )
+        process.exit(1)
+      }
+      const windowHours = canaryWindowHours(env)
+      const ghBin = env.GH || 'gh'
+      const sinceIso = windowCutoffIso(windowHours)
+      const url = buildPatrolRunsUrl(repository, sinceIso)
+      let count
+      try {
+        // The count is the Actions API's own server-computed
+        // `total_count` for the window (per_page=1 keeps one run body
+        // on the wire while the total stays exact no matter how many
+        // runs the window holds - a fetched-page count is capped by
+        // whatever limit fetched it). The URL is env-bounded
+        // (REPOSITORY plus the lib half's constant patrol file baked
+        // in) and is ledgered at this line in .github/exec-sites.txt.
+        count = execFileSync(ghBin, ['api', url, '--jq', '.total_count'], {
+          encoding: 'utf8',
+          maxBuffer: 1024 * 1024,
+        }).trim()
+        if (!/^\d+$/.test(count)) {
+          throw new Error(`unexpected gh output (expected a count, got ${JSON.stringify(count)})`)
+        }
+      } catch (err) {
+        // The same failed-query-is-fatal policy canary-run-count
+        // carries: exit 1 with a diagnostic, no count line, so a dead
+        // query reds the future canary step instead of reading as a
+        // clean or a stale window (a false all-clear is the failure
+        // mode this canary exists to prevent).
+        log.error('gh api failed', {
+          repository,
+          workflow: patrolFile,
+          windowHours,
+          sinceIso,
+          error: err instanceof Error ? err.message : String(err),
+        })
+        process.exit(1)
+      }
+      process.stdout.write(`run_count=${count}\n`)
+      return 0
+    }
+    case 'patrol-canary-body': {
+      const repository = requireEnv('REPOSITORY', env)
+      const patrolFile = requireEnv('PATROL_FILE', env)
+      // The same pin the count mode carries: the body names the
+      // lib-pinned PATROL_WORKFLOW_FILE, so a disagreeing env value
+      // must fail loudly rather than render text about a file the
+      // configuration did not name.
+      if (patrolFile !== PATROL_WORKFLOW_FILE) {
+        process.stderr.write(
+          `workflow-failure-notify.mjs: PATROL_FILE '${patrolFile}' does not match the watched workflow '${PATROL_WORKFLOW_FILE}' (the watched file is pinned in scripts/lib/patrol-canary.mjs; update the pin and this step together)\n`,
+        )
+        process.exit(1)
+      }
+      const githubServerUrl = requireEnv('GITHUB_SERVER_URL', env)
+      const canaryRunId = requireEnv('GITHUB_RUN_ID', env)
+      process.stdout.write(
+        renderPatrolCanaryBody({
+          repository,
+          githubServerUrl,
+          canaryRunId,
+          windowHours: String(canaryWindowHours(env)),
+        }),
+      )
+      return 0
+    }
     default:
       process.stderr.write(
-        `workflow-failure-notify.mjs: unknown mode '${mode}' (expected comment-body|issue-body|failed-jobs|canary-run-count|canary-body)\n`,
+        `workflow-failure-notify.mjs: unknown mode '${mode}' (expected comment-body|issue-body|failed-jobs|canary-run-count|canary-body|patrol-canary-run-count|patrol-canary-body)\n`,
       )
       process.exit(1)
   }

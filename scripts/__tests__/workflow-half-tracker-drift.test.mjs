@@ -121,6 +121,13 @@ const SPLIT_HALVES = [
     // part the script must keep defining is the --audit mode itself.
     scriptNeedle: '--audit',
   },
+  {
+    name: 'patrol-liveness canary step',
+    modeString: 'patrol-canary-run-count',
+    specHeading:
+      '### Spec 10: `alert-canary.yml` patrol-liveness step (from #4135)',
+    script: 'scripts/workflow-failure-notify.mjs',
+  },
 ]
 
 describe('workflow-half tracker drift guards', () => {
