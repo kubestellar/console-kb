@@ -90,8 +90,9 @@ export const STALE_THRESHOLD_TOLERANCE = 2;
  * Enforcement is a ratchet per the #4123 owner ruling: warning-only
  * for one release, then enforced. The warning lands as the
  * `coverage_stale` record field plus a step-summary marker; flipping
- * `ENFORCE_STALE_THRESHOLDS` to true turns the same list into a
- * failure without touching the detection.
+ * `ENFORCE_STALE_THRESHOLDS` to true makes enforcedExitCode() fail the
+ * run on the same list without touching the detection (issue #4138
+ * wired that arm - the flip alone used to change nothing).
  *
  * @param {Record<string, number>} totals - output of pickCoverageTotals().
  * @param {Record<string, number>} thresholds - `{lines: 85, ...}` floors.
@@ -117,11 +118,41 @@ export function staleThresholdMetrics(
  * Issue #4123's owner ruling: the ceiling check lands warning-only for
  * one release, then enforces. While false, staleThresholdMetrics()
  * output is recorded (coverage_stale) but cannot fail the run; when a
- * maintainer flips this to true, the same list fails the summary the
- * way coverage_below does. The flip is one line and the detection is
- * already tested either way.
+ * maintainer flips this to true, enforcedExitCode() below turns the
+ * same list into a non-zero exit (issue #4138: the flip used to be a
+ * documented no-op - nothing read this constant to fail anything, so
+ * the enforcement arm the runbook describes did not exist).
  */
 export const ENFORCE_STALE_THRESHOLDS = false;
+
+/**
+ * The enforcement arm of the #4123 ceiling ratchet (issue #4138).
+ * `main()` in scripts/ci-test-summary.mjs ends with
+ * `process.exit(enforcedExitCode(exitCode, summary))` so that, once
+ * ENFORCE_STALE_THRESHOLDS is true, a stale threshold list fails the
+ * run the way the doc blocks and the runbook always said it would.
+ * Unlike coverage_below (whose failure vitest's own threshold check
+ * supplies and this record only classifies), the ceiling has no
+ * vitest-native counterpart - the arm lives here, as a pure decision.
+ *
+ * @param {number} vitestExitCode - the wrapped vitest run's exit code.
+ * @param {{coverage_stale?: string[], coverage_stale_enforced?: boolean}} summary
+ *   - the run record buildSummary() returned (the stale list rides in
+ *     coverage_stale; read via the summary so the record and the exit
+ *     can never disagree about what the run observed).
+ * @param {boolean} [enforce=ENFORCE_STALE_THRESHOLDS] - injectable seam
+ *   for the tests (mirrors staleThresholdMetrics' tolerance default),
+ *   so both switch states are pinnable without editing the constant.
+ * @returns {number} the process exit code: 1 when a stale list is being
+ *   enforced, else vitest's own code (tests failing, the coverage floor,
+ *   or a clean run all pass through unchanged).
+ */
+export function enforcedExitCode(vitestExitCode, summary, enforce = ENFORCE_STALE_THRESHOLDS) {
+  if (enforce && Array.isArray(summary?.coverage_stale) && summary.coverage_stale.length > 0) {
+    return 1;
+  }
+  return vitestExitCode;
+}
 
 /**
  * Builds the bounded summary record for one test run.

@@ -492,6 +492,50 @@ but before the contract's own all-clear arrived - the reason the
 and the reason the tenth close is recorded here rather than reopened
 there.
 
+**Pre-slot verification 2026-12-10 07:00 UTC, the successor tracker
+the next patrol run files:** the 2026-12-10 08:13 UTC slot does not
+run its clean-window path, and it does not comment on #4095 - it
+FILES a successor burst tracker, and this paragraph is the
+prediction of both facts before the slot lands them. Three
+independently verified facts compose the expectation. First, the
+slot's 26-hour lookback starts at 2026-12-09T06:13:00Z and the
+window's last in-class failure is still inside it (PR Verifier
+48314746508 at 13:39:36Z): 10 in-window `startup_failure` runs
+across 3 branches at the 06:50 UTC verification (4 on
+`scanner/fix-4095-org-scope-escalation`, 4 on
+`scanner/fix-4125-audit-clean`, 2 on
+`scanner/fix-4124-canary-main-tests`), so the slot runs its burst
+path (`run_count=10`), not `run_count=0`. Second, the dedup step
+that decides comment-versus-file reads `--state open` only, and
+#4095 is finally closed (17:03:22Z, the tenth close, over the
+owner's `hold` label): the step's exact query against the REST
+listing at the same verification returned zero open issues matching
+the title, so with `run_count != '0'` and `exists=false` the patrol
+executes its "Open new issue" step - a fresh tracker under the
+title this runbook pins, labeled `workflow-failure,kind/bug,
+lifecycle/frozen`, the first the patrol files since #4095 on Dec 8.
+Third, the file is correct behavior, not a defect: the burst is the
+patrol's subject, the lookback genuinely contains the runs, and the
+tracker's timeline carrying the window is the reporting half of the
+close condition - the same first-slot-files expectation the
+kubestellar/docs sibling recorded for its own patrol. What the
+successor changes is only which issue holds the all-clear: its own
+close condition starts unmet (no clean-window all-clear can be on
+its timeline until the 2026-12-11 08:13 UTC slot, the first whose
+lookback starts at 2026-12-10T06:13:00Z, fully past the 13:39:36Z
+last in-class failure), the close audit reads it as an open tracker
+with zero closes (compliant, nothing to judge), and #4095's tenth
+close stays the recorded contract violation with both readings
+kept - the all-clear can never land on a closed issue's timeline
+now, which is the limit the tenth-close paragraph's both-readings
+record already carries. A responder reading only this runbook
+before the slot expects silence until Dec 11; the successor is the
+reason that expectation is wrong, and its arrival is not a
+regression, a second burst, or a reason to touch any workflow
+file. If the successor is collateral-closed before its own
+all-clear arrives, the audit reports it as a violation and the
+reopen rule above applies to it exactly as it did to #4095.
+
 **Closing the loop: the tracker's close condition.** The burst-tracking
 issue the patrol opens (or comments on) stays open until TWO conditions
 hold: the burst clears (no new in-class `startup_failure` runs), AND a

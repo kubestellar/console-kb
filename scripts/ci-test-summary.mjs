@@ -37,6 +37,7 @@ import { createLogger } from './lib/logger.mjs';
 import {
   buildSummary,
   buildStepSummaryMarkdown,
+  enforcedExitCode,
   pickCoverageTotals,
 } from './lib/ci-test-summary.mjs';
 
@@ -197,7 +198,14 @@ async function main() {
     ...summary,
   });
 
-  process.exit(exitCode);
+  // The #4123 ceiling ratchet's enforcement arm (#4138): vitest's own
+  // exit code passes through unchanged while the ratchet is
+  // warning-only; once ENFORCE_STALE_THRESHOLDS flips to true, a stale
+  // threshold list fails the run here (the summary record and the
+  // step-summary marker above already name which metrics and the bump
+  // to make). Read through the summary so the record and the exit can
+  // never disagree about what the run observed.
+  process.exit(enforcedExitCode(exitCode, summary));
 }
 
 // When invoked as a script (node ci-test-summary.mjs), run main().

@@ -27,7 +27,7 @@ import { tmpdir } from 'os'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const SCRIPT = resolve(__dirname, '..', 'jscpd-ratchet.mjs')
-import { classifyRatchet, summaryTableRows } from '../jscpd-ratchet.mjs'
+import { classifyRatchet, summaryTableRows, JSCPD_VERSION } from '../jscpd-ratchet.mjs'
 const JSCPD_CONFIG = resolve(__dirname, '..', '.jscpd.json')
 
 let fakeBinDir
@@ -210,6 +210,59 @@ describe('jscpd-ratchet.mjs structured summary (#4023)', () => {
       // stdout is still emitted so log tooling keeps working.
       expect(parseSummaryLine(result.stdout).event).toBe('jscpd-ratchet-summary')
     })
+  })
+
+  it('fetches jscpd at an exact pinned version, never a mutable package name', () => {
+    // kubestellar/console#25319 ruling (the console-kb instance): the
+    // ratchet's npx fetch must name an exact version, because
+    // `--yes jscpd` resolves registry latest at run time inside the
+    // scripts-tests.yml duplication-check job and jscpd is absent from
+    // scripts/package-lock.json. The fake npx records the argv it was
+    // handed into an env-named log, so this pins the real spawn spec
+    // (red on a bare-name fetch).
+    expect(JSCPD_VERSION, 'JSCPD_VERSION must be an exact x.y.z pin').toMatch(/^\d+\.\d+\.\d+$/)
+    const dir = mkdtempSync(join(tmpdir(), 'jscpd-ratchet-pin-'))
+    try {
+      const argvLog = join(dir, 'npx-argv.log')
+      writeFileSync(argvLog, '')
+      // A recording fake npx: logs its argv, then emits a passing report.
+      const fakeNpxDir = mkdtempSync(join(tmpdir(), 'jscpd-fake-npx-pin-'))
+      const fakeNpx = join(fakeNpxDir, 'npx')
+      writeFileSync(
+        fakeNpx,
+        `#!/usr/bin/env node
+const { writeFileSync, appendFileSync } = require('fs')
+const { join } = require('path')
+appendFileSync(process.env.PIN_TEST_ARGV, JSON.stringify(process.argv.slice(2)) + '\\n')
+const outDir = process.argv[process.argv.length - 1]
+writeFileSync(join(outDir, 'jscpd-report.json'), JSON.stringify({ statistics: { total: { clones: 5 } } }))
+`,
+      )
+      chmodSync(fakeNpx, 0o755)
+      writeFileSync(join(dir, '.jscpd.json'), readFileSync(JSCPD_CONFIG, 'utf8'))
+      writeFileSync(join(dir, 'jscpd-baseline.json'), JSON.stringify({ clones: 5 }))
+
+      const result = spawnSync(process.execPath, [SCRIPT], {
+        cwd: dir,
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          PATH: `${fakeNpxDir}:${process.env.PATH}`,
+          PIN_TEST_ARGV: argvLog,
+          NO_COLOR: '1',
+        },
+      })
+      expect(result.status).toBe(0)
+      const calls = readFileSync(argvLog, 'utf8')
+        .split('\n')
+        .filter(Boolean)
+        .map((l) => JSON.parse(l))
+      expect(calls.length).toBe(1)
+      expect(calls[0][1]).toBe(`jscpd@${JSCPD_VERSION}`)
+      expect(calls[0][1]).toMatch(/^jscpd@\d+\.\d+\.\d+$/)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 
 describe('jscpd-ratchet.mjs classification helpers (#4023, in-process)', () => {
