@@ -33,14 +33,20 @@
  *      mode - the step must fail loudly, not silently count the alert
  *      workflow's runs (the exact misconfiguration that would defeat
  *      #4135's purpose);
- *   8. a malformed WINDOW_HOURS fails fast instead of widening or
+ *   8. a PATROL_FILE value that disagrees with the lib-pinned
+ *      PATROL_WORKFLOW_FILE fails loudly in BOTH modes - the watched
+ *      file is pinned in scripts/lib/patrol-canary.mjs, so a step
+ *      configured for a renamed patrol file must not silently count
+ *      (or render text about) the pinned constant's runs (the PR
+ *      #4136 review's rename-divergence finding);
+ *   9. a malformed WINDOW_HOURS fails fast instead of widening or
  *      narrowing the window;
- *   9. patrol-canary-body renders the lib's single-line alarm body
+ *   10. patrol-canary-body renders the lib's single-line alarm body
  *      through the CLI env contract (PATROL_FILE / GITHUB_SERVER_URL /
  *      GITHUB_RUN_ID);
- *   10. patrol-canary-body fails fast on each of its four required
+ *   11. patrol-canary-body fails fast on each of its four required
  *      env vars;
- *   11. the unknown-mode message lists both new modes.
+ *   12. the unknown-mode message lists both new modes.
  */
 import { describe, it, expect } from 'vitest'
 import { spawnSync } from 'node:child_process'
@@ -180,6 +186,24 @@ describe('workflow-failure-notify.mjs patrol-canary-run-count CLI', () => {
     expect(result.stderr).toContain('missing required env var PATROL_FILE')
   })
 
+  it('exits 1 when PATROL_FILE disagrees with the lib-pinned watched workflow: no silent count of the pinned constant', () => {
+    // The rename-divergence guard (PR #4136 review): the watched file
+    // is pinned in the lib half, so a step configured for a renamed
+    // patrol file must fail loudly instead of answering the pinned
+    // constant's question.
+    const stub = stubGh('1\n', 0, 'renamed')
+    const result = runScript('patrol-canary-run-count', {
+      ...COUNT_ENV,
+      PATROL_FILE: 'renamed-patrol.yml',
+      GH: stub.gh,
+    })
+    expect(result.status).toBe(1)
+    expect(result.stdout).toBe('')
+    expect(result.stderr).toContain(
+      "PATROL_FILE 'renamed-patrol.yml' does not match the watched workflow 'startup-failure-patrol.yml'",
+    )
+  })
+
   it('exits 1 on a malformed WINDOW_HOURS rather than widening the window', () => {
     const result = runScript('patrol-canary-run-count', {
       ...COUNT_ENV,
@@ -218,6 +242,22 @@ describe('workflow-failure-notify.mjs patrol-canary-body CLI', () => {
     const result = runScript('patrol-canary-body', BODY_ENV)
     expect(result.status).toBe(0)
     expect(result.stdout).not.toContain('workflow_run')
+  })
+
+  it('exits 1 when PATROL_FILE disagrees with the lib-pinned watched workflow (body mode)', () => {
+    // The same rename-divergence guard the count mode carries: the
+    // rendered body names the lib-pinned file, so a disagreeing env
+    // value must fail loudly rather than render text about a file
+    // the configuration did not name.
+    const result = runScript('patrol-canary-body', {
+      ...BODY_ENV,
+      PATROL_FILE: 'renamed-patrol.yml',
+    })
+    expect(result.status).toBe(1)
+    expect(result.stdout).toBe('')
+    expect(result.stderr).toContain(
+      "PATROL_FILE 'renamed-patrol.yml' does not match the watched workflow 'startup-failure-patrol.yml'",
+    )
   })
 
   it('fails fast on each missing required env var', () => {

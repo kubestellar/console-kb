@@ -1656,10 +1656,11 @@ Notes for the applier:
   with the window stated server-side and `.total_count` as the count,
   so a window holding more runs than any client page still counts
   exactly; a failed query exits 1 with no count line (a dead query
-  must never read as a clean window); and `PATROL_FILE`, not
-  `ALERT_FILE`, is the required variable, so a step that sets the
-  alert's variable fails loudly instead of silently counting the
-  alert's runs (the exact one-workflow-short hole #4135 filed).
+  must never read as a clean window); and `PATROL_FILE` - which must
+  equal the lib-pinned watched workflow, not `ALERT_FILE` - is the
+  required variable, so a step that sets the alert's variable or any
+  renamed file fails loudly instead of silently counting the wrong
+  workflow's runs (the exact one-workflow-short hole #4135 filed).
 - After this lands, update the "alerting workflow's own silent failure"
   bullet above (the tested-half note) and the corresponding
   `docs/slo.md` paragraph in the same change: both must flip from
@@ -2163,11 +2164,16 @@ write` for the alarm, `contents: read` for the script checkout):
 
 Notes for the applier:
 
-- `PATROL_FILE` is the mode's required variable; setting `ALERT_FILE`
-  instead fails the step loudly (the tested mode refuses the
-  substitution), which is the guard against the one misconfiguration
-  that would defeat the step's purpose: silently counting the alert's
-  runs and reporting a healthy patrol while the patrol is dead.
+- `PATROL_FILE` is the mode's required variable, and its value must
+  equal the lib-pinned watched workflow
+  (`PATROL_WORKFLOW_FILE` in `scripts/lib/patrol-canary.mjs`):
+  setting `ALERT_FILE` instead fails the step loudly (the tested
+  mode refuses the substitution), and so does any other value - the
+  guard against the two misconfigurations that would defeat the
+  step's purpose: silently counting the alert's runs, and silently
+  counting the pinned constant's runs after a rename (the PR #4136
+  review's rename-divergence finding; update the pin and the step
+  together when the patrol file is renamed).
 - The dedup title `Workflow failure: Startup Failure Patrol` reuses
   the alert's own `Workflow failure: <name>` shape with the patrol's
   workflow name, so the dead-patrol alarm and a failing-patrol alarm

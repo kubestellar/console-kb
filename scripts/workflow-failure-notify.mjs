@@ -57,10 +57,13 @@
  * for the gap: the patrol is the only detector for the burst class, and
  * its never-runs mode is invisible to every layer this repository has):
  *   REPOSITORY      - e.g. "kubestellar/console-kb"
- *   PATROL_FILE     - e.g. "startup-failure-patrol.yml" (the patrol
- *                     file, NOT the alert file: setting ALERT_FILE
+ *   PATROL_FILE     - must equal the lib-pinned watched workflow
+ *                     "startup-failure-patrol.yml" (setting ALERT_FILE
  *                     instead fails fast rather than silently counting
- *                     the alert workflow's runs)
+ *                     the alert workflow's runs, and any other value
+ *                     fails fast too: the watched file is pinned in
+ *                     scripts/lib/patrol-canary.mjs, so a renamed
+ *                     patrol cannot be silently miscounted)
  * patrol-canary-run-count optional:
  *   GH              - override the gh binary (used by tests)
  *   WINDOW_HOURS    - lookback window in hours (default 24)
@@ -75,7 +78,10 @@
  * patrol-canary-body also requires:
  *   GITHUB_SERVER_URL - e.g. "https://github.com"
  *   GITHUB_RUN_ID     - the canary's own run id
- *   PATROL_FILE       - the watched workflow file, rendered into the body
+ *   PATROL_FILE       - the watched workflow file; must equal the
+ *                       lib-pinned PATROL_WORKFLOW_FILE (same rule the
+ *                       count mode carries), so the body cannot name a
+ *                       file the pin disagrees with
  * patrol-canary-body prints the single-line alarm body used when the
  * patrol itself has not run in the window (the failure-mode wording
  * names the schedule-trigger modes a patrol dies of, not the alert's
@@ -101,6 +107,7 @@ import {
 import {
   buildPatrolRunsUrl,
   renderPatrolCanaryBody,
+  PATROL_WORKFLOW_FILE,
 } from './lib/patrol-canary.mjs'
 
 const log = createLogger('workflow-failure-notify')
@@ -261,6 +268,20 @@ export function main(mode, env = process.env) {
       // counting the alert workflow's runs (the exact misconfiguration
       // that would defeat this canary's purpose, #4135).
       const patrolFile = requireEnv('PATROL_FILE', env)
+      // The watched file is pinned in the lib half
+      // (PATROL_WORKFLOW_FILE, the one file the canary must never
+      // silently drift away from); the env var's value must agree
+      // with it or the step fails loudly. Without this check a
+      // step configured for a renamed patrol file would count the
+      // pinned constant's runs instead - answering a different
+      // question than the configuration asked (the PR #4136
+      // review's rename-divergence finding).
+      if (patrolFile !== PATROL_WORKFLOW_FILE) {
+        process.stderr.write(
+          `workflow-failure-notify.mjs: PATROL_FILE '${patrolFile}' does not match the watched workflow '${PATROL_WORKFLOW_FILE}' (the watched file is pinned in scripts/lib/patrol-canary.mjs; update the pin and this step together)\n`,
+        )
+        process.exit(1)
+      }
       const windowHours = canaryWindowHours(env)
       const ghBin = env.GH || 'gh'
       const sinceIso = windowCutoffIso(windowHours)
@@ -302,6 +323,16 @@ export function main(mode, env = process.env) {
     case 'patrol-canary-body': {
       const repository = requireEnv('REPOSITORY', env)
       const patrolFile = requireEnv('PATROL_FILE', env)
+      // The same pin the count mode carries: the body names the
+      // lib-pinned PATROL_WORKFLOW_FILE, so a disagreeing env value
+      // must fail loudly rather than render text about a file the
+      // configuration did not name.
+      if (patrolFile !== PATROL_WORKFLOW_FILE) {
+        process.stderr.write(
+          `workflow-failure-notify.mjs: PATROL_FILE '${patrolFile}' does not match the watched workflow '${PATROL_WORKFLOW_FILE}' (the watched file is pinned in scripts/lib/patrol-canary.mjs; update the pin and this step together)\n`,
+        )
+        process.exit(1)
+      }
       const githubServerUrl = requireEnv('GITHUB_SERVER_URL', env)
       const canaryRunId = requireEnv('GITHUB_RUN_ID', env)
       process.stdout.write(
