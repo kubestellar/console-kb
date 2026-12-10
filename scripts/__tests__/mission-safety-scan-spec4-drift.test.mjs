@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
  *
  * Drift guards for Prevention spec 4 (`mission-safety-scan.yml`
  * `startup_failure` arm, from #3774) in
- * runbooks/incident-response-scheduled-workflow-failure.md — issue
+ * runbooks/incident-response-scheduled-workflow-failure/ (split #4145) — issue
  * #4070.
  *
  * Spec 4 was written before the 2026-12-04 verification (in #3980's
@@ -49,10 +49,10 @@ import { fileURLToPath } from 'node:url'
  */
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = join(__dirname, '..', '..')
-const RUNBOOK = join(
+const RUNBOOK_DIR = join(
   REPO_ROOT,
   'runbooks',
-  'incident-response-scheduled-workflow-failure.md',
+  'incident-response-scheduled-workflow-failure',
 )
 const SLO = join(REPO_ROOT, 'docs', 'slo.md')
 const ALERT_WORKFLOW = join(
@@ -82,7 +82,14 @@ function spec4WatchList(spec4Text) {
 }
 
 describe('mission-safety-scan spec 4 (runbook) drift guards', () => {
-  const runbook = readFileSync(RUNBOOK, 'utf8')
+  const runbook = [
+    'scope-and-incident-classes.md',
+    'push-triggered-incident-class.md',
+    'detection-and-response.md',
+    'prevention-specs.md',
+  ]
+    .map((part) => readFileSync(join(RUNBOOK_DIR, part), 'utf8'))
+    .join('\n')
   const slo = readFileSync(SLO, 'utf8')
   const watched = alertWatchList()
 

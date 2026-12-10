@@ -43,10 +43,10 @@ import { fileURLToPath } from 'node:url'
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = join(__dirname, '..', '..')
 const WORKFLOWS_DIR = join(REPO_ROOT, '.github', 'workflows')
-const RUNBOOK = join(
+const RUNBOOK_DIR = join(
   REPO_ROOT,
   'runbooks',
-  'incident-response-scheduled-workflow-failure.md',
+  'incident-response-scheduled-workflow-failure',
 )
 const SLO = join(REPO_ROOT, 'docs', 'slo.md')
 const WORKFLOW = join(
@@ -68,7 +68,14 @@ function workflowsInvokeTierBody() {
 }
 
 describe('mission-freshness-audit tier-growth filing-step spec home (runbook spec 6) drift guards', () => {
-  const runbook = readFileSync(RUNBOOK, 'utf8')
+  const runbook = [
+    'scope-and-incident-classes.md',
+    'push-triggered-incident-class.md',
+    'detection-and-response.md',
+    'prevention-specs.md',
+  ]
+    .map((part) => readFileSync(join(RUNBOOK_DIR, part), 'utf8'))
+    .join('\n')
   const slo = readFileSync(SLO, 'utf8')
   const wired = workflowsInvokeTierBody()
 

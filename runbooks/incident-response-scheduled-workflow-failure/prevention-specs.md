@@ -1,0 +1,1108 @@
+# Incident Response: Scheduled/Publish Workflow Job Failure — part 4
+
+<!-- Part 4 of the split runbook (#4145): Prevention (specs tracked, not implemented by this runbook). Index: ./README.md -->
+
+## Prevention (specs tracked, not implemented by this runbook)
+
+Several detection gaps above have fully specified fixes that live under
+`.github/workflows/**`. Each was originally filed in an issue whose
+docs-only companion PR closed it, which orphaned the spec inside a
+closed issue; this section is the durable in-repo home for those
+specs, so a workflows-capable lane (label `hive/workflows-lane`) or a
+maintainer can apply them mechanically without archaeology. Each spec
+names its origin issue for the full rationale and evidence.
+
+### Spec 1: hourly Actions-API `startup_failure` patrol (from #3980)
+
+**Landed 2026-12-07** (the workflow-file half of #4048's split, applied
+by a workflows-capable lane): `.github/workflows/startup-failure-patrol.yml`
+exists and wires the tested `list-runs`/`patrol-body` modes of
+`scripts/startup-failure-patrol.mjs` exactly as the spec's shape
+prescribes - the one deliberate deviation is the cadence: daily at
+08:13 UTC on the script's 26-hour lookback rather than hourly, matching
+the sibling repos' landed patrols (kubestellar/homebrew-tap,
+kubestellar/console-marketplace, kubestellar/kubestellar-mcp) instead
+of this spec's earlier hourly proposal; a 26-hour window on a daily
+cadence still never misses a burst that straddles two patrol runs. The
+prose and YAML that follow describe the pre-landing spec and are kept
+as the record of what this spec closed and why the patrol is shaped
+the way it is.
+
+**Feedback loop into the alert, verified 2026-12-07**: the alert
+workflow's watch list (`scheduled-workflow-failure-issue.yml`, added to
+by #4068 in the same landing) now names "Startup Failure Patrol" and
+"Alert Workflow Canary", but its job gate is
+`(failure AND (schedule OR name == 'Build Mission Index' OR (push AND
+Fuzzing/Scripts Tests))) OR startup_failure`. Patrol and canary runs
+are `schedule`/`workflow_dispatch`-event runs whose conclusions are
+`success` or `failure`, so a healthy patrol never trips the gate (the
+gate skips `success`) and a `failure` of either pages through the
+`failure AND schedule` arm - the wiring is correct. Recording this
+here because a patrol that never trips the alert is not evidence of
+non-coverage: the only signals the alert can carry for these two
+workflows are their own `failure` conclusions, and a patrol that
+finds nothing (clean window) or finds bursts (its job) both exit 0.
+A dead patrol is caught by the alert canary's
+`Check startup-failure patrol ran in last 24h` step (spec 10 below,
+landed from #4135): the canary job now also counts the PATROL's own
+runs through the tested `patrol-canary-run-count` mode and alarms on
+a zero-run window, so a patrol that silently stops being scheduled
+files the same `Workflow failure: Startup Failure Patrol` tracker a
+failing patrol run already files (previously only the manual history
+check below detected it - the same liveness hole the canary closed
+for the alert itself, one workflow short).
+
+Before the patrol landed, the only reliable detection surface for
+`startup_failure` was querying
+the Actions API on a schedule. Add `.github/workflows/startup-failure-patrol.yml`:
+
+```yaml
+name: Startup Failure Patrol
+
+# The scheduled-workflow-failure-issue.yml alert cannot see startup_failure
+# runs: GitHub does not start a workflow_run-triggered run for a source run
+# that failed at startup, so its startup_failure arm (added in #3972,
+# verified unreachable 2026-12-04) never fires. This patrol queries the
+# Actions API directly, where startup_failure conclusions ARE visible.
+
+on:
+  schedule:
+    - cron: '23 * * * *'  # hourly; bursts last minutes, an hour of lag is fine
+  workflow_dispatch: {}
+
+permissions: read-all
+
+jobs:
+  patrol:
+    permissions:
+      contents: read
+      issues: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+      - name: Install scripts dependencies
+        working-directory: scripts
+        run: npm ci
+      - name: Detect startup_failure runs in the last 2 hours
+        id: detect
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          SINCE=$(date -u -d '2 hours ago' +%Y-%m-%dT%H:%M:%SZ)
+          FOUND=$(gh run list --repo "$REPOSITORY" --limit 100 \
+            --json conclusion,createdAt,workflowName,databaseId,headBranch \
+            --jq --arg since "$SINCE" '
+            [.[] | select(.conclusion == "startup_failure" and .createdAt >= $since)] | length')
+          echo "count=${FOUND}" >> "$GITHUB_OUTPUT"
+          gh run list --repo "$REPOSITORY" --limit 100 \
+            --json conclusion,createdAt,workflowName,databaseId,headBranch \
+            --jq --arg since "$SINCE" '
+            [.[] | select(.conclusion == "startup_failure" and .createdAt >= $since)] | .[] |
+            "\(.workflowName) run \(.databaseId) on \(.headBranch) at \(.createdAt)"' \
+            > startup-failures.txt || true
+          cat startup-failures.txt
+      - name: Check for existing open tracking issue
+        if: steps.detect.outputs.count != '0'
+        id: check
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          EXISTING=$(gh issue list --repo "$REPOSITORY" --state open \
+            --label workflow-failure \
+            --search 'in:title "startup_failure burst detected"' \
+            --json number --jq 'length')
+          echo "exists=$([[ -n "$EXISTING" && "$EXISTING" != "0" ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+      - name: Open or comment on the tracking issue
+        if: steps.detect.outputs.count != '0' && steps.check.outputs.exists == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          gh label create "workflow-failure" --repo "$REPOSITORY" \
+            --description "Automated: scheduled workflow failed" \
+            --color "d93f0b" 2>/dev/null || true
+          {
+            echo "## startup_failure burst detected"
+            echo
+            echo "The hourly Startup Failure Patrol found \`startup_failure\` runs in the last 2 hours:"
+            echo
+            echo '```'
+            cat startup-failures.txt
+            echo '```'
+            echo
+            echo "Triage per the runbook's \"Incident class: correlated \`startup_failure\` bursts\" section:"
+            echo "https://github.com/kubestellar/console-kb/blob/master/runbooks/incident-response-scheduled-workflow-failure.md"
+            echo
+            echo "Do not close until the affected workflows run clean. Auto-filed issues keep the"
+            echo "\`lifecycle/frozen\` label convention; a human should add it if stale.yml is a concern."
+          } > issue-body.md
+          gh issue create --repo "$REPOSITORY" \
+            --title "startup_failure burst detected (hourly patrol)" \
+            --label workflow-failure --label kind/bug \
+            --body-file issue-body.md
+      - name: Comment on the existing tracking issue
+        if: steps.detect.outputs.count != '0' && steps.check.outputs.exists == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          NUMBER=$(gh issue list --repo "$REPOSITORY" --state open \
+            --label workflow-failure \
+            --search 'in:title "startup_failure burst detected"' \
+            --json number --jq '.[0].number')
+          {
+            echo "**Still failing** - patrol found \`startup_failure\` runs in the last 2 hours:"
+            echo
+            echo '```'
+            cat startup-failures.txt
+            echo '```'
+          } > comment-body.md
+          gh issue comment "$NUMBER" --repo "$REPOSITORY" --body-file comment-body.md
+```
+
+Notes on the shape (from #3980's folded finding):
+
+- The 2-hour lookback on an hourly cadence tolerates one missed patrol
+  run (each burst is seen twice).
+- Dedup is by issue title search, the same convention the existing
+  alert uses.
+- `lifecycle/frozen` should be applied to auto-filed issues so
+  `stale.yml` cannot auto-close them mid-burst; add
+  `--label lifecycle/frozen` to the create, after ensuring the label
+  exists, if exact parity with the existing alert is preferred.
+- After this lands, update this runbook's "not covered" claims and
+  `scripts/__tests__/pr-target-startup-failure-doc-drift.test.mjs` in
+  the same change (the test's header says exactly this).
+- Optional cleanup in the same change: the now-proven-dead
+  `startup_failure` arm and the four `pull_request_target` names on
+  the watch list of `scheduled-workflow-failure-issue.yml` can be
+  removed (nothing can fire them), or left with a comment pointing at
+  this section.
+
+### Spec 2: `Fuzzing`/`Scripts Tests` push-failure watch (from #3980, extended by #4001)
+
+**Landed 2026-12-05** (the workflow-file half of #4030, applied by a
+workflows-capable lane): `scheduled-workflow-failure-issue.yml` now names
+`Scripts Tests` in its watch list and its failure arm carries the
+event-scoped push arm below, verbatim. The prose that follows describes
+the pre-landing gap and is kept as the record of what this spec closed
+and why the arm is shaped the way it is; the applier notes remain the
+triage guidance for a firing.
+
+Before the arm landed, `Fuzzing` and `Scripts Tests` failures on
+`master` push runs raised no
+`workflow-failure` issue: `Scripts Tests` was missing from the alert's
+watch list entirely, and the gate fired only on
+`event == 'schedule'` or the name-based `Build Mission Index` case, while
+both workflows run `on: push` to `master` with no `paths:` filter. The
+original #3980 finding observed this for `Scripts Tests` during the
+2026-12-04 morning red window; the 2026-12-04 19:38Z instance (Fuzzing
+run 47410367160 and Scripts Tests run 47410367167 on merge `9005acb`,
+both failing the orphan-index invariant, both silent) plus the
+incident-class section above confirm it for `Fuzzing` too, with
+seventeen verified silent push failures since 2026-11-08 across three
+causes (eleven cause-A race runs through 2026-12-04, then the four
+cause-B coverage-threshold runs of 2026-12-05, which are NOT
+self-limited to the race class: the coverage-threshold cause recurs
+whenever a merge lowers the aggregate ratio below the floor, and the
+2026-12-05 instance reached `master` precisely because the alert could
+not see it; plus the two cause-C ledger-drift runs at 2026-12-05T00:42Z,
+which likewise recur whenever a merge moves a ledgered exec site that the
+merging branch's checks predated). Two edits in
+`.github/workflows/scheduled-workflow-failure-issue.yml`:
+
+Edit 1 - add `Scripts Tests` to the watch list (after `"Fuzzing"`;
+`Fuzzing` is already listed):
+
+```yaml
+      - "Fuzzing"
+      - "Scripts Tests"
+      - "Build Mission Index"
+```
+
+Edit 2 - extend the job gate so push-triggered failures of the two test
+workflows on master also fire, without changing what fires on
+`pull_request` (routine PR-rejection noise stays excluded; the original
+#3980 text used a bare `name == 'Scripts Tests'` arm and flagged the
+pull_request noise as an open consideration - the event-scoped shape
+below resolves it, and adds `Fuzzing`'s push arm alongside):
+
+```yaml
+    if: >-
+      (github.event.workflow_run.conclusion == 'failure' &&
+       (github.event.workflow_run.event == 'schedule' ||
+        github.event.workflow_run.name == 'Build Mission Index' ||
+        (github.event.workflow_run.event == 'push' &&
+         (github.event.workflow_run.name == 'Fuzzing' ||
+          github.event.workflow_run.name == 'Scripts Tests')))) ||
+      github.event.workflow_run.conclusion == 'startup_failure'
+```
+
+Considerations for the applier:
+
+- The dominant historical noise source for this arm is the merge-race
+  red flash documented in the incident-class section above (cause A), and
+  that false-red is fixed by `runbook-catalog-invariants.test.mjs`'s race
+  discriminator (see the incident section's "Fixed" paragraph). With
+  that fix in, a push `Fuzzing`/`Scripts Tests` failure means a real
+  suite regression, so alerting on it is the point. If this spec is
+  applied BEFORE the invariants fix, expect one issue (or one commented
+  issue, via the dedup-by-open-issue check) per mission merge.
+- Cause B (the 2026-12-05 coverage-threshold instances) is not noise and
+  is not fixed by the race discriminator: those failures are the gate
+  correctly detecting a coverage regression that reached master only
+  because nothing alerted. When this arm fires on a cause-B run, the
+  follow-up is coverage restoration or threshold re-baselining, per the
+  incident-class section's mitigation steps.
+- `workflow-failure-notify.mjs`'s dedup keys on
+  `Workflow failure: <name>`, so a persistent red state comments on one
+  issue rather than filing one per run, same as the schedule arm today.
+
+### Spec 3: `search-state.json` push-retry exhaustion guard (from #3785)
+
+`cncf-mission-gen.yml`'s "Commit search state" step retries the push
+up to 3 times but never checks whether any attempt succeeded: on
+exhaustion the loop ends with exit 0 and the run reports success, so
+the alert never fires and the next run re-scans against stale dedup
+state. Replace the retry-loop body (inside the "Commit search state"
+step) with:
+
+```bash
+            # Retry loop handles concurrent push conflicts from parallel batch runs
+            PUSHED=false
+            MAX_RETRIES=3
+            for attempt in $(seq 1 $MAX_RETRIES); do
+              git fetch origin master
+              git rebase origin/master || {
+                echo "Rebase failed on attempt $attempt, aborting and retrying..."
+                git rebase --abort || true
+                sleep 2
+                continue
+              }
+              git stash pop || true
+              git add search-state.json
+              git diff --cached --quiet && { echo "No changes after rebase"; PUSHED=true; break; }
+              git commit -s -m "🌱 Update CNCF mission search state ($(date +%Y-%m-%d))" || true
+              if git push origin master; then
+                echo "Search state pushed (attempt $attempt)"
+                PUSHED=true
+                break
+              fi
+              echo "Push failed (attempt $attempt/$MAX_RETRIES), retrying..."
+              # Undo the commit so next iteration can retry after fetching
+              git reset --soft HEAD~1 2>/dev/null || true
+              git stash
+              sleep 2
+            done
+            if [ "$PUSHED" != "true" ]; then
+              echo "::error::search-state.json push exhausted $MAX_RETRIES retries without landing on master - failing the job so the existing scheduled-workflow failure alert fires instead of reporting a silent success"
+              echo "⚠️ search-state.json push failed after $MAX_RETRIES retries; dedup state on master is now stale" >> "$GITHUB_STEP_SUMMARY"
+              exit 1
+            fi
+          fi
+```
+
+The `PUSHED` flag is set `true` on the two success paths ("no changes
+after rebase" and "push succeeded"); exhaustion fails the step with an
+`::error::` annotation and a step-summary warning, letting the
+existing alert do its job.
+
+### Spec 4: `mission-safety-scan.yml` `startup_failure` arm (from #3774)
+
+**The arm half of this spec is superseded by spec 1 (the patrol,
+landed 2026-12-07) and must not be applied.** The spec was written
+before the 2026-12-04 verification
+(#3980's window, against #3972's identical arm) that GitHub never
+dispatches a `workflow_run`-triggered run for a source run that failed
+at startup: the arm's condition below is never evaluated against a
+`startup_failure` payload, so adding it lands dead logic while reading
+as coverage. #3972's arm — merged, verified 2026-12-04 producing 81
+alert runs, all skipped, against 22 `startup_failure` completions and
+zero issues — is still present in the live gate as inert text (its
+removal is noted in the caveat below). The working `startup_failure`
+detector is the patrol (spec 1, landed 2026-12-07), which queries the
+Actions API where the conclusion is visible. The spec is kept as the
+record of the gap and of why this gate cannot be covered the way the
+scheduled fleet is.
+
+The gap itself is unchanged and real: `mission-safety-scan.yml` runs
+`on: pull_request` only, so neither the `event == 'schedule'` arm nor
+the `build-index.yml`-style name special case covers it, and gating it
+on plain `conclusion == 'failure'` would wrongly alert on every routine
+content rejection (its three `failure` runs in the last 100 — 47266287714,
+47266712621, 47267217533, all 2026-12-04 — are genuine scan rejections
+of bad mission content, each "Install mission has no actual install
+commands" or a curl-to-shell warning, the expected and frequent shape).
+The correct discriminator for this gate is GitHub's distinct
+`conclusion == 'startup_failure'` value — but no `workflow_run`-triggered
+arm can see it (the verification above), and the landed patrol scopes to
+`pull_request_target` runs only (`PATROL_EVENT` in
+`scripts/lib/startup-failure-patrol.mjs` is `'pull_request_target'`;
+widening it to include `pull_request` events would pull every
+`startup_failure` of every PR gate into the burst tracker and needs its
+own scope decision plus a workflows-capable lane for the workflow half).
+`mission-safety-scan.yml` startup failures therefore remain
+manually detected via this runbook's Detection section (the fallback
+history-check loop includes it) until the owner either extends the
+patrol's scope or records an acceptance of the manual detection for
+this one PR-only gate.
+
+What is still live from the original spec is its watch-list addition:
+`"Mission Safety Scan"` on `scheduled-workflow-failure-issue.yml`'s
+`on.workflow_run.workflows` list is harmless and forward-compatible
+(it does not affect the `failure` arms' scoping; a plain `failure` of
+this workflow stays excluded by the gate's event/name arms). The block
+below is the **current** live list plus that entry — splicing it must
+not drop the six entries added since the spec was written (`Scripts
+Tests`, `Mission Freshness Audit`, `Startup Failure Patrol`, `Alert
+Workflow Canary`, and the four `pull_request_target` names from #3972's
+arm; `scheduled-fleet-inventory-drift.test.mjs` fails the build if any
+scheduled workflow leaves the list):
+
+```yaml
+    workflows:
+      - "CodeQL Security Analysis"
+      - "OpenSSF Scorecard"
+      - "Stale Issues"
+      - "Generate CNCF Install Missions"
+      - "Generate CNCF Missions"
+      - "Generate Platform Install Missions"
+      - "Scan Mission Files"
+      - "Validate Mission Schema"
+      - "Fuzzing"
+      - "Scripts Tests"
+      - "Build Mission Index"
+      - "Mission Freshness Audit"
+      - "Startup Failure Patrol"
+      - "Alert Workflow Canary"
+      - "PR Verifier"
+      - "Greetings"
+      - "AI Fix with Copilot"
+      - "Copilot PR Automation"
+      - "Mission Safety Scan"
+```
+
+The original edit-2 arm text, kept as the record of what was proposed
+and why it is dead (do not apply; see the supersession note above):
+
+```yaml
+    if: >-
+      (github.event.workflow_run.conclusion == 'failure' &&
+       (github.event.workflow_run.event == 'schedule' ||
+        github.event.workflow_run.name == 'Build Mission Index')) ||
+      (github.event.workflow_run.name == 'Mission Safety Scan' &&
+       github.event.workflow_run.conclusion == 'startup_failure')
+```
+
+No other changes needed for the watch-list addition: the existing
+`workflow-failure-notify.mjs` comment/issue rendering, dedup-by-open-issue
+check, and `workflow-failure,kind/bug,lifecycle/frozen` labeling all
+work unchanged.
+
+**Caveat for the applier:** spec 1 supersedes every `startup_failure`
+arm in this section — GitHub never dispatches a `workflow_run` run for
+a `startup_failure` source (verified 2026-12-04, #3980), so those arms
+are dead logic the same way #3972's was. Apply the patrol (spec 1) as
+the primary detector; treat any arm addition here as harmless but
+inert unless GitHub's behavior changes, and prefer the name/watch-list
+additions (which do work for `failure` conclusions) over arm text.
+Spec 4 states its own supersession above; #3972's arm remains in the
+live gate as inert text (removing it needs a workflows-capable lane;
+when one next edits the gate, drop it in the same change).
+
+### Spec 5: daily liveness canary for the alert workflow itself (from the "alerting workflow's own silent failure" bullet)
+
+**Landed 2026-12-07** (the workflow-file half of the tested script half
+#4048's siblings landed, applied by a workflows-capable lane):
+`.github/workflows/alert-canary.yml` exists and follows the shape below
+verbatim - daily 06:30 UTC, `canary-run-count` window guard, dedup by
+the alert's own title shape, `canary-body` for the alarm text, exit 1
+when the alert looks dead. The prose and YAML that follow describe the
+pre-landing spec and are kept as the record of what this spec closed.
+
+Before the canary landed, the alert workflow
+(`scheduled-workflow-failure-issue.yml`, "Open Issue
+on Scheduled Workflow Failure") was the only automated detector for a
+job-level `failure` of every workflow in the Scope table above, with its
+own never-runs mode invisible to every layer this repository had: a
+`workflow_run`-triggered arm only fires when a source run completes, so
+zero source runs means zero signal, forever. Both sibling repositories
+already run this canary (kubestellar/homebrew-tap
+`.github/workflows/alert-canary.yml`, kubestellar/kubestellar-mcp
+`.github/workflows/alert-canary.yml`); the shape below is this
+repository's port of it, on the tested modes that have already landed
+in `scripts/workflow-failure-notify.mjs` (`canary-run-count`,
+`canary-body`; pure helpers in `scripts/lib/alert-canary.mjs`).
+
+Add `.github/workflows/alert-canary.yml`:
+
+```yaml
+# Canary for scheduled-workflow-failure-issue.yml. That workflow cannot
+# safely watch itself (self-listing in workflow_run.workflows
+# re-triggers on every completion, including its own skipped runs), so
+# this independently scheduled workflow checks it has run at all
+# recently. The alert triggers on every workflow_run completion, and
+# its runs are overwhelmingly `skipped` (the if: gate rejects the vast
+# majority of source completions), so ANY run in the window - whatever
+# its conclusion - proves the trigger is alive; zero means it stopped
+# firing (disabled, broken trigger list, watch-list/`name:` mismatch).
+name: Alert Workflow Canary
+
+on:
+  schedule:
+    - cron: '30 6 * * *'
+  workflow_dispatch:
+
+permissions: read-all  # default read; writes scoped to job below
+
+jobs:
+  canary:
+    permissions:
+      actions: read   # needed: list the alert workflow's runs
+      issues: write   # needed: comment on / open the liveness issue
+      contents: read  # needed: checkout for the notify script
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check alert workflow ran in last 24h
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+        # Count query delegated to the regression-tested canary-run-count
+        # mode of scripts/workflow-failure-notify.mjs
+        # (scripts/__tests__/workflow-failure-notify-canary-cli.test.mjs):
+        # queries `gh run list` scoped to scheduled-workflow-failure-issue.yml
+        # with a server-side length projection, prints one run_count=<N>
+        # line, and exits 1 on a failed query - so a dead query reds this
+        # job instead of leaving COUNT empty for the `-gt 0` guard below
+        # (the empty-string false-alarm path an inline query would take).
+        run: |
+          COUNT=$(node scripts/workflow-failure-notify.mjs canary-run-count)
+          COUNT=${COUNT#run_count=}
+          echo "Alert workflow runs in the last 24h: $COUNT"
+          if [ "$COUNT" -gt 0 ]; then
+            exit 0
+          fi
+
+          # Dedup + body rendering: the same check-existing-issue shape the
+          # alert workflow itself uses (gh issue list --state open --label
+          # workflow-failure --search in:title), then the tested canary-body
+          # mode for the alarm text.
+          WORKFLOW_NAME="Open Issue on Scheduled Workflow Failure"
+          TITLE="Workflow failure: $WORKFLOW_NAME"
+          export WORKFLOW_NAME
+          EXISTING=$(gh issue list --repo "$REPOSITORY" --state open \
+            --label workflow-failure \
+            --search "in:title \"$TITLE\"" \
+            --json number,title \
+            --jq "[.[] | select(.title == \"$TITLE\")] | .[0].number // empty")
+          BODY=$(node scripts/workflow-failure-notify.mjs canary-body)
+          if [ -n "$EXISTING" ]; then
+            gh issue comment "$EXISTING" --repo "$REPOSITORY" --body "$BODY"
+          else
+            gh label create workflow-failure --repo "$REPOSITORY" \
+              --description "Automated: scheduled workflow failed" \
+              --color d93f0b 2>/dev/null || true
+            gh issue create --repo "$REPOSITORY" --title "$TITLE" \
+              --label "workflow-failure,kind/bug,lifecycle/frozen" --body "$BODY"
+          fi
+          exit 1
+```
+
+Notes for the applier:
+
+- The dedup title `Workflow failure: Open Issue on Scheduled Workflow
+  Failure` reuses the alert's own `Workflow failure: <name>` shape so
+  the liveness issue dedups against any existing tracker for the alert
+  workflow by the same title search the alert uses.
+- `GITHUB_SERVER_URL` and `GITHUB_RUN_ID` are default runner env vars;
+  `canary-body` reads them for the canary run link, so the step needs
+  only `REPOSITORY` set explicitly.
+- The count step's `gh run list` runs authenticated as the workflow's
+  own `GH_TOKEN`; the tested mode passes that binary through the `GH`
+  env override in tests and defaults to `gh` here.
+- The cron `30 6 * * *` is offset from the 06:00 UTC batch
+  (cncf-mission-gen, platform-install-gen, fuzz, codeql 05:30) so the
+  canary does not contend with the same-window runners; it also lands
+  after `stale.yml`'s midnight sweep.
+- **The patrol-liveness half this note deferred is now fully landed**
+  ([#4135](https://github.com/kubestellar/console-kb/issues/4135),
+  the port of kubestellar/homebrew-tap's #837 shape): the note below
+  said "keep it out of this spec until the patrol exists here", the
+  patrol landed 2026-12-07, and both the tested modes a
+  patrol-liveness step calls and the step itself
+  (alert-canary.yml's `Check startup-failure patrol ran in last 24h`,
+  spec 10 below) are landed -
+  `patrol-canary-run-count` / `patrol-canary-body` of
+  `scripts/workflow-failure-notify.mjs`, pure helpers in
+  `scripts/lib/patrol-canary.mjs`, pinned by
+  `scripts/__tests__/patrol-canary.test.mjs` and
+  `scripts/__tests__/workflow-failure-notify-patrol-canary-cli.test.mjs`.
+  The count query scopes to the patrol's own runs endpoint
+  (`repos/<repo>/actions/workflows/startup-failure-patrol.yml/runs`)
+  with the window stated server-side and `.total_count` as the count,
+  so a window holding more runs than any client page still counts
+  exactly; a failed query exits 1 with no count line (a dead query
+  must never read as a clean window); and `PATROL_FILE` - which must
+  equal the lib-pinned watched workflow, not `ALERT_FILE` - is the
+  required variable, so a step that sets the alert's variable or any
+  renamed file fails loudly instead of silently counting the wrong
+  workflow's runs (the exact one-workflow-short hole #4135 filed).
+- After this lands, update the "alerting workflow's own silent failure"
+  bullet above (the tested-half note) and the corresponding
+  `docs/slo.md` paragraph in the same change: both must flip from
+  "manual history check is the only detector" to naming the canary.
+
+### Spec 6: `mission-freshness-audit.yml` tier-growth issue-filing step (from #3975 step 3, via #4063)
+
+Not yet landed. The tested script half exists on `master`:
+`scripts/mission-freshness-audit.mjs`'s `tier-body` mode
+(`scripts/__tests__/mission-freshness-audit-tier-body.test.mjs`), which
+renders the per-tier tracking issue/comment body from the JSON report
+the audit workflow already writes (`--report-out /tmp/freshness.json`,
+uploaded as the `mission-freshness-report` artifact). No executed line
+of any workflow invokes the mode yet, so the audit's findings reach
+only the run's step summary and that artifact - places nothing is
+paged on. This spec is the durable in-repo home for the filing-step
+YAML: it was first carried inside issue #4063, which was closed one
+second after its script-half PR #4064 merged (the #4065
+closing-keyword drift class), and a closed issue is not a durable home
+for a spec. This section moves the spec beside the runbook's other
+specs so a workflows-capable lane can apply it mechanically without
+archaeology, the same recovery #4067 performed for specs 1 and 5 after
+#4065 documented the drift.
+
+Add one step to `.github/workflows/mission-freshness-audit.yml`, after
+the `Write freshness audit summary` step, and grant the job the
+permissions the step needs (`issues: write` alongside the job's
+existing `contents: read`; the file-level `permissions:` stays
+`contents: read`):
+
+```yaml
+      - name: File or comment the tier-growth issue
+        if: always() && steps.audit.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          AUDIT_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ ! -f /tmp/freshness.json ]; then
+            echo "no report artifact; skipping"
+            exit 0
+          fi
+          node scripts/mission-freshness-audit.mjs tier-body \
+            --report /tmp/freshness.json > tier-body.md
+          TITLE="Catalog freshness: broken=$(jq -r '.counts.broken' /tmp/freshness.json) stale-chart=$(jq -r '.counts["stale-chart"]' /tmp/freshness.json) unknown=$(jq -r '.counts.unknown' /tmp/freshness.json)"
+          EXISTING=$(gh issue list --repo "$REPOSITORY" --state open \
+            --search 'in:title "Catalog freshness:"' --json number,title \
+            | jq -r '.[] | select(.title | startswith("Catalog freshness:")) | .number' | head -n1)
+          if [ -n "$EXISTING" ]; then
+            gh issue comment "$EXISTING" --repo "$REPOSITORY" --body-file tier-body.md
+          else
+            gh issue create --repo "$REPOSITORY" \
+              --title "$TITLE" \
+              --label "kind/bug,lifecycle/frozen" \
+              --body-file tier-body.md
+          fi
+```
+
+Notes for the applier:
+
+- The step needs `steps.audit.outcome` to be readable, so the
+  `Run freshness audit` step must carry `id: audit`; it has none today.
+  The `if: always() &&` prefix keeps the step running even when a
+  later step (artifact upload, summary render) is skipped or fails,
+  while the `outcome == 'success'` guard prevents filing from a report
+  the audit never finished writing.
+- The `Run freshness audit` step sets `GITHUB_TOKEN` for the script's
+  authenticated `releases/latest` fallback, but not `REPOSITORY` or
+  `AUDIT_RUN_URL`; the filing step carries its own env block because
+  `tier-body` requires `REPOSITORY` (exit 1 without it, by design).
+- Dedup is by open-issue title prefix (`Catalog freshness:`), the same
+  title-anchored dedup the alert workflow (spec 2's alert) and the
+  patrol use, so weekly runs during growth comment one issue instead
+  of filing one per week. Consider posting a clean-window body when a
+  run reports all action tiers zero (the tap patrol's
+  `clean-window-body` is the reference shape) so the tracker gets its
+  all-clear instead of waiting forever.
+- The `lifecycle/frozen` label keeps `stale.yml` from auto-closing an
+  unresolved rot tracker (the tap learned this the hard way,
+  homebrew-tap#838).
+- `jq` is preinstalled on `ubuntu-latest`; the counts in the title
+  come from the same report the body renders, so they cannot disagree.
+- When this lands, the doc-drift suite added with the script half
+  flips in the same change: its wiring assertions detect the
+  `tier-body` invocation in any workflow file and require the
+  not-yet-wired wording in `docs/slo.md` to be dropped in the same PR
+  (`scripts/__tests__/mission-freshness-audit-tier-body-doc-drift.test.mjs`
+  and the tier-body arm of
+  `scripts/__tests__/workflow-half-tracker-drift.test.mjs` both carry
+  the flip in tests).
+
+### Spec 7: `scripts-tests.yml` pre-filled label-gate job (from #4055, via #4081)
+
+Not yet landed. The tested script half exists on `master`:
+`scripts/check-issue-labels.mjs` (PR #4056, issue #4055), the offline
+pre-filled-label gate ported from kubestellar/console#25368, with its
+allowlist (`.github/issue-labels-allowlist.txt`) and behavior suite
+(`scripts/__tests__/check-issue-labels.test.mjs`, including the real-tree
+arm that fails when any label site in the repository is unregistered).
+No executed line of any workflow invokes the gate yet; the interim
+enforcement is the real-tree arm running under `npm test` in the
+`scripts-tests.yml` test job, the same interim the exec-sites ledger
+used before its dedicated `exec-sites-ledger` job landed in that file.
+This spec is the durable in-repo home for the job YAML: it was first
+carried inside issue #4055, which was closed by its script-half PR
+#4056 (the #4065 closing-keyword drift class - the gate was the fourth
+split, landing one day before the convention that would have kept the
+tracker open), and a closed issue is not a durable home for a spec.
+This section is the recovery the convention demands, the same one
+#4067 performed for specs 1 and 5 and the tier-body filing step's
+spec 6. Tracked as #4081.
+
+Add one job to `.github/workflows/scripts-tests.yml`, beside the
+`exec-sites-ledger` job (the same file, the same trigger, the same
+zero-permission shape). The gate is fully offline - a filesystem scan
+plus a local `git remote get-url origin` read; no `GH_TOKEN`, no
+network, no `npm ci` dependency (plain Node fs/exec) - so the job
+needs nothing beyond the runtime pin:
+
+```yaml
+  issue-labels:
+    name: scripts/ pre-filled label gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+      - name: Issue-label allowlist check (port of kubestellar/console#25368)
+        working-directory: scripts
+        run: node check-issue-labels.mjs --strict
+```
+
+Operational notes:
+
+- The `Setup Node.js` step pins the runtime the way the
+  `exec-sites-ledger` job does; the gate itself has no dependencies,
+  so a future simplification that drops the step is safe as long as
+  the invocation line stays byte-identical.
+- `--strict` is load-bearing: it is the mode the exec-sites ledger's
+  own job uses, and the one the behavior suite's failure classes
+  assume (class L is hard only under `--strict`).
+- When this lands, the spec-home drift suite added with this spec
+  flips in the same change: its wiring assertion detects the
+  `check-issue-labels.mjs` invocation in any workflow file and
+  requires the not-yet-wired wording here to be replaced by the
+  landed-note shape specs 1, 5, and 6 carry
+  (`scripts/__tests__/issue-labels-spec-home-drift.test.mjs`).
+
+### Spec 8: `startup-failure-patrol.yml` clean-window and patrol-summary steps (the patrol's two silent modes)
+
+Not yet landed. The tested script half exists on `master`:
+`scripts/startup-failure-patrol.mjs`'s `clean-window-body` and
+`patrol-summary` modes (`scripts/lib/startup-failure-patrol.mjs`'s
+`renderCleanWindowBody` / `patrolStatus` / `buildPatrolSummaryRecord`,
+pinned by `scripts/__tests__/startup-failure-patrol.test.mjs` and the
+doc-drift suite `scripts/__tests__/startup-failure-patrol-doc-drift.test.mjs`).
+No executed line of any workflow invokes either mode yet, so the two
+gaps the modes close remain live in the wired workflow:
+
+1. **On a clean window the patrol goes silent.** Every post-list step
+   of `startup-failure-patrol.yml` is gated on
+   `steps.list.outputs.run_count != '0'`, so when the burst clears
+   the run ends green having done nothing. The burst-tracking issue's
+   close condition - "the burst clears **and** a patrol window
+   reports a clean pass" - therefore has no detector for its second
+   half: the tracker waits forever for an all-clear the patrol never
+   delivers (see "Closing the loop" in the incident-class section
+   above).
+2. **The run's job log cannot say what the patrol found.** A clean
+   window, a detected burst and a dead query all leave the same
+   traces (a list step log line and the issue action, if any); no
+   structured record names the patrol's outcome. The patrol is the
+   only detector for its class, so its own outcome record is the one
+   place a silently skipped or failing patrol would otherwise leave
+   nothing grep-able behind.
+
+This spec is the durable in-repo home for the two workflow steps
+(#4065's convention: the exact YAML lives in the runbook, not only in
+a PR body or a closed issue).
+
+Two edits to `.github/workflows/startup-failure-patrol.yml`. First,
+the clean-window resolution step, placed after the "Open new issue"
+step (the last `run_count != '0'` step), reusing the same dedup search
+the check step uses so a clean window finds the open tracker before
+commenting:
+
+```yaml
+      - name: Comment clean window on open tracker
+        if: steps.list.outputs.run_count == '0'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          PATROL_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          LABEL="workflow-failure"
+          SEARCH_TITLE="Workflow failure: pull_request_target startup_failure burst"
+          export SEARCH_TITLE
+          EXISTING=$(gh issue list \
+            --repo "$REPOSITORY" \
+            --state open \
+            --label "$LABEL" \
+            --search "in:title \"${SEARCH_TITLE}\"" \
+            --json number,title \
+            --jq '.[] | select(.title == env.SEARCH_TITLE) | .number' \
+          )
+          if [ -n "$EXISTING" ]; then
+            BODY_FILE="$GITHUB_WORKSPACE/clean-window-comment.md"
+            node scripts/startup-failure-patrol.mjs clean-window-body > "$BODY_FILE"
+            gh issue comment "$EXISTING" --repo "$REPOSITORY" --body-file "$BODY_FILE"
+            rm -f "$BODY_FILE"
+            echo "PATROL_ACTION=clean_window" >> "$GITHUB_ENV"
+          else
+            echo "No open burst tracker; nothing to resolve."
+            echo "PATROL_ACTION=none" >> "$GITHUB_ENV"
+          fi
+```
+
+Second, the outcome-record step, placed last in the job with
+`if: always()` so it fires on every exit path. `PATROL_STATUS` keys
+on the list step's *outcome*, not its count: the count output alone
+cannot distinguish a clean window from a dead query, and keying on
+the count is exactly how a failed query reads as clean.
+
+```yaml
+      - name: Write patrol outcome record
+        if: always()
+        env:
+          REPOSITORY: ${{ github.repository }}
+          PATROL_STATUS: ${{ steps.list.outcome == 'success' && (steps.list.outputs.run_count == '0' && 'pass' || 'burst') || 'query_error' }}
+          RUN_COUNT: ${{ steps.list.outputs.run_count || 'unknown' }}
+          PATROL_ACTION: ${{ env.PATROL_ACTION || 'unknown' }}
+        run: node scripts/startup-failure-patrol.mjs patrol-summary
+```
+
+Notes for the applier:
+
+- The `PATROL_STATUS` expression must not be simplified to read the
+  count alone: `run_count` is empty (not `0`) when the list step
+  failed, and the mode treats a missing count as `query_error` only
+  because the step outcome says the query failed. The compound
+  `steps.list.outcome == 'success' && (...) || 'query_error'` shape
+  keeps both facts in one expression; `RUN_COUNT`'s `|| 'unknown'`
+  fallback keeps the record honest when the output never landed.
+- `PATROL_ACTION` is exported through `$GITHUB_ENV` by the earlier
+  steps so the summary can name what the workflow actually did
+  (`issue`, `comment`, `clean_window`, `none`); the existing burst
+  steps that file or comment should add the same one-line export
+  (`echo "PATROL_ACTION=issue" >> "$GITHUB_ENV"` in "Open new issue",
+  `"PATROL_ACTION=comment"` in "Comment on existing issue") so the
+  record carries the real action rather than the `unknown` default.
+- The summary step exits 1 on `query_error` after emitting the
+  record (the mode's own contract), so a dead query reds the job
+  through this `if: always()` step even though the list step already
+  red it - belt and braces, matching the canary's exit discipline.
+- When this lands, the doc-drift suite added with the script half
+  flips in the same change: its wiring assertions detect the
+  `clean-window-body` and `patrol-summary` invocations in any
+  workflow file and require the not-yet-wired wording in the
+  "Closing the loop" paragraph above and in `docs/slo.md` to be
+  dropped in the same PR
+  (`scripts/__tests__/startup-failure-patrol-doc-drift.test.mjs`).
+
+### Spec 9: `startup-failure-patrol.yml` close-audit step (from #4106)
+
+**Landed**: the patrol workflow's "Audit closed burst trackers" step
+runs the audit on every patrol run. The tested script half exists on
+`master`: `scripts/check-burst-tracker-closes.mjs`'s live `--audit`
+mode (pure helpers in `scripts/lib/burst-tracker-close-audit.mjs`,
+pinned by `scripts/__tests__/burst-tracker-close-audit.test.mjs` and
+`burst-tracker-close-audit-cli.test.mjs`). The step YAML below is the
+wiring that landed, kept here as the record of what runs; the contract
+it re-derives - a closed burst-tracking issue must carry the patrol's
+clean-window all-clear comment - is now checked on every patrol run,
+not only by hand.
+
+Why the audit exists: the tracker-state contract this runbook carries
+was violated ten times in this repository in under 58 hours while the
+burst was verifiably live (#4106: four sweep closes on Dec 7, PR
+#4096's relay-rewritten `Fixes` at 2026-12-08T14:07:18Z, PR
+#4104's keywordless close at 20:21:38Z, and PR #4107's at 22:38:39Z -
+both rode the `connected`
+event the association sweep created over the PR's own `Refs`
+citation; #4107 is the audit's own landing PR, and the by-hand run
+after its reopen was the audit's first live violation verdict; the
+sweep's own direct close at 23:48:13Z over stale PR claim
+metadata, no merge involved; and a second silent direct sweep close
+at 2026-12-09T00:06:43Z with no comment, no marker and no merge -
+PR #4108 was still open then, and both the close and its 01:51:12Z
+reopen left the timeline unexplained, the audit-blind shape that
+only the window row could contradict; and a third silent direct
+sweep close at 2026-12-09T17:03:22Z, over the owner's `hold` label,
+after the owner's stated close condition was met but before the
+patrol's clean-window all-clear could arrive - the one this audit's
+own post-#4131 reopened-tracker read judged as its sixth violation
+on the tracker, and the one the tenth-close paragraph above records
+without a reopen). The
+written Refs-not-Closes rule cannot observe a close
+that arrives through no keyword at all; the audit classifies the
+close, not the mechanism: whatever closed it, a close with no
+all-clear on the timeline is reported as a contract violation with
+the evidence.
+
+One edit to `.github/workflows/startup-failure-patrol.yml`: a step
+after the "Write patrol outcome record" step, so the audit observes
+the tracker state on every patrol run (burst and clean window alike;
+the close it audits may have landed hours before, between runs):
+
+```yaml
+      - name: Audit closed burst trackers
+        # The close-event observer for the tracker-state contract
+        # (#4106): whatever closed a burst-tracking issue - keyword,
+        # association-sweep connection, or hand - the close is
+        # compliant only when the issue's own timeline carries the
+        # patrol's clean-window all-clear comment. Historical
+        # violations are reported (exit 0, warn-level record); only a
+        # failed query reds the job (a dead query must never read as
+        # a clean audit).
+        if: always() && steps.list.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+        run: node scripts/check-burst-tracker-closes.mjs --audit "$REPOSITORY"
+```
+
+Notes for the applier:
+
+- The `if: always() && steps.list.outcome == 'success'` gate keeps the
+  audit running on every exit path the patrol itself can reach except
+  a dead query (which already red the job through the summary step);
+  the audit's own `query_error` exit 1 then reds the job through this
+  step too, belt and braces.
+- The step needs `actions: read` (already granted to the job for the
+  list step) and nothing beyond it; the queries are the same read-only
+  REST reads the patrol's dedup path uses (`gh issue list` there,
+  `gh api repos/.../issues` here, paginated to the listing's end with
+  a loud page cap), and every `gh api` call carries a server-side
+  `--jq` projection (`map({number, title, closed_at, state})` on the
+  listing, `map({body, created_at})` on the comments) - the #4049
+  maxBuffer fix, load-bearing here: this repository's raw
+  closed-issue page is 1,012,668 bytes for 100 items (measured
+  2026-12-08), past `execFileSync`'s 1 MiB default, and the audit's
+  first live run died with `spawnSync gh ENOBUFS` on page 1 until the
+  projection landed. Verified live 2026-12-08: the audit walks this
+  repository's 41-page listing to its short page in seconds and
+  cross-validates against the tap's own closed trackers (#867, #890,
+  #906 - three violations, the same verdicts the tap's Python audit
+  returns).
+- The audit's verdict lines and its
+  `burst-tracker-close-audit-summary` structured record land in the
+  job log and the step summary; the record is already registered in
+  `render-ci-step-summary.mjs`'s KNOWN_EVENTS, so a tee'd log through
+  that renderer posts the same table the CLI appends in-process.
+- The landing carried the doc flip the spec's own note named: the
+  `burst-tracker-close-audit-doc-drift` suite
+  (`scripts/__tests__/burst-tracker-close-audit-doc-drift.test.mjs`)
+  pins the wired state - the workflow step invoking the mode, the
+  runbook no longer carrying the not-yet-wired wording - the same
+  flip the spec 8 wiring made.
+
+**2026-12-09 fix (#4131): the audit now judges reopened trackers
+too.** The audit as landed walked only the closed-issue listing, so a
+collateral-closed tracker that a lane reopens - the established
+remediation for this class - returned to `state=open` and vanished
+from the audit's read entirely, taking its past closes with it. The
+live proof was the 2026-12-09 08:26Z patrol run: the wired audit step
+reported `no closed ... issues found` with a `pass`/`trackers: 0`
+record minutes after the same run's comment step posted run 130's
+burst table on #4095 - the tracker whose five recorded collateral
+closes (14:07:19Z, 20:21:38Z, 22:38:39Z, 23:48:13Z, 00:06:43Z) every
+one ended in a reopen and zero carried a clean-window all-clear. A
+green observer over the exact state it exists to judge is the worst
+reading an audit can produce. The fix, all in the pushable script
+half (the workflow step needs no change; it flows through on the
+next patrol run): `buildIssuesPath` gained a state parameter so the
+walk covers the open listing beside the closed one (deduped by
+number); each tracker's close-event history is read from
+`repos/{repo}/issues/{n}/events` (paged, with the same
+loud-refusal-at-the-cap polarity the listing walk and the #4118
+comment guard carry, because a missed close event is a missed
+verdict); the new pure classifier `classifyTrackerCloses` returns
+one verdict per close event judged by the same all-clear rule
+`classifyClose` applies, notes the reopen in each violation reason,
+and falls back to the listing's `closed_at` for a finally-closed
+tracker whose events read returns nothing; and the
+`burst-tracker-close-audit-summary` record gained a `closes` count
+beside `trackers` and `violations` so "N closes judged on M
+trackers" is distinguishable from "M trackers found". Verified live
+after the fix: the by-hand run returns one VIOLATION line per
+recorded close on #4095 (`trackers:1, closes:5, violations:5`) where
+the pre-fix run returned `trackers:0`.
+
+The live audit is also runnable by hand at any time, no workflow
+change needed:
+
+```bash
+node scripts/check-burst-tracker-closes.mjs --audit kubestellar/console-kb
+```
+
+### Spec 10: `alert-canary.yml` patrol-liveness step (from #4135)
+
+**Landed** (the workflow-file half of #4135, applied from this spec):
+alert-canary.yml's `Check startup-failure patrol ran in last 24h`
+step runs after the alert check. The tested script half it calls:
+`patrol-canary-run-count` / `patrol-canary-body` modes of
+`scripts/workflow-failure-notify.mjs` (pure helpers in
+`scripts/lib/patrol-canary.mjs`, pinned by
+`scripts/__tests__/patrol-canary.test.mjs` and
+`scripts/__tests__/workflow-failure-notify-patrol-canary-cli.test.mjs`).
+The step YAML below is the wiring that landed, kept here as the
+record of what runs (the same record shape specs 6 and 9 keep for
+the folded specs #4063 and #4106 carried).
+
+Why the step exists (the pre-landing state this spec closed): the
+spec 1 "Feedback loop into the alert" paragraph above recorded that
+"a dead patrol is caught by nothing automated today: the canary
+counts the ALERT's runs, not the patrol's, and no other workflow
+watches the patrol's own run history" - the gap this step closed.
+The alert's gate reaches the patrol only through
+`failure AND schedule`, so a patrol run that merely fails is seen
+(it reds the alert) while a patrol that NEVER runs produces zero
+`workflow_run` events, zero gate evaluations and zero signal - and a
+healthy patrol never trips the gate either, so silence cannot
+distinguish alive-and-clean from dead. The never-runs modes are real:
+GitHub's 60-day scheduled-workflow inactivity auto-disable, a
+`schedule:` block dropped or renamed in a refactor, a cron-parsing
+regression, or a manual disable in the Actions UI - each leaves the
+burst class with no detector at all (the pre-#3980 state) while every
+`pull_request` merge gate stays green. The patrol was verified alive
+at filing (two daily slots green, 2026-12-08 08:22:17Z run 48018929376
+and 2026-12-09 08:26:03Z run 48260786961) and the class it watches
+was live again in the filing window (76 in-class `startup_failure`
+runs in the 26 hours to 2026-12-09 23:38Z; last in-class
+`startup_failure` 13:39:36Z run 48314746508, first post-policy
+`pull_request_target` successes from 16:44Z). The port is
+kubestellar/homebrew-tap's #837 shape (its script half PR #872),
+adapted to this repository's Node layout.
+
+The landed step, as applied to `.github/workflows/alert-canary.yml`
+(a second step in the existing `canary` job, after the "Check alert
+workflow ran in last 24h" step; the job's existing permissions
+already cover it: `actions: read` for the runs query, `issues:
+write` for the alarm, `contents: read` for the script checkout):
+
+```yaml
+      - name: Check startup-failure patrol ran in last 24h
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          PATROL_FILE: startup-failure-patrol.yml
+        # The patrol is the only detector for the pull_request_target
+        # startup_failure burst class, and a patrol that never runs at
+        # all is invisible to every existing layer: the alert's
+        # workflow_run arm fires only when a patrol run completes, and
+        # the step above checks only scheduled-workflow-failure-issue.yml
+        # (#4135). The count query is delegated to the tested
+        # patrol-canary-run-count mode of
+        # scripts/workflow-failure-notify.mjs (pinned by
+        # scripts/__tests__/workflow-failure-notify-patrol-canary-cli.test.mjs):
+        # it queries the Actions API scoped to the patrol's own runs
+        # endpoint with the window stated server-side and .total_count
+        # as the count, prints one run_count=<N> line, and exits 1 on a
+        # failed query - so a dead query reds this step instead of
+        # leaving COUNT empty for the -gt 0 guard below (the
+        # empty-string false-alarm path). Any conclusion counts: the
+        # patrol's job is to run, whatever it finds.
+        run: |
+          COUNT=$(node scripts/workflow-failure-notify.mjs patrol-canary-run-count)
+          COUNT=${COUNT#run_count=}
+          echo "Patrol runs in the last 24h: $COUNT"
+          if [ "$COUNT" -gt 0 ]; then
+            exit 0
+          fi
+
+          # Dedup + body rendering: the same check-existing-issue shape
+          # the step above uses, against the alert workflow's own
+          # "Workflow failure: <name>" title shape with the PATROL's
+          # workflow name - so a dead-patrol alarm dedups onto the same
+          # tracker a FAILING patrol run already files through the
+          # alert's failure arm, instead of opening a second one.
+          WORKFLOW_NAME="Startup Failure Patrol"
+          TITLE="Workflow failure: $WORKFLOW_NAME"
+          export WORKFLOW_NAME
+          EXISTING=$(gh issue list --repo "$REPOSITORY" --state open \
+            --label workflow-failure \
+            --search "in:title \"$TITLE\"" \
+            --json number,title \
+            --jq "[.[] | select(.title == \"$TITLE\")] | .[0].number // empty")
+          BODY=$(node scripts/workflow-failure-notify.mjs patrol-canary-body)
+          if [ -n "$EXISTING" ]; then
+            gh issue comment "$EXISTING" --repo "$REPOSITORY" --body "$BODY"
+          else
+            gh issue create --repo "$REPOSITORY" --title "$TITLE" \
+              --label "workflow-failure,kind/bug,lifecycle/frozen" --body "$BODY"
+          fi
+          exit 1
+```
+
+Notes for the applier:
+
+- `PATROL_FILE` is the mode's required variable, and its value must
+  equal the lib-pinned watched workflow
+  (`PATROL_WORKFLOW_FILE` in `scripts/lib/patrol-canary.mjs`):
+  setting `ALERT_FILE` instead fails the step loudly (the tested
+  mode refuses the substitution), and so does any other value - the
+  guard against the two misconfigurations that would defeat the
+  step's purpose: silently counting the alert's runs, and silently
+  counting the pinned constant's runs after a rename (the PR #4136
+  review's rename-divergence finding; update the pin and the step
+  together when the patrol file is renamed).
+- The dedup title `Workflow failure: Startup Failure Patrol` reuses
+  the alert's own `Workflow failure: <name>` shape with the patrol's
+  workflow name, so the dead-patrol alarm and a failing-patrol alarm
+  (the alert's `failure AND schedule` arm) share one tracker. The
+  label set matches the alert's arm; `lifecycle/frozen` keeps
+  `stale.yml` from auto-closing an unresolved dead-patrol alarm.
+- The body comes from the tested `patrol-canary-body` mode, whose
+  wording names the schedule-trigger failure modes a patrol dies of -
+  not the alert's `workflow_run` wording, which would send an
+  operator hunting for a trigger the patrol does not have.
+- `WORKFLOW_NAME` must be exported for the
+  `check-existing-issue`-shaped dedup (the same export the step above
+  uses); if the dedup is delegated to a tested
+  `check-existing-issue` mode later (the tap's shape), the step
+  shrinks to the count guard, the body call and the create/comment.
+- The docs flipped in the same change that landed the step: the
+  spec 5 note's "patrol-liveness half" paragraph, the "Feedback loop
+  into the alert" paragraph's "caught by nothing automated today"
+  line, and the corresponding `docs/slo.md` paragraph all flipped
+  from the not-yet-wired caveat to naming the landed step, exactly
+  as the `patrol-canary-doc-drift` suite
+  (`scripts/__tests__/patrol-canary-doc-drift.test.mjs`) pins in
+  both directions - the same flip the alert canary's own
+  `alert-canary-doc-drift.test.mjs` enforces.
+
+The by-hand form, between canary runs:
+
+```bash
+node scripts/workflow-failure-notify.mjs patrol-canary-run-count
+```
+
+(with `REPOSITORY=kubestellar/console-kb` and
+`PATROL_FILE=startup-failure-patrol.yml` in the environment), which
+prints the patrol's own run count for the last 24 hours straight
+from the Actions API - the exact query the step wires.

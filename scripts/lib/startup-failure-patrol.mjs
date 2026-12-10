@@ -245,7 +245,7 @@ export function mdEscapeField(value) {
 
 /** The runbook section the patrol body links an operator to. */
 export const RUNBOOK_INCIDENT_URL =
-  'https://github.com/kubestellar/console-kb/blob/master/runbooks/incident-response-scheduled-workflow-failure.md#incident-class-correlated-startup_failure-bursts-across-all-four-pull_request_target-workflows'
+  'https://github.com/kubestellar/console-kb/blob/master/runbooks/incident-response-scheduled-workflow-failure/scope-and-incident-classes.md#incident-class-correlated-startup_failure-bursts-across-all-four-pull_request_target-workflows'
 
 /**
  * Renders the markdown body for the burst issue/comment from the TSV
