@@ -9,6 +9,7 @@ import {
   buildSummary,
   buildStepSummaryMarkdown,
   staleThresholdMetrics,
+  enforcedExitCode,
   STALE_THRESHOLD_TOLERANCE,
   ENFORCE_STALE_THRESHOLDS,
   COVERAGE_METRICS,
@@ -33,9 +34,12 @@ import { readCoverageTotals } from '../ci-test-summary.mjs';
  * Per the #4123 owner ruling the check lands as a ratchet:
  * warning-only for one release (ENFORCE_STALE_THRESHOLDS === false, the
  * record and step-summary marker exist but cannot fail a run), then
- * enforced by flipping that one constant. These tests pin both states:
- * the warning shape now, and the enforcement behavior the flip will
- * produce, so the flip itself needs no new tests.
+ * enforced by flipping that one constant. The enforcement arm itself is
+ * enforcedExitCode() (issue #4138): the flip used to be a documented
+ * no-op - the constant had no consumer outside the record field and
+ * main() exited vitest's own code unconditionally - so these tests pin
+ * the arm's behavior directly, injected through its seam, rather than
+ * trusting the flip to work.
  */
 
 const scratchDirs = [];
@@ -191,6 +195,56 @@ describe('buildStepSummaryMarkdown — the stale marker a maintainer reads', () 
       thresholds: REBASELINED,
     });
     expect(buildStepSummaryMarkdown(summary)).not.toContain('ratchet stale');
+  });
+});
+
+describe('enforcedExitCode — the enforcement arm the flip activates (issue #4138)', () => {
+  // The #4138 finding: ENFORCE_STALE_THRESHOLDS had no consumer outside
+  // the record field, and main() exited vitest's own code unconditionally,
+  // so the ruling's "then enforce" step was a documented no-op. The arm
+  // is enforcedExitCode(); these tests pin both switch states through the
+  // injectable seam so the flip's effect is verified, not assumed.
+  const staleSummary = buildSummary(GREEN_REPORT, 0, {
+    totals: MEASURED_2026_12_09,
+    thresholds: STALE_THRESHOLDS,
+  });
+  const cleanSummary = buildSummary(GREEN_REPORT, 0, {
+    totals: MEASURED_2026_12_09,
+    thresholds: REBASELINED,
+  });
+
+  it('a stale list under enforcement fails the run (exit 1) even when vitest passed', () => {
+    expect(enforcedExitCode(0, staleSummary, true)).toBe(1);
+  });
+
+  it('a stale list under enforcement fails the run even when vitest already failed', () => {
+    // Exit 1 either way, but for the record's own reason: the arm must
+    // not mask a vitest failure with a different non-zero code.
+    expect(enforcedExitCode(1, staleSummary, true)).toBe(1);
+  });
+
+  it('the warning-only state (the current constant) passes vitest\'s exit code through', () => {
+    expect(enforcedExitCode(0, staleSummary, false)).toBe(0);
+    expect(enforcedExitCode(1, staleSummary, false)).toBe(1);
+  });
+
+  it('a clean ratchet passes vitest\'s exit code through under both states', () => {
+    expect(enforcedExitCode(0, cleanSummary, true)).toBe(0);
+    expect(enforcedExitCode(1, cleanSummary, true)).toBe(1);
+  });
+
+  it('the default argument is ENFORCE_STALE_THRESHOLDS (warning-only today)', () => {
+    // The default-parameter seam mirrors staleThresholdMetrics'
+    // tolerance: the constant is the default, so the shipped state is
+    // what an un-injected call observes.
+    expect(enforcedExitCode(0, staleSummary)).toBe(ENFORCE_STALE_THRESHOLDS ? 1 : 0);
+  });
+
+  it('a summary without coverage data passes through (local runs, collector off)', () => {
+    // buildSummary omits coverage_stale entirely when no coverage data
+    // exists; absence is not drift (the same rule the detector follows).
+    const noCoverage = buildSummary(GREEN_REPORT, 0);
+    expect(enforcedExitCode(0, noCoverage, true)).toBe(0);
   });
 });
 
