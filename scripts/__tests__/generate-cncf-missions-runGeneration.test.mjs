@@ -21,11 +21,20 @@
  *   - batch slicing and the empty-batch early return
  *   - per-source canonical-id/cursor updates in the search state (what
  *     merge-search-state.mjs merges across the matrix batches)
+ *
+ * makeStubs() also injects a recording saveState sink on every test: without
+ * it the non-dry-run tests fall through to the real saveSearchState, which
+ * writes search-state.json into process.cwd() — the scripts/ checkout —
+ * because runGeneration's saveState call site does not honor the cwd seam
+ * the report write does. The leak was real (a full-suite run left a scratch
+ * search-state.json in scripts/ next to the tracked source), and the final
+ * guard test below pins the fix: a non-dry-run run saves state through the
+ * seam only, leaving nothing on disk outside the per-test workdir.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, dirname, resolve } from 'node:path'
 import { runGeneration } from '../generate-cncf-missions.mjs'
 
 // Only the built-in github-issues source: the external source classes have
@@ -81,7 +90,9 @@ const GATING_COMMENT = {
 
 function makeStubs({ issues, details, createResult } = {}) {
   const calls = { findIssues: [], getDetails: [], diff: [], create: [], sleeps: [] }
+  const savedStates = []
   return {
+    savedStates,
     calls,
     findIssues: async (project) => {
       calls.findIssues.push(project.name)
@@ -106,6 +117,13 @@ function makeStubs({ issues, details, createResult } = {}) {
       if (createResult !== undefined) return createResult
       return { prNumber: 42, slug: 'x', url: 'https://github.com/kubestellar/console-kb/pull/42' }
     },
+    // The state-save seam: without it the nine non-dry-run tests below
+    // fall through to the real saveSearchState, which writes
+    // search-state.json into process.cwd() — the scripts/ checkout —
+    // because runGeneration's saveState call ignores the cwd seam (the
+    // report write honors it, the state save does not). A recording
+    // sink keeps every save in-process and observable.
+    saveState: (s) => savedStates.push(s),
   }
 }
 
@@ -156,7 +174,6 @@ describe('generate-cncf-missions.mjs runGeneration (in-process)', () => {
     const { logger, summaries } = makeLogger()
     const stubs = makeStubs({ issues: [mockIssue()] })
     const writer = makeWriter()
-    const savedStates = []
     const state = { version: 1, projects: {} }
 
     const code = await runGeneration({
@@ -167,9 +184,9 @@ describe('generate-cncf-missions.mjs runGeneration (in-process)', () => {
       cwd: workdir,
       logger,
       writeFile: writer.fn,
-      saveState: (s) => savedStates.push(s),
       ...stubs,
     })
+    const savedStates = stubs.savedStates
 
     expect(code).toBe(0)
     // Only the targeted project was searched, not all 264.
@@ -437,7 +454,6 @@ describe('generate-cncf-missions.mjs runGeneration (in-process)', () => {
       cwd: workdir,
       logger,
       writeFile: makeWriter().fn,
-      saveState: () => {},
       initializeSourcesImpl: () => [fakeSource],
       ...makeStubs(),
     })
@@ -448,5 +464,39 @@ describe('generate-cncf-missions.mjs runGeneration (in-process)', () => {
     expect(redditState.processedIds).toEqual(['reddit:abc'])
     expect(redditState.cursor).toBe('cur-1')
     expect(summaries[0].payload).toMatchObject({ generated: 1 })
+  })
+
+  it('leaves no search-state.json outside the workdir: the non-dry-run save goes through the injected seam only', async () => {
+    // The regression guard for the artifact leak this suite used to have:
+    // before makeStubs() carried a saveState sink, the nine non-dry-run
+    // tests fell through to the real saveSearchState, whose default
+    // baseDir is process.cwd() — the scripts/ checkout — so every
+    // full-suite run (local and CI) left a scratch search-state.json
+    // next to the tracked source. The save must be observable through
+    // the seam (exactly one save, the state object the run mutated)
+    // and must put nothing on disk outside the per-test workdir.
+    const { logger } = makeLogger()
+    const stubs = makeStubs({ issues: [mockIssue()] })
+    const state = { version: 1, projects: {} }
+
+    const code = await runGeneration({
+      env: { ...EMPTY_ENV, TARGET_PROJECTS: 'argo' },
+      githubToken: 'token',
+      sourcesConfig: CONFIG,
+      searchState: state,
+      cwd: workdir,
+      logger,
+      writeFile: makeWriter().fn,
+      ...stubs,
+    })
+
+    expect(code).toBe(0)
+    expect(stubs.savedStates).toHaveLength(1)
+    expect(stubs.savedStates[0]).toBe(state)
+    // Nothing on disk in this suite's own directory (where the leak
+    // used to land) nor in the process cwd the seam would have used.
+    const suiteDir = dirname(resolve(import.meta.url.replace('file://', '')))
+    expect(existsSync(join(suiteDir, 'search-state.json'))).toBe(false)
+    expect(existsSync(join(process.cwd(), 'search-state.json'))).toBe(false)
   })
 })
