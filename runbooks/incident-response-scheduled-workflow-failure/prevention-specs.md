@@ -1109,8 +1109,9 @@ from the Actions API - the exact query the step wires.
 
 ### Spec 11: `select-tracker` dedup-selection mode, the five sites' rewiring (from #4156)
 
-**Script half landed, workflow half not yet wired** (issue #4156,
-this repository's instance of the accepted
+**Landed** (both halves: the script half by PR #4157, the workflow
+half by the workflows-capable lane that landed on top of it; issue
+#4156, this repository's instance of the accepted
 kubestellar/console-marketplace#1245 ruling, Option A: extract the
 mode now + land the copy-identity drift gate): the tested
 `select-tracker` mode of `scripts/workflow-failure-notify.mjs` (pure
@@ -1128,20 +1129,26 @@ flag; and never interpolation: the env form is the shell-injection
 hardening console's #13720 fix established for this same query).
 `LABEL` defaults to `workflow-failure`.
 
-No workflow invokes the mode at this head: the five sites that
-pasted the search-then-select dedup block inline
-(`scheduled-workflow-failure-issue.yml`'s open-issue check,
-`alert-canary.yml`'s alert-liveness and patrol-liveness legs, and
-`startup-failure-patrol.yml`'s open-issue check and clean-window
-comment step) still run their inline copies until the rewiring below
-lands. The rewiring, for a workflows-capable lane (this lane's token
-cannot push workflow files), is mechanical at every site: set
-`SEARCH_TITLE` in the step env (or export it at call time for the
-canary's dynamic titles), keep `LABEL` unset for the default filter,
-and replace the `EXISTING=$(gh issue list ...)` paste with
-`EXISTING=$(node scripts/workflow-failure-notify.mjs select-tracker)`.
-The copy-identity drift gate (`check_workflow_inline_drift.py` shape
-from console-marketplace #1247, which console ported as #25601 and
-kubestellar-mcp as PR #1550) is the ruling's second half and lands
-with the rewiring, warning-only first per the
-console-marketplace#1200 owner-ruling shape.
+All five sites that pasted the search-then-select dedup block inline
+now invoke the mode instead (`EXISTING=$(node
+scripts/workflow-failure-notify.mjs select-tracker)`):
+`scheduled-workflow-failure-issue.yml`'s open-issue check (exports
+`SEARCH_TITLE="Workflow failure: ${WORKFLOW_NAME}"` at call time),
+`alert-canary.yml`'s alert-liveness and patrol-liveness legs (export
+their dynamic titles at call time; `LABEL` stays unset for the
+workflow-failure default), and `startup-failure-patrol.yml`'s
+open-issue check and clean-window comment step (export the stable
+burst title). The copy-identity drift gate
+`scripts/check_workflow_inline_drift.py` (the
+console-marketplace #1247 shape, which console ported as #25601 and
+kubestellar-mcp as PR #1550) landed with the rewiring in
+`scripts-tests.yml`'s `workflow-inline-drift` job with its 17-case
+suite `scripts/__tests__/check-workflow-inline-drift.test.py`,
+warning-only first per the console-marketplace#1200 owner-ruling
+shape: the three divergent pairs it reports on today's tree (the
+cncf-install-gen label-create pair and cncf-mission-gen's two
+report-counter pairs, unrelated to the dedup class) print as
+`::warning::` and the gate exits 0; the enforcement flip waits for a
+green release window. The suite's landing census pins all five sites
+invoking the mode and no workflow carrying either filter variant of
+the inline jq shape anymore.

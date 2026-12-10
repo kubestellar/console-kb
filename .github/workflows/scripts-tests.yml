@@ -93,3 +93,31 @@ jobs:
       - name: Exec-site ledger check (ruling option A on kubestellar/kubestellar-mcp#1399)
         working-directory: scripts
         run: node check-exec-sites-ledger.mjs --strict
+
+  workflow-inline-drift:
+    name: scripts/ workflow inline-drift gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check inline workflow-logic copies for drift
+        # Gate for #4156 (the accepted console-marketplace#1245 class,
+        # warning-only per the console-marketplace#1200 owner-ruling
+        # shape): the same shell/jq block pasted inline at multiple
+        # .github/workflows/*.yml sites must not drift between its
+        # copies. Its founding instance here was the search-then-select
+        # dedup block pasted at five alerting sites, now rewired to the
+        # tested select-tracker mode of
+        # scripts/workflow-failure-notify.mjs; this step is the signal
+        # binding any future paste. The behavior suite runs beside the
+        # gate (a python3 unittest file, so the vitest include -
+        # __tests__/**/*.test.mjs - does not pick it up; wired here as
+        # its own job, the same dedicated-job shape the duplication
+        # ratchet and the exec-site ledger use). The ubuntu-latest
+        # runner image ships python3, so no setup-python step (the
+        # kubestellar-mcp PR #1550 port's shape).
+        run: |
+          python3 scripts/__tests__/check-workflow-inline-drift.test.py
+          python3 scripts/check_workflow_inline_drift.py

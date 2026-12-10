@@ -213,10 +213,11 @@ describe('workflow-half tracker drift guards', () => {
           // The workflow half landed: the spec's job is done. This
           // suite stops asserting anything about the spec home; the
           // sibling doc-drift suites own the docs flip. The patrol
-          // (spec 1) and the canary (spec 5) landed 2026-12-07, so
-          // their halves take this branch; the tier-body (spec 6),
-          // label-gate (spec 7), and patrol clean-window/summary
-          // (spec 8) halves still assert their spec homes.
+          // (spec 1), the canary (spec 5) and the select-tracker
+          // rewiring (spec 11, landed with the #4156 workflow half)
+          // take this branch; the tier-body (spec 6), label-gate
+          // (spec 7), and patrol clean-window/summary (spec 8)
+          // halves still assert their spec homes.
           expect(wired).toBe(true)
           return
         }

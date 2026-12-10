@@ -71,17 +71,21 @@ jobs:
           fi
 
           # Dedup + body rendering: the same check-existing-issue shape
-          # the alert workflow itself uses (gh issue list --state open
-          # --label workflow-failure --search in:title), then the tested
-          # canary-body mode for the alarm text.
+          # the alert workflow itself now delegates to the tested
+          # select-tracker mode (#4156, the accepted
+          # console-marketplace#1245 class: this leg and the four other
+          # alerting sites each pasted the search-then-select block
+          # inline, so it lives once in the mode; it exits 1 on a dead
+          # query so a broken dedup reds this step instead of reading
+          # as no-open-issue), then the tested canary-body mode for the
+          # alarm text. The mode's default LABEL is workflow-failure,
+          # the same label the else-branch below creates, so no LABEL
+          # override is needed here.
           WORKFLOW_NAME="Open Issue on Scheduled Workflow Failure"
           TITLE="Workflow failure: $WORKFLOW_NAME"
           export WORKFLOW_NAME
-          EXISTING=$(gh issue list --repo "$REPOSITORY" --state open \
-            --label workflow-failure \
-            --search "in:title \"$TITLE\"" \
-            --json number,title \
-            --jq "[.[] | select(.title == \"$TITLE\")] | .[0].number // empty")
+          export SEARCH_TITLE="$TITLE"
+          EXISTING=$(node scripts/workflow-failure-notify.mjs select-tracker)
           BODY=$(node scripts/workflow-failure-notify.mjs canary-body)
           if [ -n "$EXISTING" ]; then
             gh issue comment "$EXISTING" --repo "$REPOSITORY" --body "$BODY"
@@ -128,15 +132,19 @@ jobs:
           # "Workflow failure: <name>" title shape with the PATROL's
           # workflow name - so a dead-patrol alarm dedups onto the same
           # tracker a FAILING patrol run already files through the
-          # alert's failure arm, instead of opening a second one.
+          # alert's failure arm, instead of opening a second one. The
+          # selection is the tested select-tracker mode (#4156, the
+          # accepted console-marketplace#1245 class: this leg and the
+          # four other alerting sites each pasted the block inline, so
+          # it lives once in the mode; a dead query exits 1 and reds
+          # this step instead of reading as no-open-issue). The mode's
+          # default LABEL is workflow-failure, the same label the
+          # else-branch below creates, so no LABEL override is needed.
           WORKFLOW_NAME="Startup Failure Patrol"
           TITLE="Workflow failure: $WORKFLOW_NAME"
           export WORKFLOW_NAME
-          EXISTING=$(gh issue list --repo "$REPOSITORY" --state open \
-            --label workflow-failure \
-            --search "in:title \"$TITLE\"" \
-            --json number,title \
-            --jq "[.[] | select(.title == \"$TITLE\")] | .[0].number // empty")
+          export SEARCH_TITLE="$TITLE"
+          EXISTING=$(node scripts/workflow-failure-notify.mjs select-tracker)
           BODY=$(node scripts/workflow-failure-notify.mjs patrol-canary-body)
           if [ -n "$EXISTING" ]; then
             gh issue comment "$EXISTING" --repo "$REPOSITORY" --body "$BODY"
