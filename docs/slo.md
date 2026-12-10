@@ -175,7 +175,7 @@ ingest therefore no longer reddens master on a number no PR carried
   Console KB page. A passing-but-corrupt publish (bad content that doesn't
   fail the job) is still undetected by this alert; until a content-level
   check exists, use
-  [`runbooks/incident-response-scheduled-workflow-failure.md`](../runbooks/incident-response-scheduled-workflow-failure.md)
+  [`runbooks/incident-response-scheduled-workflow-failure/`](../runbooks/incident-response-scheduled-workflow-failure/)
   to manually check for that case.
 
 ### 4. Time-to-rollback
@@ -260,7 +260,7 @@ scheduled-workflow-failure runbook's Detection section; the record of
 the gap, the dead arm and the two live coverage options (widen the
 patrol's scope, or record an acceptance of manual detection for this
 one gate) is that runbook's ["Prevention (specs tracked, not
-implemented)"](../runbooks/incident-response-scheduled-workflow-failure.md#prevention-specs-tracked-not-implemented-by-this-runbook)
+implemented)"](../runbooks/incident-response-scheduled-workflow-failure/prevention-specs.md#prevention-specs-tracked-not-implemented-by-this-runbook)
 section, spec 4 (originally filed as
 [#3774](https://github.com/kubestellar/console-kb/issues/3774), closed
 by its docs-only companion; refreshed by
@@ -310,7 +310,7 @@ four files' blobs are byte-identical between the last good run
 commands, impact assessment (merge-safety content gates are unaffected;
 only PR-hygiene and cosmetic checks are lost) and mitigation guidance are
 in
-[`runbooks/incident-response-scheduled-workflow-failure.md`](../runbooks/incident-response-scheduled-workflow-failure.md)'s
+[`runbooks/incident-response-scheduled-workflow-failure/`](../runbooks/incident-response-scheduled-workflow-failure/)'s
 "Incident class: correlated `startup_failure` bursts across all four
 `pull_request_target` workflows" section. **Attempted coverage does not
 work**: issue [#3967](https://github.com/kubestellar/console-kb/issues/3967)'s
@@ -327,8 +327,8 @@ runs in the window skipped, each traceable to a non-`startup_failure`
 completion). The gap this paragraph tracked is now closed: the scheduled
 Actions-API patrol that can actually see the `startup_failure`
 conclusion, specified in
-[`runbooks/incident-response-scheduled-workflow-failure.md`'s "Prevention
-(specs tracked, not implemented)"](../runbooks/incident-response-scheduled-workflow-failure.md#prevention-specs-tracked-not-implemented-by-this-runbook),
+[`runbooks/incident-response-scheduled-workflow-failure/prevention-specs.md`'s "Prevention
+(specs tracked, not implemented)"](../runbooks/incident-response-scheduled-workflow-failure/prevention-specs.md#prevention-specs-tracked-not-implemented-by-this-runbook),
 spec 1 (origin: issue
 [#3980](https://github.com/kubestellar/console-kb/issues/3980), whose
 docs-only companion closed it), landed 2026-12-07 as
@@ -484,7 +484,7 @@ arm added to
 that failed at startup (see above and the runbook's Prevention
 section); the working alternative, the scheduled Actions-API patrol
 specified in the same runbook's ["Prevention (specs tracked, not
-implemented)"](../runbooks/incident-response-scheduled-workflow-failure.md#prevention-specs-tracked-not-implemented-by-this-runbook)
+implemented)"](../runbooks/incident-response-scheduled-workflow-failure/prevention-specs.md#prevention-specs-tracked-not-implemented-by-this-runbook)
 section, spec 1 (origin: issue
 [#3980](https://github.com/kubestellar/console-kb/issues/3980), whose
 docs-only companion closed it), landed 2026-12-07 as
@@ -553,7 +553,7 @@ section carried it. The
 alert-coverage half (no issue was filed for a push-triggered
 test-workflow failure of any cause) was a `.github/workflows/**`
 change specified in the scheduled-workflow-failure runbook's
-["Prevention (specs tracked, not implemented)"](../runbooks/incident-response-scheduled-workflow-failure.md#prevention-specs-tracked-not-implemented-by-this-runbook)
+["Prevention (specs tracked, not implemented)"](../runbooks/incident-response-scheduled-workflow-failure/prevention-specs.md#prevention-specs-tracked-not-implemented-by-this-runbook)
 section, spec 2 (extended for the push-event shape; origin issues #3980
 and the issue attached to the invariants fix); it landed on 2026-12-05
 from a workflows-capable lane: `scheduled-workflow-failure-issue.yml`
@@ -587,7 +587,7 @@ single-line alarm body), with pure helpers in
 `scripts/__tests__/workflow-failure-notify-canary-cli.test.mjs`, and
 `.github/workflows/alert-canary.yml` (the same runbook's ["Prevention
 (specs tracked, not
-implemented)"](../runbooks/incident-response-scheduled-workflow-failure.md#prevention-specs-tracked-not-implemented-by-this-runbook)
+implemented)"](../runbooks/incident-response-scheduled-workflow-failure/prevention-specs.md#prevention-specs-tracked-not-implemented-by-this-runbook)
 section, spec 5) landed 2026-12-07 from a workflows-capable lane: it
 runs daily at 06:30 UTC, and zero alert-workflow runs in its 24-hour
 window files (or comments on) a liveness issue and reds the canary
@@ -790,7 +790,7 @@ fails. Filed as `[telemetry]` issue
 [#3785](https://github.com/kubestellar/console-kb/issues/3785) (closed
 by its docs-only companion, so the spec's durable home is the
 scheduled-workflow-failure runbook's ["Prevention (specs tracked, not
-implemented)"](../runbooks/incident-response-scheduled-workflow-failure.md#prevention-specs-tracked-not-implemented-by-this-runbook)
+implemented)"](../runbooks/incident-response-scheduled-workflow-failure/prevention-specs.md#prevention-specs-tracked-not-implemented-by-this-runbook)
 section, spec 3) with the exact replacement diff (a `PUSHED` flag plus a
 final `exit 1` with an `::error::` annotation and step-summary warning if
 the loop exhausts), same `workflows`-permission constraint as the
@@ -802,6 +802,6 @@ exceptions above.
 - [`runbooks/incident-response-index-publish-failure.md`](../runbooks/incident-response-index-publish-failure.md)
 - [`runbooks/incident-response-search-state-corruption.md`](../runbooks/incident-response-search-state-corruption.md) — covers the `CNCF Mission Generation` workflow's separate direct-to-`master` push of `search-state.json`, which (unlike `fixes/index.json`) has no content-validation gate at all
 - [`runbooks/incident-response-unsafe-mission-merge.md`](../runbooks/incident-response-unsafe-mission-merge.md) — covers the `CNCF Mission Generation` workflow's `--admin` auto-merge bypassing `Mission Safety Scan` and `Validate Mission Schema`, and separately, `Mission Safety Scan`'s own false-green on `runbooks/**`-only PRs
-- [`runbooks/incident-response-scheduled-workflow-failure.md`](../runbooks/incident-response-scheduled-workflow-failure.md) — manual detection for a silent job failure (or missing run) in any of the scheduled/publish/security-scan workflows now covered by `scheduled-workflow-failure-issue.yml` (see "Follow-up not covered by this document" above), kept for the one remaining uncovered workflow (`mission-safety-scan.yml`) and for a passing-but-corrupt publish that the alert's job-failure check cannot see; also now covers event-triggered reusable-workflow callers, since the same silent-failure risk applies there too (worked example: `pr-verifier.yml`'s #3336 incident, fixed by #3441)
+- [`runbooks/incident-response-scheduled-workflow-failure/`](../runbooks/incident-response-scheduled-workflow-failure/) — manual detection for a silent job failure (or missing run) in any of the scheduled/publish/security-scan workflows now covered by `scheduled-workflow-failure-issue.yml` (see "Follow-up not covered by this document" above), kept for the one remaining uncovered workflow (`mission-safety-scan.yml`) and for a passing-but-corrupt publish that the alert's job-failure check cannot see; also now covers event-triggered reusable-workflow callers, since the same silent-failure risk applies there too (worked example: `pr-verifier.yml`'s #3336 incident, fixed by #3441)
 - [`runbooks/POSTMORTEM_TEMPLATE.md`](../runbooks/POSTMORTEM_TEMPLATE.md)
 - [`docs/BRANCH_PROTECTION.md`](./BRANCH_PROTECTION.md)

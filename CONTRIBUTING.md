@@ -336,7 +336,7 @@ workflow files). When your PR lands only the script half:
   remained.
 - **Carry the spec in-repo**: the workflow half's exact YAML belongs in the
   tracker issue body (or the runbook's "Prevention (specs tracked, not
-  implemented)" section, the convention `runbooks/incident-response-scheduled-workflow-failure.md`
+  implemented)" section, the convention `runbooks/incident-response-scheduled-workflow-failure/prevention-specs.md`
   established), never only in a PR body — PRs merge, issues close, runbooks
   stay. A closed issue is not a durable home for a spec (#3992).
 - `scripts/__tests__/workflow-half-tracker-drift.test.mjs` pins this rule:
