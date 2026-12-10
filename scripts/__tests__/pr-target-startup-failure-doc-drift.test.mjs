@@ -549,6 +549,28 @@ describe('pull_request_target startup_failure burst runbook drift guards', () =>
     expect(readme).toContain('the next patrol run (the 2026-12-10 08:13 UTC slot) then files a successor burst tracker - its 26h lookback still sees the pre-recovery runs and its dedup read is open-only over the finally-closed tracker - which is the reporting half of the close condition, not a defect, and whose own all-clear can first arrive at the 2026-12-11 slot')
   })
 
+  it('records the post-slot outcome: the slot filed the successor with run_count 4, and the 10-vs-4 gap is the window edge, not a miscount', () => {
+    // The pre-slot paragraph above records run_count=10 (verified
+    // 06:50 UTC); the slot itself ran 08:26:59Z and found 4, because
+    // the cron delay moved the window edge from the predicted
+    // 06:13:00Z to 06:26:59Z, dropping the six pre-edge in-class
+    // runs (four on scanner/fix-4125-audit-clean at 06:14:13-15Z,
+    // two on scanner/fix-4124-canary-main-tests at 06:16:39Z) and
+    // leaving the four 13:39:33-36Z runs the #4143 run table
+    // carries. Without the post-slot addendum, a reader reconciling
+    // the runbook's 10 against the successor's 4 finds a gap the
+    // committed text does not explain; the addendum closes it and
+    // keeps both counts as verifiable snapshots with their own
+    // timestamps.
+    expect(runbook).toContain('**Post-slot verification (2026-12-10 08:27 UTC):**')
+    expect(runbook).toContain('[48504701723](https://github.com/kubestellar/console-kb/actions/runs/48504701723)')
+    expect(runbook).toContain('{"status":"burst","run_count":"4","lookback_hours":26,"action":"issue"}')
+    expect(runbook).toContain('[#4143](https://github.com/kubestellar/console-kb/issues/4143) is\nthe filed successor (08:27:07 UTC)')
+    expect(runbook).toContain('the cron delay moved\nthe window edge from the predicted 06:13:00Z to 06:26:59Z')
+    expect(runbook).toContain('four on\n`scanner/fix-4125-audit-clean` at 06:14:13-15Z, two on\n`scanner/fix-4124-canary-main-tests` at 06:16:39Z')
+    expect(runbook).toContain('The prediction\'s falsifiable half -\nthat the slot files, not reports clean - is what landed; the count\nitself was always window-edge arithmetic, not a forecast')
+  })
+
   it('records the collateral close of the first-slot record\'s own tracker, so its closed state is not misread as the window closing', () => {
     // #4079 (the tracking issue for this first-slot record) was closed
     // by the hive's closed-by-merged-pr sweep at 2026-12-07T22:34:31Z

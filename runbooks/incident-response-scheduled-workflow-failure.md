@@ -536,6 +536,24 @@ file. If the successor is collateral-closed before its own
 all-clear arrives, the audit reports it as a violation and the
 reopen rule above applies to it exactly as it did to #4095.
 
+**Post-slot verification (2026-12-10 08:27 UTC):** the slot ran at
+08:26:59Z (run
+[48504701723](https://github.com/kubestellar/console-kb/actions/runs/48504701723),
+`success`) and the prediction landed: `PATROL_SUMMARY` reported
+`{"status":"burst","run_count":"4","lookback_hours":26,"action":"issue"}`
+and issue
+[#4143](https://github.com/kubestellar/console-kb/issues/4143) is
+the filed successor (08:27:07 UTC). The count it found is 4, not
+the 10 the pre-slot verification recorded: the cron delay moved
+the window edge from the predicted 06:13:00Z to 06:26:59Z, which
+dropped the six pre-edge in-class runs (four on
+`scanner/fix-4125-audit-clean` at 06:14:13-15Z, two on
+`scanner/fix-4124-canary-main-tests` at 06:16:39Z) and left the
+four 13:39:33-36Z runs on `scanner/fix-4095-org-scope-escalation`
+the #4143 run table carries. The prediction's falsifiable half -
+that the slot files, not reports clean - is what landed; the count
+itself was always window-edge arithmetic, not a forecast.
+
 **Closing the loop: the tracker's close condition.** The burst-tracking
 issue the patrol opens (or comments on) stays open until TWO conditions
 hold: the burst clears (no new in-class `startup_failure` runs), AND a
