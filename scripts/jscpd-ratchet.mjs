@@ -13,6 +13,22 @@ import { appendStepSummaryTable } from './lib/step-summary-table.mjs';
 const log = createLogger('jscpd-ratchet');
 
 /**
+ * Exact-version pin (kubestellar/console#25319 ruling, the console-kb
+ * instance): `npx --yes jscpd` resolves whatever the registry serves as
+ * latest at run time and executes it inside the scripts-tests.yml
+ * duplication-check job, and jscpd is absent from
+ * scripts/package-lock.json, so nothing else constrains the version.
+ * Pinning keeps both the supply chain and the clone-count verdict
+ * reproducible against the committed jscpd-baseline.json. The same pin
+ * already landed on the siblings: console Makefile JSCPD_VERSION :=
+ * 5.4.3 (#25375), console-marketplace 5.4.3 (#1085), homebrew-tap
+ * 5.4.2. Bump deliberately, re-checking the baseline in the same PR.
+ * The pin test in scripts/__tests__/jscpd-ratchet.pin.test.mjs holds
+ * this form.
+ */
+export const JSCPD_VERSION = '5.4.3';
+
+/**
  * Classifies a measured clone count against the committed baseline. Pure and
  * exported so the behavior tests can drive the three-way classification
  * in-process: this script's body runs only as a spawned CLI (the same v8
@@ -44,7 +60,7 @@ const outDir = mkdtempSync(join(tmpdir(), 'jscpd-'));
 try {
   const run = spawnSync(
     'npx',
-    ['--yes', 'jscpd', '--config', '.jscpd.json', '--reporters', 'console,json', '--output', outDir],
+    ['--yes', `jscpd@${JSCPD_VERSION}`, '--config', '.jscpd.json', '--reporters', 'console,json', '--output', outDir],
     { stdio: 'inherit' },
   );
   if (run.error) throw run.error;
