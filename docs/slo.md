@@ -608,12 +608,14 @@ single-line alarm body with the schedule-trigger failure-mode
 wording), pure helpers in `scripts/lib/patrol-canary.mjs`, coverage
 in `scripts/__tests__/patrol-canary.test.mjs` /
 `scripts/__tests__/workflow-failure-notify-patrol-canary-cli.test.mjs`,
-and the runbook's spec 10 carries the workflow-half step (a
+and the runbook's spec 10 step (a
 `Check startup-failure patrol ran in last 24h` step in
-`alert-canary.yml`) for a workflows-capable lane to apply - this
-lane's token cannot push workflow files. Until that step lands, the
-patrol's liveness stays manually detected (the Actions history check
-the spec 10 by-hand form shortcuts).
+`alert-canary.yml`) is landed in the same PR: the canary job now
+counts the patrol's own runs through `patrol-canary-run-count` and
+raises the `Workflow failure: Startup Failure Patrol` alarm on a
+zero-run window, so the patrol's liveness is watched by the same
+canary that watches the alert's (the by-hand form in spec 10 still
+works between canary runs).
 
 Separately, the section 2 "known exception" above (`cncf-mission-gen.yml`'s
 `--admin` auto-merge bypassing `Mission Safety Scan` and `Validate Mission Schema`)

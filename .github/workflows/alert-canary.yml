@@ -93,3 +93,55 @@ jobs:
               --label "workflow-failure,kind/bug,lifecycle/frozen" --body "$BODY"
           fi
           exit 1
+
+      - name: Check startup-failure patrol ran in last 24h
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          PATROL_FILE: startup-failure-patrol.yml
+        # The patrol is the only detector for the pull_request_target
+        # startup_failure burst class, and a patrol that never runs at
+        # all is invisible to every existing layer: the alert's
+        # workflow_run arm fires only when a patrol run completes, and
+        # the step above checks only scheduled-workflow-failure-issue.yml
+        # (#4135). The count query is delegated to the tested
+        # patrol-canary-run-count mode of
+        # scripts/workflow-failure-notify.mjs (pinned by
+        # scripts/__tests__/workflow-failure-notify-patrol-canary-cli.test.mjs):
+        # it queries the Actions API scoped to the patrol's own runs
+        # endpoint with the window stated server-side and .total_count
+        # as the count, prints one run_count=<N> line, and exits 1 on a
+        # failed query - so a dead query reds this step instead of
+        # leaving COUNT empty for the -gt 0 guard below (the
+        # empty-string false-alarm path). Any conclusion counts: the
+        # patrol's job is to run, whatever it finds.
+        run: |
+          COUNT=$(node scripts/workflow-failure-notify.mjs patrol-canary-run-count)
+          COUNT=${COUNT#run_count=}
+          echo "Patrol runs in the last 24h: $COUNT"
+          if [ "$COUNT" -gt 0 ]; then
+            exit 0
+          fi
+
+          # Dedup + body rendering: the same check-existing-issue shape
+          # the step above uses, against the alert workflow's own
+          # "Workflow failure: <name>" title shape with the PATROL's
+          # workflow name - so a dead-patrol alarm dedups onto the same
+          # tracker a FAILING patrol run already files through the
+          # alert's failure arm, instead of opening a second one.
+          WORKFLOW_NAME="Startup Failure Patrol"
+          TITLE="Workflow failure: $WORKFLOW_NAME"
+          export WORKFLOW_NAME
+          EXISTING=$(gh issue list --repo "$REPOSITORY" --state open \
+            --label workflow-failure \
+            --search "in:title \"$TITLE\"" \
+            --json number,title \
+            --jq "[.[] | select(.title == \"$TITLE\")] | .[0].number // empty")
+          BODY=$(node scripts/workflow-failure-notify.mjs patrol-canary-body)
+          if [ -n "$EXISTING" ]; then
+            gh issue comment "$EXISTING" --repo "$REPOSITORY" --body "$BODY"
+          else
+            gh issue create --repo "$REPOSITORY" --title "$TITLE" \
+              --label "workflow-failure,kind/bug,lifecycle/frozen" --body "$BODY"
+          fi
+          exit 1

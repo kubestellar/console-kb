@@ -1145,12 +1145,15 @@ here because a patrol that never trips the alert is not evidence of
 non-coverage: the only signals the alert can carry for these two
 workflows are their own `failure` conclusions, and a patrol that
 finds nothing (clean window) or finds bursts (its job) both exit 0.
-A dead patrol is caught by nothing automated today: the canary
-counts the ALERT's runs, not the patrol's, and no other workflow
-watches the patrol's own run history - a patrol that silently stops
-being scheduled would leave only the manual history check below as
-its detector (the same liveness hole the canary closed for the alert
-itself, one workflow short).
+A dead patrol is caught by the alert canary's
+`Check startup-failure patrol ran in last 24h` step (spec 10 below,
+landed from #4135): the canary job now also counts the PATROL's own
+runs through the tested `patrol-canary-run-count` mode and alarms on
+a zero-run window, so a patrol that silently stops being scheduled
+files the same `Workflow failure: Startup Failure Patrol` tracker a
+failing patrol run already files (previously only the manual history
+check below detected it - the same liveness hole the canary closed
+for the alert itself, one workflow short).
 
 Before the patrol landed, the only reliable detection surface for
 `startup_failure` was querying
@@ -1635,12 +1638,14 @@ Notes for the applier:
   (cncf-mission-gen, platform-install-gen, fuzz, codeql 05:30) so the
   canary does not contend with the same-window runners; it also lands
   after `stale.yml`'s midnight sweep.
-- **The patrol-liveness half this note deferred now has its tested
-  script half** ([#4135](https://github.com/kubestellar/console-kb/issues/4135),
+- **The patrol-liveness half this note deferred is now fully landed**
+  ([#4135](https://github.com/kubestellar/console-kb/issues/4135),
   the port of kubestellar/homebrew-tap's #837 shape): the note below
   said "keep it out of this spec until the patrol exists here", the
-  patrol landed 2026-12-07, and the modes a patrol-liveness step calls
-  are now landed and tested -
+  patrol landed 2026-12-07, and both the tested modes a
+  patrol-liveness step calls and the step itself
+  (alert-canary.yml's `Check startup-failure patrol ran in last 24h`,
+  spec 10 below) are landed -
   `patrol-canary-run-count` / `patrol-canary-body` of
   `scripts/workflow-failure-notify.mjs`, pure helpers in
   `scripts/lib/patrol-canary.mjs`, pinned by
@@ -2059,22 +2064,24 @@ node scripts/check-burst-tracker-closes.mjs --audit kubestellar/console-kb
 
 ### Spec 10: `alert-canary.yml` patrol-liveness step (from #4135)
 
-**Not yet landed.** The tested script half exists on `master`:
+**Landed** (the workflow-file half of #4135, applied from this spec):
+alert-canary.yml's `Check startup-failure patrol ran in last 24h`
+step runs after the alert check. The tested script half it calls:
 `patrol-canary-run-count` / `patrol-canary-body` modes of
 `scripts/workflow-failure-notify.mjs` (pure helpers in
 `scripts/lib/patrol-canary.mjs`, pinned by
 `scripts/__tests__/patrol-canary.test.mjs` and
 `scripts/__tests__/workflow-failure-notify-patrol-canary-cli.test.mjs`).
-No executed line of any workflow invokes them yet - this section is
-the durable in-repo home for the step YAML, so a workflows-capable
-lane can apply it mechanically without archaeology (the same recovery
-specs 6 and 9 performed for the folded specs #4063 and #4106 carried).
+The step YAML below is the wiring that landed, kept here as the
+record of what runs (the same record shape specs 6 and 9 keep for
+the folded specs #4063 and #4106 carried).
 
-Why the step exists: the spec 1 "Feedback loop into the alert"
-paragraph above records that "a dead patrol is caught by nothing
-automated today: the canary counts the ALERT's runs, not the
-patrol's, and no other workflow watches the patrol's own run
-history". The alert's gate reaches the patrol only through
+Why the step exists (the pre-landing state this spec closed): the
+spec 1 "Feedback loop into the alert" paragraph above recorded that
+"a dead patrol is caught by nothing automated today: the canary
+counts the ALERT's runs, not the patrol's, and no other workflow
+watches the patrol's own run history" - the gap this step closed.
+The alert's gate reaches the patrol only through
 `failure AND schedule`, so a patrol run that merely fails is seen
 (it reds the alert) while a patrol that NEVER runs produces zero
 `workflow_run` events, zero gate evaluations and zero signal - and a
@@ -2094,11 +2101,11 @@ runs in the 26 hours to 2026-12-09 23:38Z; last in-class
 kubestellar/homebrew-tap's #837 shape (its script half PR #872),
 adapted to this repository's Node layout.
 
-One edit to `.github/workflows/alert-canary.yml`: a second step in
-the existing `canary` job, after the "Check alert workflow ran in
-last 24h" step (the job's existing permissions already cover it:
-`actions: read` for the runs query, `issues: write` for the alarm,
-`contents: read` for the script checkout):
+The landed step, as applied to `.github/workflows/alert-canary.yml`
+(a second step in the existing `canary` job, after the "Check alert
+workflow ran in last 24h" step; the job's existing permissions
+already cover it: `actions: read` for the runs query, `issues:
+write` for the alarm, `contents: read` for the script checkout):
 
 ```yaml
       - name: Check startup-failure patrol ran in last 24h
@@ -2176,14 +2183,14 @@ Notes for the applier:
   uses); if the dedup is delegated to a tested
   `check-existing-issue` mode later (the tap's shape), the step
   shrinks to the count guard, the body call and the create/comment.
-- After this lands, flip the docs in the same change: the spec 5
-  note's "patrol-liveness half" paragraph, the "Feedback loop into
-  the alert" paragraph's "caught by nothing automated today" line,
-  and the corresponding `docs/slo.md` paragraph must all flip from
-  the not-yet-wired caveat to naming the landed step. The
-  `patrol-canary-doc-drift` suite
-  (`scripts/__tests__/patrol-canary-doc-drift.test.mjs`) pins both
-  directions, the same flip the alert canary's own
+- The docs flipped in the same change that landed the step: the
+  spec 5 note's "patrol-liveness half" paragraph, the "Feedback loop
+  into the alert" paragraph's "caught by nothing automated today"
+  line, and the corresponding `docs/slo.md` paragraph all flipped
+  from the not-yet-wired caveat to naming the landed step, exactly
+  as the `patrol-canary-doc-drift` suite
+  (`scripts/__tests__/patrol-canary-doc-drift.test.mjs`) pins in
+  both directions - the same flip the alert canary's own
   `alert-canary-doc-drift.test.mjs` enforces.
 
 The by-hand form, between canary runs:

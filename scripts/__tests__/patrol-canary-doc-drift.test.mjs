@@ -7,14 +7,15 @@
  * "Feedback loop into the alert" paragraphs in
  * runbooks/incident-response-scheduled-workflow-failure.md.
  *
- * The tested script half has landed (issue #4135:
+ * Both halves have landed (issue #4135: the script half's
  * `patrol-canary-run-count` / `patrol-canary-body` in
  * scripts/workflow-failure-notify.mjs, helpers in
- * scripts/lib/patrol-canary.mjs); the workflow half (a
+ * scripts/lib/patrol-canary.mjs; and the workflow half, a
  * `Check startup-failure patrol ran in last 24h` step in
- * alert-canary.yml, runbook spec 10) has NOT. These tests pin the
- * SPLIT state in BOTH directions, so the two halves cannot drift
- * apart silently - the same shape alert-canary-doc-drift.test.mjs
+ * alert-canary.yml, runbook spec 10). These tests pin the state in
+ * BOTH directions, so the docs cannot claim wired coverage while no
+ * workflow invokes the mode, nor keep the not-wired caveat after it
+ * lands - the same shape alert-canary-doc-drift.test.mjs
  * enforces for the alert canary's own two halves:
  *
  *   1. detection is on the mode invocation itself - not step names
@@ -29,7 +30,8 @@
  *      half's spec survives outside this issue the way the origin
  *      issues' specs did not (#3992's finding class: closed issues
  *      are not durable homes - the same recovery specs 6 and 9
- *      performed).
+ *      performed); with the step landed, the YAML is the record of
+ *      what runs.
  *
  * Pure filesystem reads: no network, no GitHub API calls.
  */
@@ -141,13 +143,14 @@ describe('patrol-canary doc drift guards', () => {
     }
   })
 
-  it('no workflow invokes the mode yet (flip guard: the split state is the pinned present)', () => {
+  it('a workflow invokes the mode (flip guard: the wired state is the pinned present)', () => {
     // The companion to the conditional test above, asserting the
-    // filesystem side directly: the script half is landed and the
-    // workflow half is not, so this reads false today. When a
-    // workflows-capable lane lands the step, the conditional test
-    // above flips to the wired branch and fails until the docs
-    // follow - the same-change pairing this suite enforces.
-    expect(workflowsInvokePatrolCanaryMode()).toBe(false)
+    // filesystem side directly: the script half landed first and the
+    // workflow half (alert-canary.yml's patrol-liveness step, spec
+    // 10) landed after, so this reads true now. If the invocation is
+    // ever removed, the conditional test above flips back to the
+    // not-wired branch and fails until the docs follow - the
+    // same-change pairing this suite enforces.
+    expect(workflowsInvokePatrolCanaryMode()).toBe(true)
   })
 })
