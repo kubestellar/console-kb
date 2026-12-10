@@ -39,10 +39,10 @@ const __dirname = dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = join(__dirname, '..', '..')
 const WORKFLOWS_DIR = join(REPO_ROOT, '.github', 'workflows')
 const CONTRIBUTING = join(REPO_ROOT, 'CONTRIBUTING.md')
-const RUNBOOK = join(
+const RUNBOOK_DIR = join(
   REPO_ROOT,
   'runbooks',
-  'incident-response-scheduled-workflow-failure.md',
+  'incident-response-scheduled-workflow-failure',
 )
 const SLO = join(REPO_ROOT, 'docs', 'slo.md')
 
@@ -125,7 +125,14 @@ const SPLIT_HALVES = [
 
 describe('workflow-half tracker drift guards', () => {
   const contributing = readFileSync(CONTRIBUTING, 'utf8')
-  const runbook = readFileSync(RUNBOOK, 'utf8')
+  const runbook = [
+    'scope-and-incident-classes.md',
+    'push-triggered-incident-class.md',
+    'detection-and-response.md',
+    'prevention-specs.md',
+  ]
+    .map((part) => readFileSync(join(RUNBOOK_DIR, part), 'utf8'))
+    .join('\n')
   const slo = readFileSync(SLO, 'utf8')
 
   it('every unlanded runbook spec section is enumerated in SPLIT_HALVES', () => {

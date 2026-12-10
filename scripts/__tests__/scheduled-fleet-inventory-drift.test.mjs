@@ -8,7 +8,7 @@
  * hand-maintained inventories describe the same fleet in prose:
  *
  *   1. the Scope table in
- *      runbooks/incident-response-scheduled-workflow-failure.md
+ *      runbooks/incident-response-scheduled-workflow-failure/ (split #4145)
  *   2. that runbook's Detection section (the `for wf in ...` fallback
  *      history-check loop and the missing-cadence list)
  *   3. runbooks/README.md's index row for the same runbook
@@ -42,7 +42,7 @@ import { fileURLToPath } from 'node:url'
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = join(__dirname, '..', '..')
 const WORKFLOWS_DIR = join(REPO_ROOT, '.github', 'workflows')
-const RUNBOOK = join(REPO_ROOT, 'runbooks', 'incident-response-scheduled-workflow-failure.md')
+const RUNBOOK_DIR = join(REPO_ROOT, 'runbooks', 'incident-response-scheduled-workflow-failure')
 const RUNBOOKS_README = join(REPO_ROOT, 'runbooks', 'README.md')
 const SLO = join(REPO_ROOT, 'docs', 'slo.md')
 const ALERT_WORKFLOW = join(WORKFLOWS_DIR, 'scheduled-workflow-failure-issue.yml')
@@ -81,7 +81,14 @@ function alertWatchList(alertText = readFileSync(ALERT_WORKFLOW, 'utf-8')) {
 }
 
 describe('scheduled-workflow fleet inventory drift guards', () => {
-  const runbook = readFileSync(RUNBOOK, 'utf-8')
+  const runbook = [
+    'scope-and-incident-classes.md',
+    'push-triggered-incident-class.md',
+    'detection-and-response.md',
+    'prevention-specs.md',
+  ]
+    .map((part) => readFileSync(join(RUNBOOK_DIR, part), 'utf8'))
+    .join('\n')
   const runbooksReadme = readFileSync(RUNBOOKS_README, 'utf-8')
   const slo = readFileSync(SLO, 'utf-8')
   const fleet = scheduledFleet()

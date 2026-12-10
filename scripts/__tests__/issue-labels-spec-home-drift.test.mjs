@@ -42,10 +42,10 @@ import { fileURLToPath } from 'node:url'
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = join(__dirname, '..', '..')
 const WORKFLOWS_DIR = join(REPO_ROOT, '.github', 'workflows')
-const RUNBOOK = join(
+const RUNBOOK_DIR = join(
   REPO_ROOT,
   'runbooks',
-  'incident-response-scheduled-workflow-failure.md',
+  'incident-response-scheduled-workflow-failure',
 )
 const SCRIPT = join(REPO_ROOT, 'scripts', 'check-issue-labels.mjs')
 
@@ -65,7 +65,14 @@ function workflowsInvokeGate() {
 }
 
 describe('issue-labels gate wiring spec home (runbook spec 7) drift guards', () => {
-  const runbook = readFileSync(RUNBOOK, 'utf8')
+  const runbook = [
+    'scope-and-incident-classes.md',
+    'push-triggered-incident-class.md',
+    'detection-and-response.md',
+    'prevention-specs.md',
+  ]
+    .map((part) => readFileSync(join(RUNBOOK_DIR, part), 'utf8'))
+    .join('\n')
   const wired = workflowsInvokeGate()
 
   it('the runbook carries spec 7 with its YAML block while the gate job is unwired', () => {

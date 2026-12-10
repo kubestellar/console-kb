@@ -4,7 +4,7 @@
  * Documentation-drift invariants for the alert-liveness canary: the
  * fourth alert blind spot docs/slo.md records, and the
  * "alerting workflow's own silent failure" bullet in
- * runbooks/incident-response-scheduled-workflow-failure.md.
+ * runbooks/incident-response-scheduled-workflow-failure/ (split #4145).
  *
  * Both halves have landed: the tested script half (`canary-run-count` /
  * `canary-body` in scripts/workflow-failure-notify.mjs, helpers in
@@ -42,10 +42,10 @@ import { fileURLToPath } from 'node:url'
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = join(__dirname, '..', '..')
 const WORKFLOWS_DIR = join(REPO_ROOT, '.github', 'workflows')
-const RUNBOOK = join(
+const RUNBOOK_DIR = join(
   REPO_ROOT,
   'runbooks',
-  'incident-response-scheduled-workflow-failure.md',
+  'incident-response-scheduled-workflow-failure',
 )
 const SLO = join(REPO_ROOT, 'docs', 'slo.md')
 
@@ -82,7 +82,14 @@ function workflowsInvokeCanaryMode() {
 }
 
 describe('alert-canary doc drift guards', () => {
-  const runbook = readFileSync(RUNBOOK, 'utf-8')
+  const runbook = [
+    'scope-and-incident-classes.md',
+    'push-triggered-incident-class.md',
+    'detection-and-response.md',
+    'prevention-specs.md',
+  ]
+    .map((part) => readFileSync(join(RUNBOOK_DIR, part), 'utf8'))
+    .join('\n')
   const slo = readFileSync(SLO, 'utf-8')
 
   it('docs/slo.md records the fourth blind spot with the both-halves-landed state', () => {

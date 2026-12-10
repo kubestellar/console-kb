@@ -1,7 +1,7 @@
 /**
  * Documentation-drift invariants for the `pull_request_target`
  * `startup_failure` burst incident class documented in
- * runbooks/incident-response-scheduled-workflow-failure.md.
+ * runbooks/incident-response-scheduled-workflow-failure/ (split #4145).
  *
  * The runbook's "Incident class: correlated `startup_failure` bursts
  * across all four `pull_request_target` workflows" section makes four
@@ -36,7 +36,7 @@ import { fileURLToPath } from 'node:url'
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = join(__dirname, '..', '..')
 const WORKFLOWS_DIR = join(REPO_ROOT, '.github', 'workflows')
-const RUNBOOK = join(REPO_ROOT, 'runbooks', 'incident-response-scheduled-workflow-failure.md')
+const RUNBOOK_DIR = join(REPO_ROOT, 'runbooks', 'incident-response-scheduled-workflow-failure')
 const SLO = join(REPO_ROOT, 'docs', 'slo.md')
 const ALERT_WORKFLOW = join(WORKFLOWS_DIR, 'scheduled-workflow-failure-issue.yml')
 
@@ -65,7 +65,14 @@ function workflowsUsingTrigger(trigger) {
 }
 
 describe('pull_request_target startup_failure burst runbook drift guards', () => {
-  const runbook = readFileSync(RUNBOOK, 'utf-8')
+  const runbook = [
+    'scope-and-incident-classes.md',
+    'push-triggered-incident-class.md',
+    'detection-and-response.md',
+    'prevention-specs.md',
+  ]
+    .map((part) => readFileSync(join(RUNBOOK_DIR, part), 'utf8'))
+    .join('\n')
 
   it('documents the burst incident class with its evidence table', () => {
     expect(runbook).toContain(

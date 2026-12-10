@@ -1,7 +1,7 @@
 /**
  * Documentation-drift invariants for the push-triggered
  * `Fuzzing`/`Scripts Tests` alert blind spot documented in
- * runbooks/incident-response-scheduled-workflow-failure.md's
+ * runbooks/incident-response-scheduled-workflow-failure/ (split #4145)'s
  * "push-triggered `Fuzzing`/`Scripts Tests` failures raise no alert"
  * incident class.
  *
@@ -61,7 +61,7 @@ import { fileURLToPath } from 'node:url'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = join(__dirname, '..', '..')
-const RUNBOOK = join(REPO_ROOT, 'runbooks', 'incident-response-scheduled-workflow-failure.md')
+const RUNBOOK_DIR = join(REPO_ROOT, 'runbooks', 'incident-response-scheduled-workflow-failure')
 const SLO = join(REPO_ROOT, 'docs', 'slo.md')
 const ALERT_WORKFLOW = join(REPO_ROOT, '.github', 'workflows', 'scheduled-workflow-failure-issue.yml')
 const FUZZ_WORKFLOW = join(REPO_ROOT, '.github', 'workflows', 'fuzz.yml')
@@ -72,7 +72,14 @@ const INVARIANTS_TEST = join(
 const BUILD_INDEX = join(REPO_ROOT, 'scripts', 'build-index.mjs')
 
 describe('push-triggered test-failure alert-gap runbook drift guards', () => {
-  const runbook = readFileSync(RUNBOOK, 'utf-8')
+  const runbook = [
+    'scope-and-incident-classes.md',
+    'push-triggered-incident-class.md',
+    'detection-and-response.md',
+    'prevention-specs.md',
+  ]
+    .map((part) => readFileSync(join(RUNBOOK_DIR, part), 'utf8'))
+    .join('\n')
 
   it('documents the incident class with its evidence table', () => {
     expect(runbook).toContain(
