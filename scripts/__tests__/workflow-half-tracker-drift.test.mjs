@@ -128,6 +128,16 @@ const SPLIT_HALVES = [
       '### Spec 10: `alert-canary.yml` patrol-liveness step (from #4135)',
     script: 'scripts/workflow-failure-notify.mjs',
   },
+  {
+    name: 'select-tracker dedup-selection mode',
+    modeString: 'workflow-failure-notify.mjs select-tracker',
+    specHeading:
+      "### Spec 11: `select-tracker` dedup-selection mode, the five sites' rewiring (from #4156)",
+    script: 'scripts/workflow-failure-notify.mjs',
+    // The invocation names the script's own file, so the needle the
+    // script must contain is the bare mode, not the full command.
+    scriptNeedle: "case 'select-tracker'",
+  },
 ]
 
 describe('workflow-half tracker drift guards', () => {

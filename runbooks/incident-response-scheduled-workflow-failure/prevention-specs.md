@@ -1106,3 +1106,42 @@ node scripts/workflow-failure-notify.mjs patrol-canary-run-count
 `PATROL_FILE=startup-failure-patrol.yml` in the environment), which
 prints the patrol's own run count for the last 24 hours straight
 from the Actions API - the exact query the step wires.
+
+### Spec 11: `select-tracker` dedup-selection mode, the five sites' rewiring (from #4156)
+
+**Script half landed, workflow half not yet wired** (issue #4156,
+this repository's instance of the accepted
+kubestellar/console-marketplace#1245 ruling, Option A: extract the
+mode now + land the copy-identity drift gate): the tested
+`select-tracker` mode of `scripts/workflow-failure-notify.mjs` (pure
+helpers in `scripts/lib/tracker-select.mjs`, pinned by
+`scripts/__tests__/tracker-select.test.mjs` and
+`scripts/__tests__/workflow-failure-notify-select-tracker-cli.test.mjs`)
+prints the open issue number whose title exactly equals the required
+`SEARCH_TITLE` env, reduces a multi-match to the oldest with a
+`::warning::` on stderr naming every match, and exits 1 on a dead or
+unparsable query so a broken dedup never reads as no-open-issue - the
+polarity rule canary-run-count and the patrol's list-runs already
+carry. The title crosses to the jq program through `env.SEARCH_TITLE`
+(never `--arg`: gh's embedded `--jq` rejects the external jq binary's
+flag; and never interpolation: the env form is the shell-injection
+hardening console's #13720 fix established for this same query).
+`LABEL` defaults to `workflow-failure`.
+
+No workflow invokes the mode at this head: the five sites that
+pasted the search-then-select dedup block inline
+(`scheduled-workflow-failure-issue.yml`'s open-issue check,
+`alert-canary.yml`'s alert-liveness and patrol-liveness legs, and
+`startup-failure-patrol.yml`'s open-issue check and clean-window
+comment step) still run their inline copies until the rewiring below
+lands. The rewiring, for a workflows-capable lane (this lane's token
+cannot push workflow files), is mechanical at every site: set
+`SEARCH_TITLE` in the step env (or export it at call time for the
+canary's dynamic titles), keep `LABEL` unset for the default filter,
+and replace the `EXISTING=$(gh issue list ...)` paste with
+`EXISTING=$(node scripts/workflow-failure-notify.mjs select-tracker)`.
+The copy-identity drift gate (`check_workflow_inline_drift.py` shape
+from console-marketplace #1247, which console ported as #25601 and
+kubestellar-mcp as PR #1550) is the ruling's second half and lands
+with the rewiring, warning-only first per the
+console-marketplace#1200 owner-ruling shape.
