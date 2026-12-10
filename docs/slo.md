@@ -421,6 +421,20 @@ reaching the 13:39:36Z last in-class failure). The file is the
 reporting half of the close condition, not a defect; the successor's
 own all-clear can first arrive at the 2026-12-11 08:13 UTC slot,
 and until then its close condition is unmet exactly as #4095's was.
+**Superseded 2026-12-10 14:34:56Z**: the org owner closed the
+successor with a detector-replay ruling before any all-clear could
+arrive (the event gate has been open since the 2026-12-09 policy;
+the filing's lookback still held pre-policy runs), so the all-clear
+the paragraph waited for can no longer land on any timeline, and
+the 2026-12-11 slot's expected shape is instead a green silent
+clean window with no open tracker to comment on. The successor's
+owner close is a `User` close with its ruling on the timeline - its
+own evidence, not a contract violation - but the landed close audit
+has no human-close arm, so it reports that close as a standing
+false VIOLATION on every patrol run until the classifier learns
+the closer-actor read (the runbook's spec 9 follow-up). The durable
+window facts are unchanged: zero in-class `startup_failure` runs
+in this repository since 2026-12-09T13:39:36Z.
 
 **The audit's own blind spot, found and fixed the day after its
 wiring landed (#4131)**: the audit as landed walked only the

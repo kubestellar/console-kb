@@ -729,6 +729,81 @@ describe('pull_request_target startup_failure burst runbook drift guards', () =>
     )
   })
 
+  it('records the successor owner close that superseded the recorded endgame: the replay ruling, the scoped reopen rule, and the green-silent expected shape of the 2026-12-11 slot', () => {
+    // At 2026-12-10T14:34:56Z the org owner closed the successor
+    // tracker with a detector-replay ruling before any clean-window
+    // all-clear could arrive - the endgame the pre-slot paragraph
+    // predicted (all-clear at the 2026-12-11 slot, reopen rule for a
+    // collateral close) was superseded within six hours of being
+    // recorded. Without this record, a responder reading the pre-slot
+    // paragraph expects the successor open until Dec 11 and a reader
+    // of the tenth-close paragraph expects the all-clear to be the
+    // durable signal - both wrong for a finally-owner-closed tracker
+    // whose all-clear can no longer land anywhere. The paragraph must
+    // also scope the reopen rule to Bot closes: it was written for
+    // sweep closes and applied ten times; a User close with its
+    // ruling on the timeline is its own evidence.
+    expect(runbook).toContain(
+      '**Post-close verification 2026-12-10 18:55 UTC, the successor\'s own\nowner close, and the supersession of the recorded endgame:**',
+    )
+    expect(runbook).toContain('closed it two seconds later\nat 14:34:56Z (`not_planned`, actor `clubanderson`, a `User` close -')
+    expect(runbook).toContain('the first close of a burst tracker in this repository\'s history\nmade by a human through the issue UI')
+    expect(runbook).toContain('the filing is detector replay')
+    expect(runbook).toContain('The same ruling closed every\nsame-day fresh tracker but one across the six-repo fleet within\nseven seconds (14:34:50Z through 14:35:00Z: console, console-kb\nthis tracker, console-marketplace, docs, homebrew-tap; the\nkubestellar-mcp tracker alone stayed open under its `hold` label;\norg-wide policies 28092-28097)')
+    expect(runbook).toContain('tracked separately by the\nowner, not by this runbook: this lane does not file a competing\nissue for it')
+    expect(runbook).toContain('The all-clear half is void as a tracker event and alive as a\n  window fact')
+    expect(runbook).toContain('the\n  successor\'s closed state is NOT the window closing')
+    expect(runbook).toContain('equally the\n  missing all-clear is NOT a live burst')
+    expect(runbook).toContain('The reopen rule does not apply')
+    expect(runbook).toContain('the reopen rule is hereby\n  scoped to `Bot` closes: a human close with its ruling on the\n  timeline is its own evidence')
+    expect(runbook).toContain('a green\nsilent run - the patrol\'s first clean window ever in this\nrepository, by design, not a defect')
+    expect(runbook).toContain('A fresh filing\non that or any later slot would mean a NEW in-class\n`startup_failure` run - a genuine recurrence, not replay - and is\nthe one outcome a responder should escalate')
+    // The pre-slot paragraph's reopen-rule sentence must carry the
+    // resolution pointer, so the prediction and its outcome read as
+    // one record rather than two contradicting ones.
+    expect(runbook).toContain('(Resolution, recorded below: it was not collateral-closed but\nowner-closed at 2026-12-10T14:34:56Z with a replay ruling, before\nany all-clear could arrive; the reopen rule does not apply to a\nhuman close, and the 2026-12-11 slot\'s expected shape is now a\ngreen silent clean window - see the post-close verification\nparagraph.)')
+    // docs/slo.md must carry the supersession beside its successor
+    // prediction, so an SLO-only reader is not left waiting for an
+    // all-clear that can no longer arrive.
+    const slo = readFileSync(SLO, 'utf-8')
+    expect(slo).toContain('**Superseded 2026-12-10 14:34:56Z**')
+    expect(slo).toContain('the 2026-12-11 slot\'s expected shape is instead a green silent\nclean window with no open tracker to comment on')
+    expect(slo).toContain('the landed close audit\nhas no human-close arm, so it reports that close as a standing\nfalse VIOLATION on every patrol run until the classifier learns\nthe closer-actor read')
+    // The README index must carry the owner close beside the
+    // successor-filing clause, so an index-only reader cannot expect
+    // an open tracker waiting for its all-clear either.
+    const readme = readFileSync(join(REPO_ROOT, 'runbooks', 'README.md'), 'utf-8')
+    expect(readme).toContain('the successor was then owner-closed 2026-12-10T14:34:56Z with a detector-replay ruling')
+    expect(readme).toContain('a `User` close, its own evidence, not a collateral close')
+    expect(readme).toContain('until its spec 9 follow-up teaches the classifier the closer-actor read')
+    expect(readme).toContain('the 2026-12-11 slot\'s expected shape became a green silent clean window over no open tracker')
+  })
+
+  it('records the audit gap the successor owner close exposed: the classifier has no human-close arm, so a User close reads as a standing false VIOLATION', () => {
+    // The close audit exists to catch collateral closes, and every
+    // collateral close in this repository's class was a bot close.
+    // The successor's owner close is the first User close of a burst
+    // tracker, and the classifier as landed accepts only the patrol's
+    // clean-window comment as compliant evidence - so it reports the
+    // one close this repository most trusts as its seventh standing
+    // VIOLATION on every wired patrol run. The record must state the
+    // verdict line the by-hand run returned, the actor read the fix
+    // needs (the events endpoint already fetched for the
+    // reopened-tracker walk), and the spec 9 follow-up that carries
+    // it; until the fix lands, the violation count must be read with
+    // the post-close paragraph beside it.
+    expect(runbook).toContain('It has no human-close arm, so the by-hand run after\n  this close reports the successor\'s owner close as its seventh\n  VIOLATION (`trackers:2, closes:7, violations:7`, verified live\n  2026-12-10 ~18:50 UTC)')
+    expect(runbook).toContain('a standing false violation\n  over the one close this repository most trusts')
+    expect(runbook).toContain('The gap is a\n  script-half change (the classifier needs a closer-actor read:\n  a `User` close is compliant without an all-clear, exactly the\n  #1262 arm), it is PR-able from this lane')
+    expect(runbook).toContain('The change is specced in the prevention-specs part\'s spec 9\n  section as the successor-record finding\'s follow-up')
+    // The spec 9 section itself must carry the follow-up, so the
+    // change is specced where the landed step's contract lives.
+    const specs = readFileSync(join(RUNBOOK_DIR, 'prevention-specs.md'), 'utf-8')
+    expect(specs).toContain("**Follow-up (the human-close arm, from the 2026-12-10 successor\nowner-close record):**")
+    expect(specs).toContain('the projection needs `actor.login`/`actor.type` beside\n`event`/`created_at`, and `classifyClose` needs the `User`-close\narm')
+    expect(specs).toContain('Bot closes keep the all-clear requirement\nunchanged: every collateral close in this repository\'s class was a\nbot close, and that is the class the audit exists to catch')
+  })
+
   it('names the closed origin issues in the docs as history, with the in-repo spec as the carrier', () => {
     // docs/slo.md's three citations of the orphaned specs must say where
     // the spec lives now; a bare "#3980 carries the working alternative"

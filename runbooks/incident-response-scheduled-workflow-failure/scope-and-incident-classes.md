@@ -537,6 +537,12 @@ regression, a second burst, or a reason to touch any workflow
 file. If the successor is collateral-closed before its own
 all-clear arrives, the audit reports it as a violation and the
 reopen rule above applies to it exactly as it did to #4095.
+(Resolution, recorded below: it was not collateral-closed but
+owner-closed at 2026-12-10T14:34:56Z with a replay ruling, before
+any all-clear could arrive; the reopen rule does not apply to a
+human close, and the 2026-12-11 slot's expected shape is now a
+green silent clean window - see the post-close verification
+paragraph.)
 
 **Post-slot verification (2026-12-10 08:27 UTC):** the slot ran at
 08:26:59Z (run
@@ -555,6 +561,106 @@ four 13:39:33-36Z runs on `scanner/fix-4095-org-scope-escalation`
 the #4143 run table carries. The prediction's falsifiable half -
 that the slot files, not reports clean - is what landed; the count
 itself was always window-edge arithmetic, not a forecast.
+
+**Post-close verification 2026-12-10 18:55 UTC, the successor's own
+owner close, and the supersession of the recorded endgame:** the
+endgame the paragraph above left open - the successor waiting for
+its clean-window all-clear at the 2026-12-11 08:13 UTC slot - did
+not survive the day either. At 14:34:54Z the org owner posted a
+closing comment on the successor and closed it two seconds later
+at 14:34:56Z (`not_planned`, actor `clubanderson`, a `User` close -
+the first close of a burst tracker in this repository's history
+made by a human through the issue UI rather than by the sweep, a
+keyword, or a merged PR's association). The ruling the comment
+carries, verbatim: the event gate is already open (policy 28094,
+this repository's own re-allow, landed 2026-12-09T15:41Z), current
+`pull_request_target` runs conclude `success` or `skipped` with no
+`startup_failure`, so the filing is detector replay - "the burst
+detector is still reading a window that contains runs from before
+the policy landed (2026-12-02 through the fix on 2026-12-09), so it
+re-files the same finding each patrol." The same ruling closed every
+same-day fresh tracker but one across the six-repo fleet within
+seven seconds (14:34:50Z through 14:35:00Z: console, console-kb
+this tracker, console-marketplace, docs, homebrew-tap; the
+kubestellar-mcp tracker alone stayed open under its `hold` label;
+org-wide policies 28092-28097), and
+the comment's own forward work item - "the detector needs to ignore
+runs older than the policy's activation and to dedupe against an
+existing open burst issue per repo" - is tracked separately by the
+owner, not by this runbook: this lane does not file a competing
+issue for it.
+
+What the close does to each half of the recorded endgame:
+
+- The all-clear half is void as a tracker event and alive as a
+  window fact. No clean-window comment can land on the successor's
+  timeline now (the patrol's clean-window step searches open issues
+  only, and the successor is finally closed), so the 2026-12-11
+  slot cannot deliver the all-clear the tenth-close paragraph
+  called the durable signal. The window fact underneath is
+  unchanged and better evidenced than any all-clear: zero
+  in-class `startup_failure` runs in this repository since
+  2026-12-09T13:39:36Z, every `pull_request_target` start since
+  the policy healthy. A reader must not invert the two: the
+  successor's closed state is NOT the window closing (the
+  operational rule this runbook already carries), and equally the
+  missing all-clear is NOT a live burst.
+- The reopen rule does not apply. The rule above says a tracker
+  collateral-closed before its all-clear is reopened over its unmet
+  close condition - the remediation applied ten times to #4095.
+  This close is the first that rule was never written for: a
+  `User` close with a stated root-cause ruling, over a recovered
+  burst, by the same owner whose policy ended the window. The
+  close is recorded, not reopened, and the reopen rule is hereby
+  scoped to `Bot` closes: a human close with its ruling on the
+  timeline is its own evidence, the same trust the all-clear
+  grants the patrol's comment (the ruling the
+  console-marketplace sibling's audit already carries as its
+  #1262 human-close arm).
+- The audit's verdict changes with it, and the landed audit does
+  not know that yet. `scripts/check-burst-tracker-closes.mjs
+  --audit kubestellar/console-kb` re-derives the close contract
+  post-hoc, and the classifier as landed accepts exactly one
+  compliant shape: the patrol's clean-window comment on the
+  timeline. It has no human-close arm, so the by-hand run after
+  this close reports the successor's owner close as its seventh
+  VIOLATION (`trackers:2, closes:7, violations:7`, verified live
+  2026-12-10 ~18:50 UTC) - and the wired spec 9 step will report
+  the same on every future patrol run, a standing false violation
+  over the one close this repository most trusts. The gap is a
+  script-half change (the classifier needs a closer-actor read:
+  a `User` close is compliant without an all-clear, exactly the
+  #1262 arm), it is PR-able from this lane, and until it lands the
+  audit's violation count must be read with this paragraph beside
+  it. The change is specced in the prevention-specs part's spec 9
+  section as the successor-record finding's follow-up.
+
+**What the 2026-12-11 08:13 UTC slot therefore does (the recorded
+expected shape, superseding the endgame above).** The slot's
+26-hour lookback starts at 2026-12-10T06:13:00Z, which contains
+zero in-class `startup_failure` runs in this repository (the last
+is 2026-12-09T13:39:36Z), so `run_count=0` and the slot runs its
+clean-window path - but the dedup search that precedes the comment
+step reads open issues only, and no open burst tracker exists
+(the successor is finally closed; nothing re-filed after it), so
+the step's else branch fires: no tracker to comment on, no new
+filing (the burst arm is gated on `run_count != '0'`), a green
+silent run - the patrol's first clean window ever in this
+repository, by design, not a defect. The outcome-record step still
+writes its structured summary (`status: pass`, `run_count: 0`,
+`action: none`), so the silence is greppable in the run's logs and
+the step summary even though no issue carries it. A fresh filing
+on that or any later slot would mean a NEW in-class
+`startup_failure` run - a genuine recurrence, not replay - and is
+the one outcome a responder should escalate. The owner's replay
+ruling names the detector gap that would make the patrol file
+anyway (a lookback still holding pre-policy runs); as recorded
+above, that gap is the owner's own tracked follow-up, and this
+runbook does not pre-empt it. The one thing the 2026-12-11 slot
+must NOT be read as is a missing all-clear over a live burst: the
+window row is closed, the successor's owner close carries the
+ruling, and the patrol's green silence is the expected end state
+of the whole 2026-12-04 window class in this repository.
 
 **Closing the loop: the tracker's close condition.** The burst-tracking
 issue the patrol opens (or comments on) stays open until TWO conditions
