@@ -254,6 +254,144 @@ describe('merge-search-state.mjs CLI', () => {
     expect(merged.projects['good/one'].github.processedIds).toEqual(['ok'])
   })
 
+  // The corrupt-base guard (issue kubestellar/console-kb#4176): the torn-read
+  // shape the collect job actually sees is one COMPLETE state document plus
+  // trailing bytes from a second concurrent writer (14 batch artifacts all
+  // extract onto the same search-state.json path under
+  // download-artifact@merge-multiple), and the pre-guard self-heal erased the
+  // whole ledger from that single bad read (48 wipe events in the ledger's
+  // history; 2026-12-11 run 48744631449: 60 projects / 571 processedIds -> 0
+  // in commit 47ed64f5).
+  describe('corrupt-base guard (issue #4176)', () => {
+    /**
+     * Builds the torn-read shape: a valid state document for `n` projects,
+     * newline-terminated, followed by the trailing bytes a second writer
+     * leaves behind (the closing fragments that made the Dec-11/Dec-7
+     * incident files unparseable at "position <len-3>").
+     */
+    function tornBase(n) {
+      const state = {
+        version: 1,
+        lastUpdated: '2026-12-10T06:34:32.276Z',
+        projects: Object.fromEntries(
+          Array.from({ length: n }, (_, i) => [
+            `proj${i}/repo`,
+            { github: { processedIds: [`id${i}a`, `id${i}b`], lastSearched: '2026-12-01' } },
+          ]),
+        ),
+      }
+      return `${JSON.stringify(state, null, 2)}\n}`
+    }
+
+    it('exits 1 on a torn base carrying a real ledger (60 projects): the run stops for triage instead of erasing it', async () => {
+      writeFileSync(join(workdir, 'search-state.json'), tornBase(60))
+
+      const result = await runIn(workdir)
+
+      expect(result.status).toBe(1)
+      expect(result.stderr).toContain('refusing to self-heal')
+      expect(result.stderr).toContain('60 projects')
+      // The summary names the guard, not the self-heal.
+      // The corrupt bytes are still preserved for triage.
+      const preserved = readdirSync(workdir).filter((f) =>
+        /^search-state\.json\.corrupt-/.test(f),
+      )
+      expect(preserved).toHaveLength(1)
+      expect(readFileSync(join(workdir, preserved[0]), 'utf8')).toBe(tornBase(60))
+    })
+
+    it('does not overwrite search-state.json when the guard trips (no empty state is written for the commit step to push)', async () => {
+      const torn = tornBase(40)
+      writeFileSync(join(workdir, 'search-state.json'), torn)
+
+      const result = await runIn(workdir)
+
+      expect(result.status).toBe(1)
+      // The base was renamed to the preserved copy; no fresh empty state
+      // took its place, so the "Commit search state" step's
+      // `git diff --quiet search-state.json` sees only the rename (which it
+      // never stages) and pushes nothing.
+      expect(existsSync(join(workdir, 'search-state.json'))).toBe(false)
+    })
+
+    it("posts the guard's job-summary warning when GITHUB_STEP_SUMMARY is set and the base is a real ledger", async () => {
+      writeFileSync(join(workdir, 'search-state.json'), tornBase(5))
+      const summaryPath = join(workdir, 'step-summary.md')
+      closeSync(openSync(summaryPath, 'w'))
+      const prevSummary = process.env.GITHUB_STEP_SUMMARY
+      process.env.GITHUB_STEP_SUMMARY = summaryPath
+      try {
+        const result = await runIn(workdir)
+        expect(result.status).toBe(1)
+
+        const summary = readFileSync(summaryPath, 'utf8')
+        expect(summary).toContain('corrupt-base guard tripped')
+        expect(summary).toContain('#4176')
+      } finally {
+        if (prevSummary === undefined) delete process.env.GITHUB_STEP_SUMMARY
+        else process.env.GITHUB_STEP_SUMMARY = prevSummary
+      }
+    })
+
+    it('self-heals a torn base below the ledger threshold (1 project): the #3568 wedge fix stands when there is nothing to erase', async () => {
+      writeFileSync(
+        join(workdir, 'search-state.json'),
+        `${JSON.stringify({
+          version: 1,
+          projects: { 'one/proj': { github: { processedIds: ['x'] } } },
+        })}\n}`,
+      )
+
+      const result = await runIn(workdir)
+
+      expect(result.status).toBe(0)
+      expect(result.stderr).toContain('treating base as empty and continuing')
+      expect(result.stderr).toContain('below the 2-project ledger threshold')
+
+      const merged = JSON.parse(readFileSync(join(workdir, 'search-state.json'), 'utf8'))
+      expect(merged.projects).toEqual({})
+    })
+
+    it('salvages the project count from a two-document concatenation (the Dec-7 run-47760600773 shape)', async () => {
+      const doc1 = JSON.stringify({
+        version: 1,
+        projects: Object.fromEntries(
+          Array.from({ length: 40 }, (_, i) => [`p${i}/r`, { github: { processedIds: [`i${i}`] } }]),
+        ),
+      })
+      const doc2 = JSON.stringify({ version: 1, projects: { 'other/repo': { github: { processedIds: ['y'] } } } })
+      writeFileSync(join(workdir, 'search-state.json'), `${doc1}\n${doc2}`)
+
+      const result = await runIn(workdir)
+
+      expect(result.status).toBe(1)
+      expect(result.stderr).toContain('40 projects')
+      expect(result.stderr).toContain('refusing to self-heal')
+    })
+
+    it('self-heals when the torn prefix parses to a non-state value (an array): nothing to salvage', async () => {
+      writeFileSync(join(workdir, 'search-state.json'), '[1, 2, 3]}')
+
+      const result = await runIn(workdir)
+
+      expect(result.status).toBe(0)
+      expect(result.stderr).toContain('treating base as empty and continuing')
+      expect(result.stderr).toContain('0 project(s)')
+    })
+
+    it('self-heals when the torn prefix closes but does not parse: no salvageable ledger', async () => {
+      // First balanced value is '{"a":}' — invalid JSON — so the prefix
+      // parse throws and the salvage returns nothing.
+      writeFileSync(join(workdir, 'search-state.json'), '{"a":} trailing')
+
+      const result = await runIn(workdir)
+
+      expect(result.status).toBe(0)
+      expect(result.stderr).toContain('treating base as empty and continuing')
+      expect(result.stderr).toContain('0 project(s)')
+    })
+  })
+
   it('ignores files that do not match the search-state-<N>.json pattern', async () => {
     writeFileSync(
       join(workdir, 'search-state-notanumber.json'),

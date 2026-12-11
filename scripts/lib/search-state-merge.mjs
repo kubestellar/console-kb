@@ -35,6 +35,75 @@ export function mergeProjectsInto(merged, batch) {
 }
 
 /**
+ * Minimum number of distinct projects a corrupt base must carry before the
+ * self-heal refuses to erase it (issue kubestellar/console-kb#4176).
+ *
+ * The corrupt-base self-heal (landed #3568, replacing #3541's hard fail)
+ * exists so a wedge-shaped corrupt read cannot permanently stop the daily
+ * scheduled run. But the wipe direction is real too: the base is the ONLY
+ * copy of the dedup ledger in the collect job (the per-batch
+ * search-state-<N>.json files never exist — every batch artifact carries
+ * the same flat filename — so mergeSearchStates(baseState, batches) has
+ * nothing to rebuild from). A self-heal on a ledger of any size therefore
+ * erases the whole processed-Ids memory and the "Commit search state" step
+ * pushes the empty state to master. That wipe has fired 48 times in the
+ * ledger's history (most recently 2026-12-11: 60 projects / 571
+ * processedIds -> 0 in commit 47ed64f5).
+ *
+ * The guard: a corrupt base carrying at least this many distinct projects
+ * is treated as a real ledger, and the CLI exits 1 instead of self-healing,
+ * so a torn read stops the run for triage instead of silently erasing the
+ * ledger. A corrupt base below the threshold (0 or 1 projects — a fresh
+ * ledger, or the not-yet-initialized shape) keeps the self-heal, preserving
+ * the #3568 wedge fix for the only case where the self-heal loses nothing.
+ *
+ * Counting distinct PROJECTS (not processedIds): the wipe event's observable
+ * shape is the projects count collapsing, the same number the CLI's summary
+ * line reports, and a threshold of 1 keeps every historical empty-or-trivial
+ * base on the self-heal path.
+ */
+export const CORRUPT_BASE_MIN_PROJECTS = 2
+
+/**
+ * Count the distinct projects in a search-state object, tolerating the
+ * shapes a corrupt-but-partially-parsed state can take (missing `projects`,
+ * non-object `projects`). Pure: used by the CLI's corrupt-base guard to
+ * decide between self-heal and fail-loud (issue #4176).
+ *
+ * @param {object|null} state - a search-state object (may be null/absent)
+ * @returns {number} the count of distinct keys under `projects`, 0 on any
+ *   non-object shape
+ */
+export function countProjects(state) {
+  if (!state || typeof state !== 'object') return 0
+  const projects = state.projects
+  if (!projects || typeof projects !== 'object') return 0
+  return Object.keys(projects).length
+}
+
+/**
+ * Decide what the CLI does with a corrupt base (issue #4176).
+ *
+ * @param {object|null} state - the parsed base state (null when the base is
+ *   ABSENT — the no-inputs case, which is a self-heal, not a guard case)
+ * @param {number} [minProjects] - the ledger threshold (default
+ *   CORRUPT_BASE_MIN_PROJECTS); injectable so tests pin the decision, not
+ *   the constant
+ * @returns {{selfHeal: boolean, projects: number, reason: string}} the
+ *   decision: selfHeal=true continues with an empty base (the #3568 wedge
+ *   fix), selfHeal=false means the caller must exit 1 so the run stops
+ *   instead of erasing the ledger
+ */
+export function corruptBaseDecision(state, minProjects = CORRUPT_BASE_MIN_PROJECTS) {
+  const projects = countProjects(state)
+  const selfHeal = projects < minProjects
+  const reason = selfHeal
+    ? `corrupt base carries ${projects} project(s), below the ${minProjects}-project ledger threshold — self-healing (nothing to erase; the #3568 wedge fix stands)`
+    : `corrupt base carries ${projects} projects (>= ${minProjects}), a real dedup ledger — refusing to self-heal (a torn read must stop the run for triage, not erase ${projects} projects; issue #4176)`
+  return { selfHeal, projects, reason }
+}
+
+/**
  * Merge a base search-state object with any number of batch search-state
  * objects, returning a fresh merged state (does not mutate inputs).
  *
