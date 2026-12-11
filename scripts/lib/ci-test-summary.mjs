@@ -283,6 +283,22 @@ export function buildStepSummaryMarkdown(summary) {
       `| Coverage ${metric} | ${pct}%${typeof threshold === 'number' ? ` (floor ${threshold}%)` : ''}${below ? ' — below floor' : ''}${stale ? ` — ratchet stale (measured >${STALE_THRESHOLD_TOLERANCE} points above floor; bump the threshold, issue #4123${summary.coverage_stale_enforced ? '' : '; warning-only until enforcement lands'})` : ''} |`,
     );
   }
+  // The per-file gate's marker (issue #4149): names the files whose
+  // measured statements percentage fell below CLI_ENTRY_FLOORS, or
+  // the tree entries the floor table does not enumerate. The record
+  // line carries only counts (logger sanitization drops arrays); this
+  // table row is the full list a PR author reads.
+  const belowCount = summary.per_file_below_count;
+  if (typeof belowCount === 'number' && belowCount > 0) {
+    rows.push(
+      `| Per-file floor breaches | ${belowCount} — ${summary.per_file_breaches ?? ''} (measured statements below the CLI_ENTRY_FLOORS ratchet; drive the file in-process or lower no floor, issue #4149) |`,
+    );
+  } else if (typeof summary.per_file_unenumerated_count === 'number'
+    && summary.per_file_unenumerated_count > 0) {
+    rows.push(
+      `| Per-file floor breaches | ${summary.per_file_unenumerated_count} un-enumerated — ${summary.per_file_breaches ?? ''} (new CLI entry point; add its floor to CLI_ENTRY_FLOORS, issue #4149) |`,
+    );
+  }
   return [
     '### scripts/ Test Summary',
     '',
@@ -291,4 +307,129 @@ export function buildStepSummaryMarkdown(summary) {
     ...rows,
     '',
   ].join('\n');
+}
+
+/**
+ * Per-file statement floors for the CLI entry-point scripts (issue
+ * #4149, option B approved by the owner delegate 2026-12-10; 13th
+ * instance of the #3398 spawn-only class, latest #4148).
+ *
+ * v8 coverage does not attribute a spawned child's execution to the
+ * file under test, so a CLI mode whose only suite spawns the script
+ * measures as uncovered while the suite stays green. The aggregate
+ * thresholds absorb one file's drop when the rest of the tree climbs,
+ * which is how the gap re-opened twelve times (always closed after a
+ * fresh finding measured the drop — never before the mode landed).
+ *
+ * Floor = the file's measured statements pct minus ~2 points slack
+ * (the same slack the aggregate thresholds use), recorded from the
+ * lower of two measurements of the same tree: CI run 48702386712
+ * (Scripts Tests on master 779f52fa, 2026-12-11, the
+ * `scripts-coverage` artifact's coverage-summary.json) and a local
+ * `CI_COVERAGE=1 npm test` on the same commit. Three files measure
+ * differently between the two environments (worker scheduling and the
+ * disk state the suites see; see the per-file comments), so a floor
+ * derived from either alone can false-fail on the other — the min of
+ * both is what both environments clear. scanner.mjs
+ * measures 0% because it is a one-line re-export shim whose module
+ * evaluation v8 does not attribute on import — its implementation
+ * lives in scanner/ and reads 100%/97.72% — so its floor is 0 and the
+ * enumeration half is what guards it.
+ *
+ * The list must name every top-level scripts/*.mjs file the coverage
+ * include measures (vitest.config.mjs excludes every .config. file,
+ * so vitest.config.mjs itself is not an entry). The enumeration tests in
+ * __tests__/cli-entry-coverage-floor.test.mjs hold it to the tree: a
+ * new CLI script cannot land un-enumerated, and a deleted script
+ * leaves a stale entry that fails until the table is pruned.
+ *
+ * Bump a floor (never lower it) together with the provenance comment
+ * when a suite lands; the measured value is in the vitest text report
+ * and the json-summary artifact CI uploads.
+ */
+export const CLI_ENTRY_FLOORS = {
+  'advanced-quality-scorer.mjs': 98, // measured 100.00 (CI + local)
+  'build-index.mjs': 93.29, // measured 95.29 (CI + local)
+  'check-burst-tracker-closes.mjs': 95.8, // measured 97.80 (CI + local)
+  'check-exec-sites-ledger.mjs': 93.55, // measured 95.55 (CI + local)
+  'check-issue-labels.mjs': 83, // measured 86.78 CI / 85.00 local
+  'ci-test-summary.mjs': 72.66, // measured 76.00 CI / 74.66 local
+  'enrich-install-missions.mjs': 94.85, // measured 96.85 (CI + local)
+  'fetch-cncf-landscape.mjs': 70.82, // measured 72.82 (CI + local)
+  'fuzz-json-fixtures.mjs': 94.66, // measured 96.66 (CI + local)
+  'fuzz-mission-scanner.mjs': 92.44, // measured 94.44 (CI + local)
+  'generate-cncf-install-missions.mjs': 89.22, // measured 91.22 (CI + local)
+  'generate-cncf-missions.mjs': 83.61, // measured 85.61 (CI + local)
+  'generate-cncf-outreach-issues.mjs': 83.71, // measured 85.71 (CI + local)
+  'generate-platform-missions.mjs': 94.58, // measured 96.58 (CI + local)
+  'jscpd-ratchet.mjs': 83.18, // measured 85.18 (CI + local)
+  'merge-search-state.mjs': 94.42, // measured 96.42 CI / 100 local
+  'mission-content-validation.mjs': 94.18, // measured 96.18 (CI + local)
+  'mission-executor.mjs': 94.82, // measured 96.82 (CI + local)
+  'mission-freshness-audit.mjs': 92.91, // measured 94.91 (CI + local)
+  'mission-safety-scan.mjs': 83.71, // measured 85.71 (CI + local)
+  'quality-scorer.mjs': 97.25, // measured 99.25 (CI + local)
+  'render-ci-step-summary.mjs': 85.5, // measured 87.50 (CI + local)
+  'scan-pr.mjs': 79.96, // measured 81.96 (CI + local)
+  'scanner.mjs': 0, // measured 0.00 (re-export shim; impl in scanner/)
+  'score-and-merge-mission-prs.mjs': 91.1, // measured 93.10 (CI + local)
+  'startup-failure-patrol.mjs': 96.55, // measured 98.55 (CI + local)
+  'test-kb-quality-ci.mjs': 95.61, // measured 97.61 (CI + local)
+  'validate-schema.mjs': 59.4, // measured 61.40 (CI + local)
+  'workflow-failure-notify.mjs': 79.13, // measured 81.13 (CI + local)
+};
+
+/**
+ * Names the enumerated CLI entry-point files whose measured statements
+ * percentage sits below its floor, plus the files the tree carries but
+ * the floor table does not enumerate (the #4149 gate's two halves).
+ *
+ * The un-enumerated arm is what makes the set closed: without it a new
+ * CLI script lands with no floor and the per-file gate is silent about
+ * it forever — the exact "gap re-opens with every new mode" shape the
+ * proposal exists to close. The detector is pure (measured map in,
+ * breach list out) so the tests pin both arms through its seam; the
+ * wrapper wires it against the real json-summary after vitest exits
+ * (v8 writes that file at run end, so no in-run suite can read it —
+ * the same reason the #4123 ceiling reads it in main()).
+ *
+ * A missing measurement for an enumerated file counts as a breach: in
+ * CI the collector always runs (ci-test-summary.mjs turns it on under
+ * GITHUB_ACTIONS) and the coverage include measures every top-level
+ * *.mjs file, so an absent entry means the file stopped being measured
+ * — a config regression this gate should name, not absorb.
+ *
+ * @param {Record<string, number>|null} measured - map of
+ *   scripts/-relative file path to statements pct (from the
+ *   json-summary per-file entries); null when the collector did not
+ *   run (local runs) — absence is not a breach.
+ * @param {Record<string, number>} [floors] - injectable floor table
+ *   (default CLI_ENTRY_FLOORS) so the tests pin the detector, not the
+ *   constant.
+ * @param {string[]} [treeEntries] - the scripts/*.mjs file names the
+ *   tree carries (the enumeration half's input); when omitted the
+ *   un-enumerated arm is skipped, because a caller that cannot read
+ *   the tree cannot judge enumeration.
+ * @returns {{below: string[], unenumerated: string[]}} both breach
+ *   lists, each sorted for stable records; empty when everything is
+ *   at or above its floor and enumerated.
+ */
+export function perFileFloorBreaches(
+  measured,
+  floors = CLI_ENTRY_FLOORS,
+  treeEntries,
+) {
+  const below = [];
+  const unenumerated = [];
+  if (measured === null) return { below, unenumerated };
+  for (const [name, floor] of Object.entries(floors)) {
+    const pct = measured[name];
+    if (typeof pct !== 'number' || pct < floor) below.push(name);
+  }
+  if (Array.isArray(treeEntries)) {
+    for (const name of treeEntries) {
+      if (!(name in floors)) unenumerated.push(name);
+    }
+  }
+  return { below: below.sort(), unenumerated: unenumerated.sort() };
 }
