@@ -224,6 +224,66 @@ describe('check-burst-tracker-closes.mjs CLI (stubbed gh)', () => {
     }
   })
 
+  it('reports the owner-closed successor as OK: a User close needs no all-clear (#4158)', () => {
+    // Red-first against the pristine CLI: the same shape as the live
+    // seventh standing violation (#4143 closed by the org owner
+    // 2026-12-10T14:34:56Z, actor type User, ruling on the timeline,
+    // no all-clear anywhere). The close-event history carries the
+    // actor; the verdict must read OK, and the summary record must
+    // not count it as a violation.
+    const dir = mkdtempSync(join(tmpdir(), 'burst-audit-human-'))
+    try {
+      const tracker = [
+        { number: 4143, title: BURST_TITLE, state: 'closed', closed_at: '2026-12-10T14:34:56Z' },
+      ]
+      const ownerCloseEvents = [
+        { event: 'labeled', created_at: '2026-12-10T08:27:07Z' },
+        { event: 'closed', created_at: '2026-12-10T14:34:56Z', actor: { type: 'User' } },
+      ]
+      writeGhStub(dir, [
+        ['state=closed&per_page=100&page=1', tracker],
+        ['state=open&per_page=100&page=1', []],
+        ['issues/4143/comments', VIOLATION_COMMENTS],
+        ['issues/4143/events', ownerCloseEvents],
+      ])
+      const out = runCli(['--audit', 'kubestellar/console-kb'], { GH: join(dir, 'gh') })
+      expect(out).toContain('#4143 closed 2026-12-10T14:34:56Z: OK')
+      expect(out).toContain('closed by a human')
+      expect(out).toContain('the all-clear requirement applies to bot closes')
+      expect(out).not.toContain('#4143 closed 2026-12-10T14:34:56Z: VIOLATION')
+      expect(out).toContain('"status":"pass"')
+      expect(out).toContain('"violations":0')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('keeps a Bot-closed tracker with no all-clear a VIOLATION beside the human-close arm (#4158)', () => {
+    // The arm must not widen: the audit's real class (every
+    // collateral close on #4095 was a bot close) keeps the all-clear
+    // requirement when the actor reads Bot.
+    const dir = mkdtempSync(join(tmpdir(), 'burst-audit-bot-'))
+    try {
+      const tracker = [
+        { number: 4095, title: BURST_TITLE, state: 'closed', closed_at: '2026-12-08T14:07:19Z' },
+      ]
+      const botCloseEvents = [
+        { event: 'closed', created_at: '2026-12-08T14:07:19Z', actor: { type: 'Bot' } },
+      ]
+      writeGhStub(dir, [
+        ['state=closed&per_page=100&page=1', tracker],
+        ['state=open&per_page=100&page=1', []],
+        ['issues/4095/comments', VIOLATION_COMMENTS],
+        ['issues/4095/events', botCloseEvents],
+      ])
+      const out = runCli(['--audit', 'kubestellar/console-kb'], { GH: join(dir, 'gh') })
+      expect(out).toContain('#4095 closed 2026-12-08T14:07:19Z: VIOLATION')
+      expect(out).toContain('"violations":1')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it('exits 1 on a dead query, with the query_error record emitted first', () => {
     const dir = mkdtempSync(join(tmpdir(), 'burst-audit-'))
     try {
@@ -357,5 +417,8 @@ describe('check-burst-tracker-closes.mjs CLI (stubbed gh)', () => {
     const out = runCli(['--selftest'], {})
     expect(out).toContain('compliant=false')
     expect(out).toContain('no clean-window all-clear')
+    // The human-close arm's own fixture (#4158): a User close is OK
+    // with no all-clear.
+    expect(out).toContain('human-close compliant=true')
   })
 })

@@ -617,23 +617,34 @@ What the close does to each half of the recorded endgame:
   grants the patrol's comment (the ruling the
   console-marketplace sibling's audit already carries as its
   #1262 human-close arm).
-- The audit's verdict changes with it, and the landed audit does
-  not know that yet. `scripts/check-burst-tracker-closes.mjs
+- The audit's verdict changes with it, and the audit as first
+  landed did not know that. `scripts/check-burst-tracker-closes.mjs
   --audit kubestellar/console-kb` re-derives the close contract
-  post-hoc, and the classifier as landed accepts exactly one
+  post-hoc, and the classifier as first landed accepted exactly one
   compliant shape: the patrol's clean-window comment on the
-  timeline. It has no human-close arm, so the by-hand run after
-  this close reports the successor's owner close as its seventh
-  VIOLATION (`trackers:2, closes:7, violations:7`, verified live
-  2026-12-10 ~18:50 UTC) - and the wired spec 9 step will report
-  the same on every future patrol run, a standing false violation
-  over the one close this repository most trusts. The gap is a
-  script-half change (the classifier needs a closer-actor read:
+  timeline. It had no human-close arm, so the by-hand run
+  before the fix reported the successor's owner close as its
+  seventh VIOLATION (`trackers:2, closes:7, violations:7`, verified
+  live 2026-12-10 ~18:50 UTC) - and the wired spec 9 step reported
+  the same on every future patrol run, which was a standing false violation
+  over the one close this repository most trusts. The gap was a
+  script-half change (the classifier needed a closer-actor read:
   a `User` close is compliant without an all-clear, exactly the
-  #1262 arm), it is PR-able from this lane, and until it lands the
-  audit's violation count must be read with this paragraph beside
-  it. The change is specced in the prevention-specs part's spec 9
-  section as the successor-record finding's follow-up.
+  #1262 arm), and it was PR-able from this lane.
+  **The human-close arm landed 2026-12-11 (#4158)**: the events
+  projection carries the close event's actor, `selectCloseEvents`
+  keeps it, and the classifier reads the close event's
+  own actor - a `User` close returns OK with its own reason line,
+  `Bot` and unknown actors keep the all-clear requirement, and the
+  finally-closed fallback (no actor in the listing read) keeps the
+  all-clear-only judgment. The by-hand run after the fix returns
+  the owner close as OK and the record as
+  `trackers:2, closes:7, violations:6` (verified live
+  2026-12-11 ~01:35 UTC): the wired step's violation count no longer
+  carries the owner close, so the six verdicts that remain are all
+  real bot-close violations of the close condition. The change is
+  recorded in the prevention-specs part's spec 9 section beside the
+  follow-up that specced it.
 
 **What the 2026-12-11 08:13 UTC slot therefore does (the recorded
 expected shape, superseding the endgame above).** The slot's

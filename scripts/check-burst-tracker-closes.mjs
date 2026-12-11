@@ -189,8 +189,9 @@ function listTrackers(ghBin, repository) {
  * @param {string} ghBin
  * @param {string} repository
  * @param {number|string} issueNumber
- * @returns {Array<{event: string, created_at: string|null}>} the
- *         tracker's close events, in history order
+ * @returns {Array<{event: string, created_at: string|null, actor: {type: string}|null}>} the
+ *         tracker's close events (each carrying its actor, the
+ *         #4158 human-close discriminator), in history order
  */
 function listCloseEvents(ghBin, repository, issueNumber) {
   const closeEvents = []
@@ -275,10 +276,12 @@ export function runCli({
   const ghBin = ghBinOverride || env.GH || 'gh'
   const mode = argv[0]
   if (mode === '--selftest') {
-    // Two fixtures, one per judgeable shape: a finally-closed
-    // tracker's close (no all-clear: violation), and a reopened
+    // Three fixtures, one per judgeable shape: a finally-closed
+    // tracker's close (no all-clear: violation), a reopened
     // tracker's two past closes (the #4131 shape the audit's own
-    // listing filter used to hide).
+    // listing filter used to hide), and the human-close arm's
+    // #4158 shape (a User close with its ruling on the timeline,
+    // no all-clear anywhere).
     const closedFixture = [
       { body: 'classification comment', created_at: '2026-12-08T09:46:51Z' },
       { body: 'claim comment', created_at: '2026-12-08T11:03:37Z' },
@@ -304,6 +307,21 @@ export function runCli({
       `burst-tracker close audit selftest: reopened tracker closes=${reopenedVerdicts.length} ` +
       `violations=${reopenedVerdicts.filter(v => !v.compliant).length} ` +
       `(${reopenedVerdicts[0]?.reason ?? 'no verdict'})\n`,
+    )
+    const humanCloseFixture = [
+      { body: '## pull_request_target startup_failure burst\n\n(the successor\'s opening run table)', created_at: '2026-12-10T08:27:10Z' },
+      { body: 'The event gate is open; the filing is detector replay.', created_at: '2026-12-10T14:34:54Z' },
+    ]
+    const humanCloseVerdicts = classifyTrackerCloses(
+      humanCloseFixture,
+      [{ event: 'closed', created_at: '2026-12-10T14:34:56Z', actor: { type: 'User' } }],
+      'closed',
+      '2026-12-10T14:34:56Z',
+    )
+    const humanCloseVerdict = humanCloseVerdicts[0]
+    stdout.write(
+      `burst-tracker close audit selftest: human-close compliant=${humanCloseVerdict?.compliant} ` +
+      `(${humanCloseVerdict?.reason ?? 'no verdict'})\n`,
     )
     return 0
   }

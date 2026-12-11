@@ -37,6 +37,7 @@ import {
   COMMENTS_PAGE_SIZE,
   EVENTS_PAGE_SIZE,
   EVENTS_PAGE_CAP,
+  EVENTS_JQ,
   classifyClose,
   classifyTrackerCloses,
   buildIssuesPath,
@@ -91,6 +92,24 @@ const REOPENED_TRACKER_CLOSE_EVENTS = [
   { event: 'reopened', created_at: '2026-12-08T21:28:39Z' },
 ]
 
+// The #4143 successor's close, with the actor the events endpoint
+// carries: the org owner's hand close (a `User` close with the
+// detector-replay ruling on the timeline, 2026-12-10T14:34:56Z) -
+// the first human close of a burst tracker this repository has
+// recorded, and the shape the human-close arm (#4158) judges.
+const OWNER_CLOSE_EVENTS = [
+  { event: 'labeled', created_at: '2026-12-10T08:27:07Z' },
+  { event: 'closed', created_at: '2026-12-10T14:34:56Z', actor: { login: 'clubanderson', type: 'User' } },
+]
+
+// The same history as EVENTS_JQ projects it (actor collapsed to its
+// type): the projection's output shape is what selectCloseEvents
+// actually receives.
+const OWNER_CLOSE_EVENTS_PROJECTED = [
+  { event: 'labeled', created_at: '2026-12-10T08:27:07Z' },
+  { event: 'closed', created_at: '2026-12-10T14:34:56Z', actor: { type: 'User' } },
+]
+
 describe('constants', () => {
   it('pins the tracker title to the patrol\'s dedup key', () => {
     expect(BURST_TRACKER_TITLE).toBe('Workflow failure: pull_request_target startup_failure burst')
@@ -111,6 +130,16 @@ describe('constants', () => {
     // crossed 900 closed items in December 2026) while bounding the walk.
     expect(LISTING_PAGE_CAP).toBe(50)
     expect(COMMENTS_PAGE_SIZE).toBe(100)
+  })
+
+  it('pins EVENTS_JQ to the actor-carrying projection (#4158)', () => {
+    // The events projection must carry the close event's actor type
+    // beside event/created_at: it is the human-close discriminator,
+    // and the projection is the only place the raw events page's full
+    // actor object gets collapsed. The login is deliberately NOT
+    // projected - only the type discriminates - keeping the page in
+    // kilobytes (the #4049 rationale this projection exists for).
+    expect(EVENTS_JQ).toBe('map({event, created_at, actor: (if .actor == null then null else {type: .actor.type} end)})')
   })
 })
 
@@ -202,6 +231,51 @@ describe('classifyClose', () => {
     const verdict = classifyClose(null, '2026-12-08T20:21:38Z')
     expect(verdict.compliant).toBe(false)
   })
+
+  it('a User close is compliant with no all-clear: a human close is its own evidence (#4158)', () => {
+    // The successor's owner close (2026-12-10T14:34:56Z, actor type
+    // User) carried the detector-replay ruling on its timeline. The
+    // patrol deliberately never closes the tracker itself, so a human
+    // close IS the contract's evidence - the same trust the all-clear
+    // grants the patrol's comment (the runbook's post-close
+    // verification paragraph; the console-marketplace sibling's #1262
+    // arm). Without this arm the audit reports the one close this
+    // repository most trusts as a standing false VIOLATION.
+    const verdict = classifyClose(NO_ALL_CLEAR_TIMELINE, '2026-12-10T14:34:56Z', 'closed', 'User')
+    expect(verdict.compliant).toBe(true)
+    expect(verdict.reason).toContain('closed by a human')
+    expect(verdict.reason).toContain('the all-clear requirement applies to bot closes')
+  })
+
+  it('a Bot close keeps the all-clear requirement unchanged (#4158)', () => {
+    // Every collateral close in this repository's class was a bot
+    // close (six of six on #4095), and that is the class the audit
+    // exists to catch: the human-close arm must not widen to it.
+    const verdict = classifyClose(NO_ALL_CLEAR_TIMELINE, '2026-12-08T14:07:19Z', 'closed', 'Bot')
+    expect(verdict.compliant).toBe(false)
+    expect(verdict.reason).toContain('no clean-window all-clear')
+  })
+
+  it('an unknown or missing actor type keeps the all-clear requirement (conservative read)', () => {
+    // A close event with no readable actor (the pre-#4158 projection
+    // shape, or an events read that omits it) cannot be shown to be a
+    // human close, so it is judged on the all-clear alone - the same
+    // conservative read a malformed created_at gets.
+    const unknownActor = classifyClose(NO_ALL_CLEAR_TIMELINE, '2026-12-08T14:07:19Z', 'closed', 'unknown')
+    expect(unknownActor.compliant).toBe(false)
+    const noActor = classifyClose(NO_ALL_CLEAR_TIMELINE, '2026-12-08T14:07:19Z', 'closed', undefined)
+    expect(noActor.compliant).toBe(false)
+  })
+
+  it('a User close with the all-clear on the timeline stays compliant on the all-clear reason', () => {
+    // Both evidence classes can hold at once (a human closes after
+    // the patrol's all-clear arrived): either is compliant, and the
+    // reason names the all-clear (the more specific evidence) rather
+    // than double-counting.
+    const verdict = classifyClose(ALL_CLEAR_TIMELINE, '2026-12-09T09:00:00Z', 'closed', 'User')
+    expect(verdict.compliant).toBe(true)
+    expect(verdict.reason).toContain('all-clear present')
+  })
 })
 
 describe('classifyTrackerCloses', () => {
@@ -275,6 +349,33 @@ describe('classifyTrackerCloses', () => {
   it('tolerates a null closeEvents array without crashing', () => {
     const verdicts = classifyTrackerCloses(NO_ALL_CLEAR_TIMELINE, null, 'open', null)
     expect(verdicts).toEqual([])
+  })
+
+  it('judges each close by its own actor: a history mixing a Bot and a User close returns one violation and one OK (#4158)', () => {
+    // The #4143 shape beside the #4095 shape: the same audit walk
+    // reads both trackers, and the per-close verdict must key on the
+    // close event's own actor, not on the tracker's other closes.
+    const mixedHistory = [
+      { event: 'closed', created_at: '2026-12-08T14:07:19Z', actor: { type: 'Bot' } },
+      { event: 'reopened', created_at: '2026-12-08T19:20:55Z' },
+      { event: 'closed', created_at: '2026-12-10T14:34:56Z', actor: { type: 'User' } },
+    ]
+    const verdicts = classifyTrackerCloses(NO_ALL_CLEAR_TIMELINE, mixedHistory, 'closed', '2026-12-10T14:34:56Z')
+    expect(verdicts).toHaveLength(2)
+    expect(verdicts[0].compliant).toBe(false)
+    expect(verdicts[1].compliant).toBe(true)
+    expect(verdicts[1].reason).toContain('closed by a human')
+  })
+
+  it('the finally-closed fallback keeps the all-clear-only judgment (no actor in the listing read)', () => {
+    // The listing projection carries no closer, so a finally-closed
+    // tracker with no readable close events cannot be judged by
+    // actor; it stays on the all-clear alone rather than guessing
+    // (the same conservative read an unknown actor type gets).
+    const verdicts = classifyTrackerCloses(NO_ALL_CLEAR_TIMELINE, [], 'closed', '2026-12-10T14:34:56Z')
+    expect(verdicts).toHaveLength(1)
+    expect(verdicts[0].compliant).toBe(false)
+    expect(verdicts[0].reason).toContain('no clean-window all-clear')
   })
 })
 
@@ -358,8 +459,8 @@ describe('selectCloseEvents', () => {
     ]
     const closes = selectCloseEvents(history)
     expect(closes).toEqual([
-      { event: 'closed', created_at: '2026-12-08T14:07:19Z' },
-      { event: 'closed', created_at: '2026-12-08T20:21:38Z' },
+      { event: 'closed', created_at: '2026-12-08T14:07:19Z', actor: null },
+      { event: 'closed', created_at: '2026-12-08T20:21:38Z', actor: null },
     ])
   })
 
@@ -370,7 +471,26 @@ describe('selectCloseEvents', () => {
 
   it('tolerates a close event with a missing created_at', () => {
     const closes = selectCloseEvents([{ event: 'closed' }])
-    expect(closes).toEqual([{ event: 'closed', created_at: null }])
+    expect(closes).toEqual([{ event: 'closed', created_at: null, actor: null }])
+  })
+
+  it('keeps the close event\'s actor beside event and created_at (#4158)', () => {
+    // The human-close discriminator: the events endpoint carries each
+    // close event's actor, and EVENTS_JQ projects its type. The
+    // #4143 owner close (clubanderson, User) must survive the
+    // selection so classifyClose can judge by closer.
+    const closes = selectCloseEvents(OWNER_CLOSE_EVENTS)
+    expect(closes).toEqual([
+      { event: 'closed', created_at: '2026-12-10T14:34:56Z', actor: { type: 'User' } },
+    ])
+  })
+
+  it('tolerates a close event with no actor (the pre-#4158 projection shape)', () => {
+    // Old-shaped histories and non-close events carry no actor; the
+    // selection must not crash on them, and the missing actor reads
+    // as unknown downstream (the all-clear-only judgment).
+    const closes = selectCloseEvents([{ event: 'closed', created_at: '2026-12-08T14:07:19Z' }])
+    expect(closes).toEqual([{ event: 'closed', created_at: '2026-12-08T14:07:19Z', actor: null }])
   })
 })
 
@@ -551,6 +671,10 @@ describe('runCli wiring', () => {
     // The reopened-tracker fixture: two closes, two violations, the
     // #4131 shape the closed-only walk hid.
     expect(out.text()).toContain('reopened tracker closes=2 violations=2')
+    // The human-close fixture: the #4143 owner-close shape, OK on
+    // the User-close arm (#4158).
+    expect(out.text()).toContain('human-close compliant=true')
+    expect(out.text()).toContain('closed by a human')
   })
 })
 
@@ -684,6 +808,51 @@ describe('helper layer in-process (ghBin stub through runCli)', () => {
       // closes judged, 2 violations.
       expect(lines[0]).toBe(
         '{"event":"burst-tracker-close-audit-summary","level":"warn","status":"violations","trackers":1,"closes":2,"violations":2}',
+      )
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('reports the owner-closed successor as OK through the real audit walk (#4158)', () => {
+    // Red-first against the pristine audit: the #4143 shape (a
+    // finally-closed tracker whose only close event carries
+    // actor.type User) reports VIOLATION, because classifyClose has
+    // no human-close arm and selectCloseEvents drops the actor. With
+    // the arm, the same walk reads the close event's actor and
+    // returns OK - the fix's live shape, verified by hand against
+    // kubestellar/console-kb (the seventh standing violation was
+    // exactly this fixture's timeline).
+    const dir = mkdtempSync(join(tmpdir(), 'burst-audit-human-'))
+    try {
+      const tracker = [
+        { number: 4143, title: BURST_TRACKER_TITLE, state: 'closed', closed_at: '2026-12-10T14:34:56Z' },
+      ]
+      const gh = writeGhStub(dir, [
+        ['state=closed&per_page=100&page=1', tracker],
+        ['state=open&per_page=100&page=1', []],
+        ['issues/4143/comments', NO_ALL_CLEAR_TIMELINE.map(c => ({ body: c.body, created_at: c.created_at }))],
+        ['issues/4143/events', OWNER_CLOSE_EVENTS_PROJECTED],
+      ])
+      const out = capture()
+      const lines = []
+      const logger = { summary: (event, fields) => lines.push(JSON.stringify({ event, ...fields })) }
+      const code = runCli({
+        argv: ['--audit', 'kubestellar/console-kb'],
+        env: {},
+        stdout: out.stdout,
+        stderr: out.stderr,
+        logger,
+        ghBin: gh,
+      })
+      expect(code).toBe(0)
+      expect(out.text()).toContain('#4143 closed 2026-12-10T14:34:56Z: OK')
+      expect(out.text()).toContain('closed by a human')
+      expect(out.text()).not.toContain('#4143 closed 2026-12-10T14:34:56Z: VIOLATION')
+      // One tracker, one close judged, zero violations: the standing
+      // false violation is gone from the record too.
+      expect(lines[0]).toBe(
+        '{"event":"burst-tracker-close-audit-summary","level":"info","status":"pass","trackers":1,"closes":1,"violations":0}',
       )
     } finally {
       rmSync(dir, { recursive: true, force: true })

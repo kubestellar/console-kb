@@ -768,39 +768,42 @@ describe('pull_request_target startup_failure burst runbook drift guards', () =>
     const slo = readFileSync(SLO, 'utf-8')
     expect(slo).toContain('**Superseded 2026-12-10 14:34:56Z**')
     expect(slo).toContain('the 2026-12-11 slot\'s expected shape is instead a green silent\nclean window with no open tracker to comment on')
-    expect(slo).toContain('the landed close audit\nhas no human-close arm, so it reports that close as a standing\nfalse VIOLATION on every patrol run until the classifier learns\nthe closer-actor read')
+    expect(slo).toContain('the close audit as first landed\nhad no human-close arm, so it reported that close as a standing\nfalse VIOLATION on every patrol run until the classifier learned\nthe closer-actor read (the human-close arm, landed 2026-12-11 in\n#4158: the audit now reads the close event\'s own actor, and a\n`User` close is its own evidence)')
     // The README index must carry the owner close beside the
     // successor-filing clause, so an index-only reader cannot expect
     // an open tracker waiting for its all-clear either.
     const readme = readFileSync(join(REPO_ROOT, 'runbooks', 'README.md'), 'utf-8')
     expect(readme).toContain('the successor was then owner-closed 2026-12-10T14:34:56Z with a detector-replay ruling')
     expect(readme).toContain('a `User` close, its own evidence, not a collateral close')
-    expect(readme).toContain('until its spec 9 follow-up teaches the classifier the closer-actor read')
+    expect(readme).toContain('a standing false VIOLATION in the close audit as first landed until its spec 9 follow-up taught the classifier the closer-actor read (the human-close arm, #4158, landed 2026-12-11)')
     expect(readme).toContain('the 2026-12-11 slot\'s expected shape became a green silent clean window over no open tracker')
   })
 
-  it('records the audit gap the successor owner close exposed: the classifier has no human-close arm, so a User close reads as a standing false VIOLATION', () => {
+  it('records the audit gap the successor owner close exposed and its 2026-12-11 fix: the human-close arm judges a User close by its closer', () => {
     // The close audit exists to catch collateral closes, and every
     // collateral close in this repository's class was a bot close.
     // The successor's owner close is the first User close of a burst
-    // tracker, and the classifier as landed accepts only the patrol's
-    // clean-window comment as compliant evidence - so it reports the
-    // one close this repository most trusts as its seventh standing
-    // VIOLATION on every wired patrol run. The record must state the
-    // verdict line the by-hand run returned, the actor read the fix
-    // needs (the events endpoint already fetched for the
-    // reopened-tracker walk), and the spec 9 follow-up that carries
-    // it; until the fix lands, the violation count must be read with
-    // the post-close paragraph beside it.
-    expect(runbook).toContain('It has no human-close arm, so the by-hand run after\n  this close reports the successor\'s owner close as its seventh\n  VIOLATION (`trackers:2, closes:7, violations:7`, verified live\n  2026-12-10 ~18:50 UTC)')
-    expect(runbook).toContain('a standing false violation\n  over the one close this repository most trusts')
-    expect(runbook).toContain('The gap is a\n  script-half change (the classifier needs a closer-actor read:\n  a `User` close is compliant without an all-clear, exactly the\n  #1262 arm), it is PR-able from this lane')
-    expect(runbook).toContain('The change is specced in the prevention-specs part\'s spec 9\n  section as the successor-record finding\'s follow-up')
-    // The spec 9 section itself must carry the follow-up, so the
-    // change is specced where the landed step's contract lives.
+    // tracker; the classifier as first landed accepted only the
+    // patrol's clean-window comment as compliant evidence, so it
+    // reported the one close this repository most trusts as its
+    // seventh standing VIOLATION on every wired patrol run. The fix
+    // (#4158, landed 2026-12-11) taught the classifier the
+    // closer-actor read the events walk already fetches; the record
+    // must keep the gap's history (what the by-hand run returned
+    // before the fix), the actor read the fix taught it, and the
+    // landed note that closes the gap - so a reader of the violation
+    // count knows which closes predate the arm.
+    expect(runbook).toContain('It had no human-close arm, so the by-hand run\n  before the fix reported the successor\'s owner close as its\n  seventh VIOLATION (`trackers:2, closes:7, violations:7`, verified\n  live 2026-12-10 ~18:50 UTC)')
+    expect(runbook).toContain('was a standing false violation\n  over the one close this repository most trusts')
+    expect(runbook).toContain('a human close is its own evidence,\nexactly the trust the all-clear grants the patrol\'s comment')
+    expect(runbook).toContain('**The human-close arm landed 2026-12-11 (#4158)**')
+    expect(runbook).toContain('the classifier reads the close event\'s\n  own actor')
+    expect(runbook).toContain('the wired step\'s violation count no longer\n  carries the owner close')
+    // The spec 9 section itself must carry the landed follow-up, so
+    // the change is recorded where the landed step's contract lives.
     const specs = readFileSync(join(RUNBOOK_DIR, 'prevention-specs.md'), 'utf-8')
-    expect(specs).toContain("**Follow-up (the human-close arm, from the 2026-12-10 successor\nowner-close record):**")
-    expect(specs).toContain('the projection needs `actor.login`/`actor.type` beside\n`event`/`created_at`, and `classifyClose` needs the `User`-close\narm')
+    expect(specs).toContain("**Follow-up (the human-close arm, from the 2026-12-10 successor\nowner-close record) - landed 2026-12-11 in #4158:**")
+    expect(specs).toContain('the projection now carries\n`actor.type` beside `event`/`created_at`, and `classifyClose`\ncarries the `User`-close arm')
     expect(specs).toContain('Bot closes keep the all-clear requirement\nunchanged: every collateral close in this repository\'s class was a\nbot close, and that is the class the audit exists to catch')
   })
 
