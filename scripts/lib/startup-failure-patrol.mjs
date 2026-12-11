@@ -47,6 +47,25 @@ export const DEFAULT_LOOKBACK_HOURS = 26
  * workflow's own (live) coverage question, not this patrol's. */
 export const PATROL_EVENT = 'pull_request_target'
 
+/** Earliest activation instant recorded for the fleet's enabling policies. */
+export const DEFAULT_POLICY_CUTOFF_ISO = '2026-12-09T15:27:20Z'
+
+/** Returns the earliest active policy's creation time, or null when none allows the patrol event. */
+export function resolvePolicyCutoffMs(policies) {
+  let earliest = null
+  for (const policy of policies) {
+    if (policy?.enforcement !== 'active' || !Array.isArray(policy.rules)) continue
+    const allowsEvent = policy.rules.some((rule) => {
+      const allowed = rule?.parameters?.allowed_events
+      return rule?.type === 'restrict_action_events' && Array.isArray(allowed) && allowed.includes(PATROL_EVENT)
+    })
+    if (!allowsEvent || typeof policy.created_at !== 'string') continue
+    const createdMs = Date.parse(policy.created_at)
+    if (Number.isFinite(createdMs) && (earliest === null || createdMs < earliest)) earliest = createdMs
+  }
+  return earliest
+}
+
 /**
  * The server-side `gh api --jq` projection for one runs page (the tap
  * #846 shape, #4049).
@@ -142,12 +161,13 @@ export function lookbackCutoff(lookbackHours, now = new Date()) {
  * @param {string} tsv - run lines (and optionally marker lines)
  * @param {number} lookbackHours
  * @param {Date} [now] - overridable for unit tests
+ * @param {number} [policyCutoffMs] - earliest qualifying run timestamp in epoch milliseconds
  * @returns {string} the surviving lines, newline-terminated when
  *   non-empty; the empty string when no run is in the window
  */
-export function filterRunsToWindow(tsv, lookbackHours, now = new Date()) {
+export function filterRunsToWindow(tsv, lookbackHours, now = new Date(), policyCutoffMs = -Infinity) {
   if (typeof tsv !== 'string' || tsv === '') return ''
-  const cutoffMs = now.getTime() - lookbackHours * 3600 * 1000
+  const cutoffMs = Math.max(now.getTime() - lookbackHours * 3600 * 1000, policyCutoffMs)
   const kept = []
   for (const line of tsv.split('\n')) {
     if (line === '') continue

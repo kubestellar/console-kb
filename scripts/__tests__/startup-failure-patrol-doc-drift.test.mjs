@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { DEFAULT_POLICY_CUTOFF_ISO } from '../lib/startup-failure-patrol.mjs'
 
 /**
  * startup-failure-patrol-doc-drift.test.mjs
@@ -84,6 +85,13 @@ function workflowsInvoke(modeString) {
 
 const CLEAN_WINDOW_MODE = 'clean-window-body'
 const SUMMARY_MODE = 'patrol-summary'
+
+it('keeps the recorded policy activation instant in the patrol runbook', () => {
+  const detection = readFileSync(join(RUNBOOK_DIR, 'detection-and-response.md'), 'utf8')
+  expect(detection).toContain('Policy activation cutoff')
+  expect(detection).toContain('POLICY_CUTOFF')
+  expect(detection).toContain(DEFAULT_POLICY_CUTOFF_ISO)
+})
 
 describe('startup-failure-patrol clean-window/summary doc drift guards', () => {
   const runbook = [
