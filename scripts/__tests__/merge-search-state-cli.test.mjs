@@ -317,7 +317,15 @@ describe('merge-search-state.mjs CLI', () => {
     it("posts the guard's job-summary warning when GITHUB_STEP_SUMMARY is set and the base is a real ledger", async () => {
       writeFileSync(join(workdir, 'search-state.json'), tornBase(5))
       const summaryPath = join(workdir, 'step-summary.md')
-      closeSync(openSync(summaryPath, 'w'))
+      // Create the summary with a plain write rather than
+      // closeSync(openSync(path, 'w')): openSync is an access whose
+      // result can go stale before the read below (the CLI appends by
+      // path between them), the check-then-use shape CodeQL's
+      // file-system-race query flags on this test (console 0b925d2ac
+      // is the repo-family precedent for dropping the shape). A
+      // create-by-write followed by the awaited CLI's append and one
+      // read of the final bytes has no probe to go stale.
+      writeFileSync(summaryPath, '')
       const prevSummary = process.env.GITHUB_STEP_SUMMARY
       process.env.GITHUB_STEP_SUMMARY = summaryPath
       try {
