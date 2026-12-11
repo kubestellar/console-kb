@@ -60,7 +60,7 @@ const NOW = new Date('2026-12-06T12:00:00Z')
 function run(args, env, stdin = '') {
   return execFileSync(process.execPath, [CLI, ...args], {
     encoding: 'utf8',
-    env: { ...process.env, ...env },
+    env: { ...process.env, POLICY_CUTOFF: '1970-01-01T00:00:00Z', ...env },
     input: stdin,
   })
 }
@@ -328,6 +328,10 @@ describe('CLI list-runs (stubbed gh)', () => {
 import { readFileSync } from 'node:fs'
 const statePath = process.argv[2]
 const url = process.argv[4] || ''
+if (url.includes('/actions/policies')) {
+  process.stderr.write('gh api: HTTP 403')
+  process.exit(1)
+}
 const state = JSON.parse(readFileSync(statePath, 'utf8'))
 const page = Number((url.match(/&page=(\\d+)/) || [null, 1])[1])
 if (page <= state.pages.length) {
@@ -351,6 +355,24 @@ if (page <= state.pages.length) {
     )
     return wrapperPath
   }
+
+  it('drops a pre-policy run through the real CLI when the policy API is forbidden', () => {
+    const statePath = join(stubDir, 'patrol-policy.json.tmp')
+    const ghPath = join(stubDir, 'patrol-gh-policy.tmp.mjs')
+    const pre = '10\tPR Verifier\t2026-12-09T15:14:00Z\told'
+    const current = '11\tPR Verifier\t2026-12-09T15:27:20Z\tcurrent'
+    require('node:fs').writeFileSync(statePath, JSON.stringify({ pages: [`# page_runs 2\n${pre}\n${current}\n`] }))
+    require('node:fs').writeFileSync(ghPath, stubGh())
+
+    const out = run(['list-runs'], {
+      REPOSITORY: 'kubestellar/console-kb',
+      GH: makeWrapper(`'${ghPath}' '${statePath}'`),
+      NOW: '2026-12-10T12:00:00Z',
+      POLICY_CUTOFF: '',
+    })
+
+    expect(out).toBe(`${current}\n`)
+  })
 
   it('aggregates pages and filters to the burst class and window', () => {
     // Two full pages then a partial third: 100 + 100 + 40 raw runs,

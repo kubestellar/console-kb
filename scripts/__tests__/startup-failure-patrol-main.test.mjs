@@ -38,9 +38,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const execFileSyncMock = vi.fn()
+const policyApiMock = vi.fn()
 
 vi.mock('node:child_process', () => ({
-  execFileSync: (...args) => execFileSyncMock(...args),
+  execFileSync: (command, args, options) => {
+    const apiMock = args[1].includes('/actions/policies') ? policyApiMock : execFileSyncMock
+    return apiMock(command, args, options)
+  },
 }))
 
 const readFileSyncMock = vi.fn()
@@ -96,12 +100,33 @@ const BASE_ENV = {
   GH: 'gh',
   LOOKBACK_HOURS: '26',
   NOW: '2026-12-06T12:00:00Z',
+  POLICY_CUTOFF: '1970-01-01T00:00:00Z',
+}
+
+const POLICY_ENV = { ...BASE_ENV, NOW: '2026-12-10T12:00:00Z', POLICY_CUTOFF: '' }
+const PRE_POLICY_RUN = '10\tPR Verifier\t2026-12-09T15:01:24Z\tpre-policy'
+const EARLY_POLICY_RUN = '11\tPR Verifier\t2026-12-09T15:15:00Z\tearly-policy'
+const DEFAULT_POLICY_RUN = '12\tPR Verifier\t2026-12-09T15:27:20Z\tdefault-policy'
+
+function policyDetail(id, created_at, enforcement = 'active', event = 'pull_request_target') {
+  return { id, created_at, enforcement, rules: [{
+    type: 'restrict_action_events', parameters: { allowed_events: [event] },
+  }] }
+}
+
+function mockPolicies(details) {
+  policyApiMock.mockImplementation((_command, [, url]) => JSON.stringify(
+    url.endsWith('/policies')
+      ? { policies: details.map(({ id }) => ({ id })) }
+      : details.find(({ id }) => url.endsWith(`/${id}`)),
+  ))
 }
 
 describe('startup-failure-patrol.mjs main() — list-runs', () => {
   let stderrSpy
   beforeEach(() => {
     execFileSyncMock.mockReset()
+    policyApiMock.mockReset().mockImplementation(() => { throw new Error('HTTP 403') })
     readFileSyncMock.mockReset()
     readFileSyncMock.mockReturnValue('')
     stderrSpy = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
@@ -144,6 +169,74 @@ describe('startup-failure-patrol.mjs main() — list-runs', () => {
     expect(code).toBe(0)
     expect(cap.text()).toBe('')
     expect(execFileSyncMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('uses the earliest active policy that allows the patrol event', async () => {
+    mockPolicies([
+      policyDetail(1, '2026-12-09T15:40:00Z'),
+      policyDetail(2, '2026-12-09T15:15:00Z'),
+      policyDetail(3, '2026-12-09T15:00:00Z', 'disabled'),
+      policyDetail(4, '2026-12-09T15:00:00Z', 'active', 'issues'),
+      policyDetail(5, 'not-a-date'),
+    ])
+    execFileSyncMock.mockReturnValueOnce(partialPage([PRE_POLICY_RUN, EARLY_POLICY_RUN]))
+    const cap = capturedStdout()
+    const { main } = await loadModule()
+
+    expect(main('list-runs', { ...POLICY_ENV, POLICY_CUTOFF: '2026-12-09T16:00:00Z' }, cap.stdout)).toBe(0)
+    expect(cap.text()).toBe(`${EARLY_POLICY_RUN}\n`)
+    expect(policyApiMock).toHaveBeenCalledTimes(6)
+    expect(policyApiMock.mock.invocationCallOrder[5]).toBeLessThan(execFileSyncMock.mock.invocationCallOrder[0])
+    expect(stderrSpy).not.toHaveBeenCalled()
+  })
+
+  it('uses a configured cutoff with a warning when no policy allows the event', async () => {
+    mockPolicies([policyDetail(1, '2026-12-09T15:00:00Z', 'active', 'issues')])
+    execFileSyncMock.mockReturnValueOnce(partialPage([PRE_POLICY_RUN, EARLY_POLICY_RUN]))
+    const cap = capturedStdout()
+    const { main } = await loadModule()
+
+    expect(main('list-runs', { ...POLICY_ENV, POLICY_CUTOFF: '2026-12-09T15:10:00Z' }, cap.stdout)).toBe(0)
+    expect(cap.text()).toBe(`${EARLY_POLICY_RUN}\n`)
+    expect(stderrSpy.mock.calls.flat().join('')).toContain('no active policy allows pull_request_target')
+  })
+
+  it.each([
+    [[PRE_POLICY_RUN, EARLY_POLICY_RUN, DEFAULT_POLICY_RUN], `${DEFAULT_POLICY_RUN}\n`],
+    [[PRE_POLICY_RUN, EARLY_POLICY_RUN], ''],
+  ])('falls back to the recorded activation instant after a policy lookup failure (%j)', async (runs, expected) => {
+    execFileSyncMock.mockReturnValueOnce(partialPage(runs))
+    const cap = capturedStdout()
+    const { main } = await loadModule()
+
+    expect(main('list-runs', POLICY_ENV, cap.stdout)).toBe(0)
+    expect(cap.text()).toBe(expected)
+    const warnings = stderrSpy.mock.calls.flat().join('')
+    expect(warnings).toContain('policy lookup failed')
+    expect(warnings).toContain('2026-12-09T15:27:20Z')
+  })
+
+  it.each([{ items: [] }, { policies: [{ id: 'unknown' }] }])('falls back on an invalid policy list (%j)', async (response) => {
+    policyApiMock.mockReturnValueOnce(JSON.stringify(response))
+    execFileSyncMock.mockReturnValueOnce(partialPage([PRE_POLICY_RUN, DEFAULT_POLICY_RUN]))
+    const cap = capturedStdout()
+    const { main } = await loadModule()
+
+    expect(main('list-runs', POLICY_ENV, cap.stdout)).toBe(0)
+    expect(cap.text()).toBe(`${DEFAULT_POLICY_RUN}\n`)
+    expect(policyApiMock).toHaveBeenCalledTimes(1)
+    expect(stderrSpy.mock.calls.flat().join('')).toContain('policy lookup failed')
+  })
+
+  it('rejects malformed POLICY_CUTOFF before querying runs', async () => {
+    const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => { throw new Error('exit requested') })
+    const { main } = await loadModule()
+
+    expect(() => main('list-runs', { ...POLICY_ENV, POLICY_CUTOFF: 'not-a-date' }, capturedStdout().stdout))
+      .toThrow('exit requested')
+    expect(exitSpy).toHaveBeenCalledWith(1)
+    expect(stderrSpy.mock.calls.flat().join('')).toContain("invalid POLICY_CUTOFF 'not-a-date'")
+    expect(execFileSyncMock).not.toHaveBeenCalled()
   })
 
   it('passes the windowed query to gh with the --jq projection and the raised maxBuffer', async () => {

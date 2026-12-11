@@ -143,6 +143,14 @@ One further class sits outside that alert's reach:
   files or comments on one deduplicated
   `Workflow failure: pull_request_target startup_failure burst` issue,
   so this class now has a detector the alert can never provide.
+
+  **Policy activation cutoff (2026-12-11, [#4160](https://github.com/kubestellar/console-kb/issues/4160)).**
+  Within the lookback, count runs created at or after the earliest active Actions policy that allows
+  `pull_request_target`. When the policy lookup is unavailable or finds no enabling policy, `list-runs`
+  logs the fallback and uses `POLICY_CUTOFF` if set, then the recorded fleet activation instant
+  `2026-12-09T15:27:20Z` if unset or empty. An invalid override fails `list-runs` before it fetches run pages.
+  A window containing only runs before the cutoff reports zero current failures.
+
 - The alerting workflow's own silent failure. It is itself a workflow
   with no meta-alert; if it ever stops running, every protection above
   disappears quietly. **Both halves of the liveness canary for this

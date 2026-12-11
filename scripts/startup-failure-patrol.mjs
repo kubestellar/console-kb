@@ -13,7 +13,8 @@
  *     Queries the Actions API for runs concluded `startup_failure`,
  *     filters to the burst class (event `pull_request_target`, applied
  *     server-side by the --jq projection) and the last LOOKBACK_HOURS
- *     hours (default 26), and prints one TSV line per run:
+ *     hours (default 26) at or after the enabling Actions policy's
+ *     activation, and prints one TSV line per run:
  *     <run-id>\t<workflow-name>\t<created-at>\t<branch>.
  *     Prints nothing (exit 0) when the window is clean. Exits 1 on a
  *     failed query so a dead patrol never reports a false all-clear.
@@ -52,6 +53,8 @@
  *                     clean zero
  * Optional:
  *   LOOKBACK_HOURS  - lookback window (default 26)
+ *   POLICY_CUTOFF   - list-runs fallback cutoff when no qualifying
+ *                     policy is readable, as an ISO-8601 instant
  *   NOW             - override the clock for the window and the
  *                     timestamp line (used by tests)
  *   PATROL_RUN_URL  - link to the patrol run, appended to the body
@@ -84,6 +87,7 @@ import {
   buildRunsUrl,
   lookbackCutoff,
   filterRunsToWindow,
+  resolvePolicyCutoffMs,
   stripPageMarkers,
   renderPatrolBody,
   renderCleanWindowBody,
@@ -94,7 +98,9 @@ import {
   RUNS_JQ,
   MAX_BUFFER_BYTES,
   DEFAULT_LOOKBACK_HOURS,
+  DEFAULT_POLICY_CUTOFF_ISO,
   MAX_PAGES,
+  PATROL_EVENT,
 } from './lib/startup-failure-patrol.mjs'
 
 const log = createLogger('startup-failure-patrol')
@@ -151,8 +157,52 @@ function envNow(env) {
   return parsed
 }
 
+function fetchActions(ghBin, url, maxBuffer, projection) {
+  const args = ['api', url]
+  if (projection !== undefined) args.push('--jq', projection)
+  return execFileSync(ghBin, args, {
+    encoding: 'utf8',
+    maxBuffer,
+    stdio: ['ignore', 'pipe', 'ignore'],
+  })
+}
+
+function validatePolicyId(id) {
+  if ((typeof id !== 'number' && typeof id !== 'string') || !/^\d+$/.test(String(id))) {
+    throw new Error('policy response has an invalid ID')
+  }
+  return String(id)
+}
+
+function policyCutoffMs(ghBin, repository, env) {
+  const url = `repos/${repository}/actions/policies`
+  const policyBufferBytes = 1024 * 1024
+  let fallbackReason = `no active policy allows ${PATROL_EVENT}`
+  try {
+    const { policies } = JSON.parse(fetchActions(ghBin, url, policyBufferBytes))
+    if (!Array.isArray(policies)) throw new Error('policy response is missing the list')
+    const details = policies.map((policy) => {
+      const id = validatePolicyId(policy?.id)
+      return JSON.parse(fetchActions(ghBin, `${url}/${id}`, policyBufferBytes))
+    })
+    const cutoff = resolvePolicyCutoffMs(details)
+    if (cutoff !== null) return cutoff
+  } catch {
+    fallbackReason = 'policy lookup failed'
+  }
+
+  const fallback = env.POLICY_CUTOFF || DEFAULT_POLICY_CUTOFF_ISO
+  const cutoff = Date.parse(fallback)
+  if (!Number.isFinite(cutoff)) {
+    process.stderr.write(`startup-failure-patrol.mjs: invalid POLICY_CUTOFF '${fallback}' (expected an ISO-8601 instant)\n`)
+    process.exit(1)
+  }
+  const source = env.POLICY_CUTOFF ? 'POLICY_CUTOFF' : 'recorded activation instant'
+  process.stderr.write(`startup-failure-patrol.mjs: list-runs: ${fallbackReason} for repo=${repository}. Using ${source} ${fallback}.\n`)
+  return cutoff
+}
+
 function fetchPage(ghBin, repository, sinceIso, page) {
-  const url = buildRunsUrl(repository, sinceIso, page)
   // Server-side --jq projection (#4049): the raw runs page for the
   // 2026-12-04/05 burst was 1,085,760 bytes, past execFileSync's 1 MiB
   // default maxBuffer, which killed list-runs with ENOBUFS on page 1 on
@@ -160,11 +210,7 @@ function fetchPage(ghBin, repository, sinceIso, page) {
   // the four TSV fields plus the page_runs marker so the child's stdout
   // stays in kilobytes regardless of window size (tap #846 shape); the
   // maxBuffer bound covers the degenerate projected case.
-  return execFileSync(ghBin, ['api', url, '--jq', RUNS_JQ], {
-    encoding: 'utf8',
-    maxBuffer: MAX_BUFFER_BYTES,
-    stdio: ['ignore', 'pipe', 'ignore'],
-  })
+  return fetchActions(ghBin, buildRunsUrl(repository, sinceIso, page), MAX_BUFFER_BYTES, RUNS_JQ)
 }
 
 export function main(mode, env = process.env, stdout = process.stdout) {
@@ -175,6 +221,7 @@ export function main(mode, env = process.env, stdout = process.stdout) {
       const hours = lookbackHours(env)
       const now = envNow(env)
       const sinceIso = lookbackCutoff(hours, now)
+      const cutoffMs = policyCutoffMs(ghBin, repository, env)
       const pageLines = []
       // Pages are fetched until one returns fewer than PER_PAGE raw
       // runs (that partial page is the last), with the MAX_PAGES
@@ -198,7 +245,7 @@ export function main(mode, env = process.env, stdout = process.stdout) {
         pageLines.push(pageTsv)
         if (!hasMorePages(raw)) break
       }
-      const inWindow = filterRunsToWindow(pageLines.join('\n'), hours, now)
+      const inWindow = filterRunsToWindow(pageLines.join('\n'), hours, now, cutoffMs)
       stdout.write(stripPageMarkers(inWindow))
       return 0
     }
