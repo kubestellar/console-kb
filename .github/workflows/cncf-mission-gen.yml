@@ -201,6 +201,14 @@ jobs:
         # With per-batch names, merge-multiple extracts without collision and
         # the deep-merge path finally merges every batch's IDs as designed.
         # Idempotent and skipped in dry runs (no search-state.json is written).
+        # The upload path lists search-state-*.json (hyphenated): the
+        # cp leaves the flat search-state.json in this job's working
+        # directory, and the hyphenless search-state*.json glob #4178 first
+        # landed still matches that flat file - so all 14 artifacts kept
+        # carrying it and the concurrent extraction kept tearing the one
+        # path. Only the hyphenated glob excludes the flat file, which is
+        # the whole fix; the #4177 corrupt-base guard contains a tear that
+        # still happens, it does not prevent it.
         if: needs.plan.outputs.dry_run != 'true'
         run: |
           if [ -f search-state.json ]; then
@@ -212,7 +220,7 @@ jobs:
           name: report-batch-${{ matrix.batch }}
           path: |
             generation-report*.md
-            search-state*.json
+            search-state-*.json
           if-no-files-found: ignore
 
   collect:
