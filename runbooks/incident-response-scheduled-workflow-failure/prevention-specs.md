@@ -1183,3 +1183,74 @@ report-counter pairs, unrelated to the dedup class) print as
 green release window. The suite's landing census pins all five sites
 invoking the mode and no workflow carrying either filter variant of
 the inline jq shape anymore.
+
+### Spec 12: `alert-canary.yml` canary outcome-record step (the canary's own silent modes)
+
+**Script half landed; workflow half pending.** The `canary-summary`
+mode of `scripts/workflow-failure-notify.mjs` emits the canary run's
+bounded outcome record (the spec 8 "Write patrol outcome record"
+shape applied one workflow short): one `alert-canary-summary` JSON
+line - status (`pass`/`stale`/`query_error`), run_count, window_hours,
+action - keyed on `CANARY_STATUS`, never the count alone, with
+`run_count` carrying the literal `unknown` after a failed query so
+the record can never read as a clean zero. Exit 0 on `pass` and
+`stale` (a stale window is the canary DETECTING its class - the alarm
+branch belongs to the workflow's issue/comment steps, the same
+distinction `patrol-summary` draws for `burst`), 1 on `query_error`
+or any other value, the record emitted first. The pure record builder
+and table rows live in `scripts/lib/alert-canary.mjs`
+(`buildCanarySummaryRecord` / `CANARY_SUMMARY_ROWS`), the event is
+registered in `render-ci-step-summary.mjs`'s `KNOWN_EVENTS`, and the
+coverage is in-process
+(`scripts/__tests__/workflow-failure-notify-canary-summary-main.test.mjs`,
+per the CLI entry coverage floor) plus the lib suite
+(`scripts/__tests__/alert-canary.test.mjs`). The unwired state is
+pinned in both directions by
+`scripts/__tests__/canary-summary-wiring-doc-drift.test.mjs` (the
+homebrew-tap `test_canary_summary_wiring_doc_drift.py` shape, its
+#901 family).
+
+Why the step is owed: the canary is the alerting layer's own
+watchdog, and its job log today carries only the two run-count echo
+lines - a green window, a detected dead alert or patrol (the alarm
+branch files an issue and exits 1), and a dead query are
+indistinguishable from the log alone. The `exit 1` on the alarm
+branch reds the job, but a red job with no record still leaves
+nothing for a log query or the close-audit class to consume.
+
+Add the step to `.github/workflows/alert-canary.yml` (applies after
+both liveness steps, the same final-record position the patrol's
+summary step takes):
+
+```yaml
+      - name: Write canary outcome record
+        # The canary run's outcome record (the patrol's spec 8 shape,
+        # one workflow short): the canary is the alerting layer's own
+        # watchdog, so its run must leave a grep-able record on every
+        # exit path - a green window, a detected dead alert or patrol,
+        # and a dead query are indistinguishable from the job log
+        # alone without it.
+        if: always()
+        env:
+          REPOSITORY: ${{ github.repository }}
+          CANARY_STATUS: ${{ (steps.alert.outcome == 'success' || steps.patrol.outcome == 'success') && 'pass' || 'query_error' }}
+          RUN_COUNT: ${{ env.CANARY_RUN_COUNT || 'unknown' }}
+          CANARY_ACTION: ${{ env.CANARY_ACTION || 'unknown' }}
+        run: node scripts/workflow-failure-notify.mjs canary-summary
+```
+
+(The `id:` names on the two liveness steps and the `CANARY_RUN_COUNT`
+output wiring are the applying lane's mechanical details: derive
+`CANARY_STATUS` from each liveness step's outcome the same way the
+patrol's summary step derives `PATROL_STATUS` from the list step's
+outcome, and keep the count steps' `run_count=<N>` outputs reachable
+to the record step's env. A `stale` window - the canary's alarm
+condition - keeps exit 0 here; the alarm branch's issue/comment steps
+are what act on it.)
+
+Until the step lands, the by-hand form works from any checkout:
+
+```sh
+REPOSITORY=kubestellar/console-kb CANARY_STATUS=pass RUN_COUNT=100 \
+  node scripts/workflow-failure-notify.mjs canary-summary
+```

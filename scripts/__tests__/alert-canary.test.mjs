@@ -28,6 +28,8 @@ import {
   ALERT_WORKFLOW_FILE,
   DEFAULT_WINDOW_HOURS,
   buildCountArgv,
+  buildCanarySummaryRecord,
+  CANARY_SUMMARY_ROWS,
   canaryStatus,
   countJq,
   renderCanaryBody,
@@ -163,5 +165,81 @@ describe('renderCanaryBody', () => {
 describe('DEFAULT_WINDOW_HOURS', () => {
   it('is 24h, a same-day detection window for a workflow that triggers on every source completion', () => {
     expect(DEFAULT_WINDOW_HOURS).toBe(24)
+  })
+})
+
+describe('buildCanarySummaryRecord', () => {
+  // The canary's outcome record (the patrol-summary shape applied one
+  // workflow short): without it the canary job's green runs leave
+  // nothing grep-able behind, so a clean window, a detected stale
+  // alert/patrol, and a dead query are indistinguishable from the job
+  // log alone. Every guard here exists because its failure mode is a
+  // false all-clear for the alerting layer's own watchdog.
+
+  it('maps pass to info level and keeps the count textual', () => {
+    const record = buildCanarySummaryRecord({ status: 'pass', runCount: '100' })
+    expect(record.level).toBe('info')
+    expect(record.status).toBe('pass')
+    // run_count stays a string: 0-vs-unknown must stay distinguishable
+    // to anything parsing the record numerically, the same rule
+    // buildPatrolSummaryRecord's run_count carries.
+    expect(record.run_count).toBe('100')
+    expect(typeof record.run_count).toBe('string')
+    expect(record.window_hours).toBe(24)
+    expect(record.action).toBe('unknown')
+  })
+
+  it('maps stale to info level: the detected state, not a canary failure', () => {
+    // The alarm branch belongs to the workflow's issue/comment steps;
+    // the record must not pre-judge a stale window as an error.
+    const record = buildCanarySummaryRecord({ status: 'stale', runCount: '0' })
+    expect(record.level).toBe('info')
+    expect(record.status).toBe('stale')
+    expect(record.run_count).toBe('0')
+  })
+
+  it('maps query_error to error level and keeps the literal unknown count', () => {
+    // The polarity rule: a dead query must never read as a clean or a
+    // stale window. RUN_COUNT is the literal "unknown" after a failed
+    // query so the record cannot be mistaken for a clean zero.
+    const record = buildCanarySummaryRecord({ status: 'query_error', runCount: 'unknown' })
+    expect(record.level).toBe('error')
+    expect(record.status).toBe('query_error')
+    expect(record.run_count).toBe('unknown')
+  })
+
+  it('carries the given window hours and action', () => {
+    const record = buildCanarySummaryRecord({
+      status: 'stale',
+      runCount: '0',
+      windowHours: 12,
+      action: 'issue',
+    })
+    expect(record.window_hours).toBe(12)
+    expect(record.action).toBe('issue')
+  })
+})
+
+describe('CANARY_SUMMARY_ROWS', () => {
+  it('renders the record keys in table order with stable labels', () => {
+    // The (record key, table label) pairs live beside the record
+    // builder so the in-process table the CLI appends and the
+    // registry-driven table render-ci-step-summary.mjs posts from a
+    // tee'd log cannot drift apart (the PATROL_SUMMARY_ROWS
+    // convention).
+    expect(CANARY_SUMMARY_ROWS).toEqual([
+      ['status', 'Status'],
+      ['run_count', 'Runs in window'],
+      ['window_hours', 'Window (h)'],
+      ['action', 'Action'],
+    ])
+  })
+
+  it('names every key the record builder emits (no silent table hole)', () => {
+    const record = buildCanarySummaryRecord({ status: 'pass', runCount: '1' })
+    const rowKeys = CANARY_SUMMARY_ROWS.map(([key]) => key)
+    // `level` is the only record key without a row: the renderer's
+    // result icon derives from status, so the table never needs it.
+    expect(Object.keys(record).filter((k) => k !== 'level')).toEqual(rowKeys)
   })
 })

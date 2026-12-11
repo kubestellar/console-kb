@@ -138,6 +138,16 @@ const SPLIT_HALVES = [
     // script must contain is the bare mode, not the full command.
     scriptNeedle: "case 'select-tracker'",
   },
+  {
+    name: 'canary outcome-record step',
+    modeString: 'workflow-failure-notify.mjs canary-summary',
+    specHeading:
+      '### Spec 12: `alert-canary.yml` canary outcome-record step (the canary\'s own silent modes)',
+    script: 'scripts/workflow-failure-notify.mjs',
+    // The invocation names the script's own file, so the needle the
+    // script must contain is the case arm, not the full command.
+    scriptNeedle: "case 'canary-summary'",
+  },
 ]
 
 describe('workflow-half tracker drift guards', () => {

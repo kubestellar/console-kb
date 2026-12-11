@@ -1,0 +1,228 @@
+/**
+ * workflow-failure-notify-canary-summary-main.test.mjs
+ *
+ * The in-process main() suite for the canary-summary mode of
+ * scripts/workflow-failure-notify.mjs — the canary run's outcome
+ * record (the patrol-summary shape applied one workflow short: the
+ * canary is the alerting layer's own watchdog, and without the mode
+ * its green runs leave nothing grep-able behind).
+ *
+ * In-process, not spawn-only, by requirement: the per-file statement
+ * floor CLI_ENTRY_FLOORS['workflow-failure-notify.mjs'] (issue #4149)
+ * ratchets on v8's measured coverage, and v8 does not attribute a
+ * spawned child's execution to the file under test — a spawn-only
+ * suite for a new mode measures it as uncovered and drops the file
+ * below its floor (the #3398 class, 13th+ instance). The pattern is
+ * workflow-failure-notify-patrol-canary-main.test.mjs's (PR #4136's
+ * measurement-gap lesson): main() is imported per test via
+ * vi.resetModules, and process.stdout/exit are spied so exit-1
+ * assertions observe the wiring rather than the process dying.
+ *
+ * The contract under test (each guard exists because its failure mode
+ * is a false all-clear for the alerting layer's own watchdog):
+ *   1. a pass window emits the alert-canary-summary record on stdout
+ *      with info level and the measured count, then returns 0;
+ *   2. a stale window is the canary DETECTING its class — info level,
+ *      exit 0 — because the alarm branch belongs to the workflow's
+ *      issue/comment steps (the same distinction patrol-summary draws
+ *      for burst);
+ *   3. a query_error emits the record FIRST (level error, run_count
+ *      the literal "unknown", never zero) and then exits 1, so an
+ *      if: always() step still surfaces the failure through the job
+ *      conclusion;
+ *   4. an unexpected CANARY_STATUS value passes through to the record
+ *      but still exits 1, never read as a passing window (the tap's
+ *      canary-summary contract);
+ *   5. each required env var fails fast with exit 1 and nothing
+ *      emitted;
+ *   6. a malformed WINDOW_HOURS fails fast rather than widening or
+ *      narrowing the recorded window;
+ *   7. a custom WINDOW_HOURS and CANARY_ACTION are carried through;
+ *   8. the $GITHUB_STEP_SUMMARY table is appended when that variable
+ *      is set (the shared appendStepSummaryTable helper);
+ *   9. the unknown-mode message names canary-summary.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { mkdtempSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+
+async function loadModule() {
+  vi.resetModules()
+  return await import('../workflow-failure-notify.mjs')
+}
+
+const SUMMARY_ENV = {
+  REPOSITORY: 'kubestellar/console-kb',
+  CANARY_STATUS: 'pass',
+  RUN_COUNT: '100',
+}
+
+function recordLine(writeSpy) {
+  return writeSpy.mock.calls
+    .map(([chunk]) => String(chunk))
+    .join('')
+    .split('\n')
+    .find((l) => l.includes('alert-canary-summary'))
+}
+
+describe('workflow-failure-notify.mjs main() — canary-summary', () => {
+  let writeSpy
+  let stderrSpy
+  let exitSpy
+  beforeEach(() => {
+    writeSpy = vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
+    stderrSpy = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+    exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => undefined)
+  })
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('emits the pass record on stdout and returns 0', async () => {
+    const { main } = await loadModule()
+    const result = main('canary-summary', { ...SUMMARY_ENV })
+    expect(result).toBe(0)
+    expect(exitSpy).not.toHaveBeenCalled()
+    const line = recordLine(writeSpy)
+    expect(line).toBeDefined()
+    const record = JSON.parse(line)
+    expect(record).toMatchObject({
+      event: 'alert-canary-summary',
+      level: 'info',
+      status: 'pass',
+      run_count: '100',
+      window_hours: 24,
+      action: 'unknown',
+    })
+  })
+
+  it('emits the stale record at info level and stays exit 0: the detected state, not a canary failure', async () => {
+    // The alarm branch (filing or commenting on the liveness issue)
+    // belongs to the workflow's steps; the record must not pre-judge
+    // a stale window as an error, the same way patrol-summary keeps
+    // burst at info level.
+    const { main } = await loadModule()
+    const result = main('canary-summary', {
+      ...SUMMARY_ENV,
+      CANARY_STATUS: 'stale',
+      RUN_COUNT: '0',
+      CANARY_ACTION: 'issue',
+    })
+    expect(result).toBe(0)
+    expect(exitSpy).not.toHaveBeenCalled()
+    const record = JSON.parse(recordLine(writeSpy))
+    expect(record).toMatchObject({
+      event: 'alert-canary-summary',
+      level: 'info',
+      status: 'stale',
+      run_count: '0',
+      action: 'issue',
+    })
+  })
+
+  it('emits the query_error record first and then exits 1 (run_count is the literal unknown, never zero)', async () => {
+    const { main } = await loadModule()
+    main('canary-summary', {
+      ...SUMMARY_ENV,
+      CANARY_STATUS: 'query_error',
+      RUN_COUNT: 'unknown',
+      CANARY_ACTION: 'skipped',
+    })
+    const line = recordLine(writeSpy)
+    expect(line).toBeDefined()
+    const record = JSON.parse(line)
+    expect(record).toMatchObject({
+      event: 'alert-canary-summary',
+      level: 'error',
+      status: 'query_error',
+      run_count: 'unknown',
+      action: 'skipped',
+    })
+    expect(exitSpy).toHaveBeenCalledWith(1)
+  })
+
+  it('exits 1 on an unexpected CANARY_STATUS value, the record still emitted', async () => {
+    // The sibling contract (the tap's canary-summary): the status
+    // passes through to the record as given, and anything but pass or
+    // stale exits 1 after the emission - an unexpected value is
+    // treated as a canary failure, never read as a passing window.
+    const { main } = await loadModule()
+    main('canary-summary', { ...SUMMARY_ENV, CANARY_STATUS: 'garbage' })
+    const line = recordLine(writeSpy)
+    expect(line).toBeDefined()
+    expect(JSON.parse(line).status).toBe('garbage')
+    expect(exitSpy).toHaveBeenCalledWith(1)
+  })
+
+  it('fails fast on each missing required env var, nothing emitted', async () => {
+    const { main } = await loadModule()
+    // The exit spy throws the sentinel so execution provably stops at
+    // the guard (the spy's non-throwing default would let execution
+    // continue past exit(1) into the record emission - a property of
+    // process.exit in real execution the spy cannot reproduce; the
+    // same sentinel pattern the patrol-canary main suite uses).
+    exitSpy.mockImplementation((code) => {
+      throw new Error(`__PROCESS_EXIT_${code}__`)
+    })
+    for (const missing of ['REPOSITORY', 'CANARY_STATUS', 'RUN_COUNT']) {
+      const env = { ...SUMMARY_ENV }
+      delete env[missing]
+      stderrSpy.mockClear()
+      writeSpy.mockClear()
+      expect(() => main('canary-summary', env), `missing ${missing}`).toThrow(
+        '__PROCESS_EXIT_1__',
+      )
+      expect(stderrSpy, `missing ${missing}`).toHaveBeenCalledWith(
+        expect.stringContaining(`missing required env var ${missing}`),
+      )
+      // Nothing may be emitted ahead of the loud failure: a partial
+      // record is worse than none (it reads as a run that happened).
+      expect(recordLine(writeSpy)).toBeUndefined()
+    }
+  })
+
+  it('exits 1 on a malformed WINDOW_HOURS rather than recording a bogus window', async () => {
+    const { main } = await loadModule()
+    main('canary-summary', { ...SUMMARY_ENV, WINDOW_HOURS: 'nope' })
+    expect(exitSpy).toHaveBeenCalledWith(1)
+    expect(stderrSpy).toHaveBeenCalledWith(
+      expect.stringContaining("invalid WINDOW_HOURS 'nope'"),
+    )
+  })
+
+  it('carries a custom WINDOW_HOURS into the record', async () => {
+    const { main } = await loadModule()
+    main('canary-summary', { ...SUMMARY_ENV, WINDOW_HOURS: '12' })
+    const record = JSON.parse(recordLine(writeSpy))
+    expect(record.window_hours).toBe(12)
+  })
+
+  it('appends the step-summary table when GITHUB_STEP_SUMMARY is set', async () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'canary-summary-'))
+    const summaryPath = join(tmp, 'step-summary.md')
+    const { main } = await loadModule()
+    main('canary-summary', { ...SUMMARY_ENV, GITHUB_STEP_SUMMARY: summaryPath })
+    const appended = readFileSync(summaryPath, 'utf8')
+    expect(appended).toContain('## Alert Workflow Canary')
+    expect(appended).toContain('| Status | pass |')
+    expect(appended).toContain('| Runs in window | 100 |')
+    expect(appended).toContain('| Window (h) | 24 |')
+    expect(appended).toContain('| Action | unknown |')
+  })
+})
+
+describe('workflow-failure-notify.mjs unknown-mode list — canary-summary', () => {
+  it('names canary-summary in the unknown-mode message', async () => {
+    const stderrSpy = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+    const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => undefined)
+    vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
+    const { main } = await loadModule()
+    main('nonsense', {})
+    expect(exitSpy).toHaveBeenCalledWith(1)
+    const errText = stderrSpy.mock.calls.map(([chunk]) => String(chunk)).join('')
+    expect(errText).toContain("unknown mode 'nonsense'")
+    expect(errText).toContain('canary-summary')
+    vi.restoreAllMocks()
+  })
+})

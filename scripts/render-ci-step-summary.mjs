@@ -99,6 +99,7 @@ import {
 } from './lib/generation-run-summary.mjs'
 import { PATROL_SUMMARY_ROWS } from './lib/startup-failure-patrol.mjs'
 import { AUDIT_SUMMARY_ROWS } from './lib/burst-tracker-close-audit.mjs'
+import { CANARY_SUMMARY_ROWS } from './lib/alert-canary.mjs'
 
 /**
  * Known summary events this renderer understands, and how to format them.
@@ -270,6 +271,24 @@ export const KNOWN_EVENTS = {
     result: s =>
       (s.status === 'query_error' ? '❌ query_error'
         : s.status === 'violations' ? '⚠️ violations'
+        : '✅ pass'),
+  },
+  'alert-canary-summary': {
+    // The (record key, table label) pairs live in
+    // lib/alert-canary.mjs next to the record builder, so the table
+    // this renderer posts from a tee'd log and the table the canary's
+    // canary-summary mode appends in-process cannot drift apart (the
+    // generation-run-summary / PATROL_SUMMARY_ROWS convention).
+    fields: CANARY_SUMMARY_ROWS,
+    // `stale` is the canary DETECTING its class - a watched workflow
+    // with zero runs in the window, the alarm condition its issue/
+    // comment steps act on, not a canary failure; `query_error` is
+    // the canary's own count query failing and must never read as a
+    // healthy `pass` window (run_count is the literal "unknown"
+    // there, never zero).
+    result: s =>
+      (s.status === 'query_error' ? '❌ query_error'
+        : s.status === 'stale' ? '🚨 stale'
         : '✅ pass'),
   },
 }

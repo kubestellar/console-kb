@@ -610,6 +610,36 @@ window files (or comments on) a liveness issue and reds the canary
 job. The runbook's Detection section (the manual history check)
 remains the fallback for triaging a firing.
 
+The canary's own run outcome is the remaining unwired half of the
+fourth blind spot's detection: the canary job's log carries only its
+two run-count echo lines, so a green window, a detected dead alert or
+patrol (the alarm branch files an issue and exits 1), and a dead
+query are indistinguishable from the log alone. The tested script
+half has landed: `scripts/workflow-failure-notify.mjs` gained the
+`canary-summary` mode (one bounded `alert-canary-summary` record
+line - status, run_count, window_hours, action - keyed on
+`CANARY_STATUS`, never the count alone, with `run_count` carrying the
+literal `unknown` after a failed query so the record can never read
+as a clean zero; exit 0 on `pass` and `stale` - a stale window is the
+canary detecting its class - and 1 on `query_error` after emitting,
+the `patrol-summary` contract), with the pure record builder in
+`scripts/lib/alert-canary.mjs`, coverage in
+`scripts/__tests__/workflow-failure-notify-canary-summary-main.test.mjs`
+(in-process, per the CLI entry coverage floor) and
+`scripts/__tests__/alert-canary.test.mjs`, and the record registered
+in `render-ci-step-summary.mjs`'s `KNOWN_EVENTS`. The workflow half -
+an `if: always()` step in `alert-canary.yml` invoking the mode, the
+same final-record shape `startup-failure-patrol.yml`'s summary step
+takes - is pending: no workflow step invokes `canary-summary` today
+(a `.github/workflows/` edit, outside this pushable half's reach
+until a lane with workflow-file write access or a maintainer applies
+it), and the unwired state is pinned in both directions by
+`scripts/__tests__/canary-summary-wiring-doc-drift.test.mjs` (the
+tap's `test_canary_summary_wiring_doc_drift.py` shape, its #901
+family). Until it lands, the by-hand form works from any checkout:
+`REPOSITORY=kubestellar/console-kb CANARY_STATUS=pass RUN_COUNT=<n>
+node scripts/workflow-failure-notify.mjs canary-summary`.
+
 A fifth blind spot of the same shape exists one workflow short: the
 startup-failure patrol - the only detector for the correlated
 `pull_request_target` `startup_failure` burst class the section above
