@@ -333,13 +333,17 @@ class GateUnitTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             _write(root, ".github/workflows/t.yml", WORKFLOW_TWO_STEPS)
             sites = [
-                site for site, _body in GATE._iter_run_blocks(
+                site for site, _block_id, _body in GATE._iter_run_blocks(
                     GATE.Path(root) / ".github" / "workflows" / "t.yml"
                 )
             ]
             self.assertEqual(len(sites), 2)
             self.assertEqual(
-                sites, ["t.yml: First step", "t.yml: Second step"]
+                sites,
+                [
+                    "t.yml: build/First step",
+                    "t.yml: build/Second step",
+                ],
             )
 
     def test_a_step_cannot_drift_against_itself(self):
@@ -353,6 +357,78 @@ class GateUnitTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             _write(root, ".github/workflows/s.yml", SELF_PAIR_WORKFLOW)
             self.assertEqual(GATE.check_all(GATE.Path(root)), [])
+
+    def test_cross_job_same_name_steps_do_drift(self):
+        # The #4172 finding: the same-site skip compared SITE LABELS
+        # (file + step name), and a step name repeated across jobs
+        # made two DIFFERENT run blocks look like one, so the skip
+        # suppressed their real drift pair. The premise is live on
+        # this tree: `Install dependencies` runs in three jobs of
+        # cncf-install-gen.yml and `Checkout repository` in four jobs
+        # of scripts-tests.yml. Red on the pre-fix gate: the pair was
+        # suppressed and check_all returned [].
+        workflow = """name: CJ
+on: [push]
+jobs:
+  daily:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check for existing open issue
+        run: |
+""" + DEDUP_BLOCK + """  weekly:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check for existing open issue
+        run: |
+""" + DEDUP_BLOCK_DRIFTED
+        with tempfile.TemporaryDirectory() as root:
+            _write(root, ".github/workflows/cj.yml", workflow)
+            pairs = GATE.check_all(GATE.Path(root))
+            self.assertEqual(len(pairs), 1, pairs)
+            site_a, site_b, _text_a, _text_b = pairs[0]
+            # The two jobs' copies carry DISAMBIGUATED labels (the
+            # job component): a maintainer reading the warning is
+            # sent to the job whose copy to open, where the pre-fix
+            # form read as a bare self-pair.
+            self.assertEqual(
+                sorted([site_a, site_b]),
+                [
+                    "cj.yml: daily/Check for existing open issue",
+                    "cj.yml: weekly/Check for existing open issue",
+                ],
+            )
+            self.assertNotEqual(site_a, site_b)
+
+    def test_two_space_keys_outside_jobs_are_not_job_names(self):
+        # The job component's guard: a 2-space key under a top-level
+        # section OTHER than jobs: (env:, defaults:) must never be
+        # taken for a job name - a run block under it would be
+        # mislabeled with an env key. Red on a gate that matched
+        # job keys anywhere: the sites read "t.yml: some_var/...".
+        workflow = """name: W
+on: [push]
+env:
+  some_var: value
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: First step
+        run: |
+""" + DEDUP_BLOCK + """      - name: Second step
+        run: |
+""" + DEDUP_BLOCK_DRIFTED
+        with tempfile.TemporaryDirectory() as root:
+            _write(root, ".github/workflows/e.yml", workflow)
+            violations = GATE.check_all(GATE.Path(root))
+            self.assertEqual(len(violations), 1)
+            for site in (violations[0][0], violations[0][1]):
+                self.assertNotIn(
+                    "some_var", site,
+                    "a 2-space key under top-level env: must not be "
+                    "mistaken for a job name: " + site,
+                )
+                self.assertIn("build/", site)
 
     def test_compiled_lock_files_are_out_of_scope(self):
         # gh-aw compiled *.lock.yml artifacts are regenerated from

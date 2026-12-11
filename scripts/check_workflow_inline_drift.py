@@ -117,6 +117,14 @@ _DROP_RE = re.compile(
 # enclosing `- name:` is parseable, else file + run-block ordinal.
 _NAME_LINE_RE = re.compile(r"^\s*-\s*name:\s*(.+?)\s*$")
 _RUN_LINE_RE = re.compile(r"^\s*run:\s*[|>]?\s*$")
+# A job key under ``jobs:``: two-space indented ``name:`` (jobs nest at
+# exactly two spaces; deeper two-space-looking keys like a job's
+# ``defaults:`` are past the run-block walker's concerns). The site
+# label carries the job so a warning naming a step name repeated
+# across jobs names the job's copy to open (#4172; the shape every
+# sibling repo already carries: docs #7903, console-marketplace
+# #1296, kubestellar-mcp PR #1550).
+_JOB_LINE_RE = re.compile(r"^  ([A-Za-z_][\w-]*):\s*(?:#.*)?$")
 
 
 def _split_statements(block: str) -> list[str]:
@@ -186,13 +194,37 @@ def _normalize(statement: str) -> str | None:
 
 
 def _iter_run_blocks(workflow: Path):
-    """Yield ``(site_label, run_body)`` for every run: block."""
+    """Yield ``(site_label, block_id, run_body)`` for every run: block.
+
+    ``block_id`` is the run block's identity for the sibling skip: the
+    pair ``(file name, run ordinal)``, unique per run block in the
+    tree. It is NOT the site label - labels carry the step name for
+    the human and repeat when a step name repeats across jobs, which
+    is exactly why the skip must compare identity, not labels (#4172:
+    the label-equality skip suppressed real cross-job drift pairs in
+    every sibling repo's copy of this gate until they fixed it -
+    console #25684, kubestellar-mcp PR #1550; the premise is live
+    here too, `Install dependencies` repeats across three jobs of
+    cncf-install-gen.yml).
+    """
     lines = workflow.read_text(encoding="utf-8").splitlines()
     step_name = ""
+    job_name = ""
     run_index = 0
+    in_jobs = False
     i = 0
     while i < len(lines):
         line = lines[i]
+        if line.strip() and not line[0].isspace():
+            # A top-level key: track only whether jobs: began, so a
+            # 2-space key under some OTHER top-level section (env:,
+            # defaults:) is never mistaken for a job.
+            if not line.startswith("#"):
+                in_jobs = line.split("#", 1)[0].rstrip() == "jobs:"
+        else:
+            job_match = _JOB_LINE_RE.match(line)
+            if in_jobs and job_match:
+                job_name = job_match.group(1)
         name_match = _NAME_LINE_RE.match(line)
         if name_match:
             step_name = name_match.group(1)
@@ -212,8 +244,18 @@ def _iter_run_blocks(workflow: Path):
                     i += 1
                     continue
                 break
-            site = f"{workflow.name}: {step_name or f'run #{run_index}'}"
-            yield site, "\n".join(body)
+            # The job component disambiguates repeated step names
+            # across jobs; a run block parsed before any job key
+            # (none in this tree) keeps the job-less form rather
+            # than mislabeling.
+            step = step_name or f"run #{run_index}"
+            site = (
+                f"{workflow.name}: {job_name}/{step}"
+                if job_name
+                else f"{workflow.name}: {step}"
+            )
+            block_id = (workflow.name, run_index)
+            yield site, block_id, "\n".join(body)
             # The body loop above breaks ON the first non-body line,
             # which in a normal steps list is the next step's
             # `- name:` line (or the next `run:`), so it must be
@@ -231,10 +273,10 @@ def _iter_run_blocks(workflow: Path):
         i += 1
 
 
-def collect_copies(root: Path) -> dict[str, list[tuple[str, str]]]:
-    """Map each fingerprint to its ``[(site, normalized_text)]`` sites."""
+def collect_copies(root: Path) -> dict[str, list[tuple[str, tuple, str]]]:
+    """Map each fingerprint to its ``[(site, block_id, normalized_text)]`` sites."""
     workflow_dir = root / WORKFLOW_DIR
-    copies: dict[str, list[tuple[str, str]]] = defaultdict(list)
+    copies: dict[str, list[tuple[str, tuple, str]]] = defaultdict(list)
     if not workflow_dir.is_dir():
         return copies
     # ``*.lock.yml`` files are gh-aw COMPILED artifacts ("DO NOT
@@ -247,13 +289,13 @@ def collect_copies(root: Path) -> dict[str, list[tuple[str, str]]]:
     for workflow in sorted(
         p for p in workflow_dir.glob("*.yml") if not p.name.endswith(".lock.yml")
     ):
-        for site, body in _iter_run_blocks(workflow):
+        for site, block_id, body in _iter_run_blocks(workflow):
             for statement in _split_statements(body):
                 normalized = _normalize(statement)
                 if normalized is None:
                     continue
                 key = _identity_key(normalized)
-                copies[key].append((site, normalized))
+                copies[key].append((site, block_id, normalized))
     return copies
 
 
@@ -285,9 +327,9 @@ def check_all(root: Path) -> list[tuple[str, str, str, str]]:
     for _key, sites in sorted(copies.items()):
         if len(sites) < 2:
             continue
-        texts: dict[str, list[str]] = defaultdict(list)
-        for site, text in sites:
-            texts[text].append(site)
+        texts: dict[str, list[tuple[str, tuple]]] = defaultdict(list)
+        for site, block_id, text in sites:
+            texts[text].append((site, block_id))
         if len(texts) < 2:
             continue
         variants = sorted(texts.items())
@@ -297,14 +339,21 @@ def check_all(root: Path) -> list[tuple[str, str, str, str]]:
             # statements inside ONE run block are sibling commands of
             # one step, not copies at two sites. The drift class is
             # copies at DIFFERENT sites (docs #7892's audited shape;
-            # on this tree at the fix landing all three reported
-            # pairs were exactly this noise - the two label-create
-            # arms of one step and the counter greps of one step,
-            # each warning pairing a step with itself).
-            if first_sites[0] == other_sites[0]:
+            # on this tree at the first fix landing all three
+            # reported pairs were exactly this noise - the two
+            # label-create arms of one step and the counter greps of
+            # one step, each warning pairing a step with itself).
+            # The skip compares run-block IDENTITY, not site labels:
+            # labels repeat when a step name repeats across jobs (the
+            # #4172 finding - a label-equality skip suppressed real
+            # cross-job pairs in every sibling repo's copy of this
+            # gate until console #25684 and kubestellar-mcp PR #1550
+            # fixed it; the premise is live here: `Install
+            # dependencies` runs in three jobs of cncf-install-gen.yml).
+            if first_sites[0][1] == other_sites[0][1]:
                 continue
             violations.append(
-                (first_sites[0], other_sites[0], first_text, other_text)
+                (first_sites[0][0], other_sites[0][0], first_text, other_text)
             )
     return violations
 
