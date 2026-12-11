@@ -26,9 +26,12 @@
  *      script's batch glob `^search-state-\d+\.json$` has always read),
  *      and be skipped in dry runs;
  *   2. the upload `path` list must carry the batch-numbered state
- *      (`search-state*.json`) and must NOT name the bare
+ *      (`search-state-*.json`, hyphenated) and must NOT name the bare
  *      `search-state.json`, so no two artifacts ever extract onto one
- *      path;
+ *      path. The hyphen is load-bearing: the staging step's `cp` leaves
+ *      the flat `search-state.json` in the working directory, and the
+ *      hyphenless `search-state*.json` glob still matches it (`*`
+ *      matches the empty string), which would re-arm the collision;
  *   3. the collect job's merge invocation stays wired to
  *      `scripts/merge-search-state.mjs` (the step the batch-numbered
  *      files finally feed), and the download step keeps extracting all
@@ -112,8 +115,12 @@ describe('cncf-mission-gen.yml batch artifact naming drift guards (#4176)', () =
     const pathList = pathLines.join('\n') + '\n'
     expect(
       pathList,
-      'the upload path must list search-state*.json (the batch-numbered copies)',
-    ).toMatch(/search-state\*\.json/)
+      'the upload path must list the hyphenated search-state-*.json: the staging step\'s cp leaves the flat search-state.json in the working directory, and the hyphenless search-state*.json glob still matches it, re-arming the 14-writer collision (#4179)',
+    ).toMatch(/search-state-\*\.json/)
+    expect(
+      pathList,
+      'the upload path must NOT name the hyphenless search-state*.json glob: a * matches the empty string, so it matches the flat search-state.json the cp leaves behind (#4179)',
+    ).not.toMatch(/search-state\*\.json/)
     expect(
       pathList,
       'the upload path must NOT name bare search-state.json: with merge-multiple extraction, two artifacts carrying it tear the file (#4176)',

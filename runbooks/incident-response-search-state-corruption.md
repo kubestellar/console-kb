@@ -15,10 +15,13 @@ lives at the repo root and is validated by neither).
 `search-state.json` is not cosmetic bookkeeping: it is the **dedup memory**
 for CNCF issue/discussion scanning across every configured project. If the
 checked-out `search-state.json` fails to parse, `scripts/merge-search-state.mjs`
-self-heals: it treats the base as an empty `projects: {}` object and
-proceeds, rather than failing the job (this replaced an `exit(1)` that used
-to permanently break the scheduled workflow — see
-kubestellar/console-kb#3197). A corrupted-then-reset state is a **quiet**
+applies a size-split decision (issue kubestellar/console-kb#4176): a base
+carrying fewer than 2 projects self-heals — it treats the base as an empty
+`projects: {}` object and proceeds, rather than failing the job (this
+replaced an `exit(1)` that used to permanently break the scheduled
+workflow — see kubestellar/console-kb#3197) — while a base carrying a
+real ledger (2 or more projects) exits 1 so the run stops for triage
+instead of erasing it. A corrupted-then-reset state is a **quiet**
 incident in the sense that the workflow run still shows green, but as of
 this fix it is no longer silent: the merge step logs loudly to stderr, and
 when `GITHUB_STEP_SUMMARY` is set (every real run) it appends a `⚠️
@@ -133,9 +136,16 @@ itself: the `Stage batch-numbered search state` step in
 `cncf-mission-gen.yml` uploads each batch's ledger under its batch-numbered
 name, so the concurrent `merge-multiple: true` extraction no longer writes
 every batch's file onto one path, and the merge's `search-state-<N>.json` glob
-finally matches. The #4177 script half additionally refuses to erase a
-salvageable ledger on a corrupt base. Two gaps remain, and both require
-editing `.github/workflows/*.yml`, tracked in the same follow-up as
+finally matches. One glob detail carries the whole fix: the upload path
+must read `search-state-*.json` (hyphenated). The staging step's `cp`
+leaves the flat `search-state.json` behind in each generate job's working
+directory, and the hyphenless `search-state*.json` glob #4178 first landed
+still matches that flat file - so every batch artifact kept carrying it
+and the concurrent extraction kept tearing the one path; only the
+hyphenated glob excludes the flat file. The #4177 script half additionally
+refuses to erase a salvageable ledger on a corrupt base. Two gaps remain,
+and both require editing `.github/workflows/*.yml`, tracked in the same
+follow-up as
 [`runbooks/incident-response-index-publish-failure.md`](./incident-response-index-publish-failure.md#prevention-tracked-not-implemented-by-this-runbook)
 and the open `[operations]` issue on scheduled-workflow failure alerts:
 
@@ -143,5 +153,5 @@ and the open `[operations]` issue on scheduled-workflow failure alerts:
    (matching the existing `fixes/**/*.json` / `runbooks/**/*.json` gates) —
    `search-state.json` is pushed directly to `master` with no PR gate at all.
 2. An `if: failure()` alert on the `collect` job itself, for failure modes
-   the self-heal doesn't cover (e.g. the job erroring out before it reaches
+   the guard doesn't cover (e.g. the job erroring out before it reaches
    the merge step).
