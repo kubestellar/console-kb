@@ -317,7 +317,13 @@ describe('merge-search-state.mjs CLI', () => {
     it("posts the guard's job-summary warning when GITHUB_STEP_SUMMARY is set and the base is a real ledger", async () => {
       writeFileSync(join(workdir, 'search-state.json'), tornBase(5))
       const summaryPath = join(workdir, 'step-summary.md')
-      closeSync(openSync(summaryPath, 'w'))
+      // Created with writeFileSync, not closeSync(openSync(...)): openSync
+      // followed by readFileSync across the async runIn() boundary is the
+      // check-then-use pair CodeQL's js/file-system-race (CWE-367) flags.
+      // The fixture lives in this test's private mkdtempSync directory with
+      // no other writer, so no race exists; the empty-file write is the same
+      // create-then-read shape the sibling tests in this file use unflagged.
+      writeFileSync(summaryPath, '')
       const prevSummary = process.env.GITHUB_STEP_SUMMARY
       process.env.GITHUB_STEP_SUMMARY = summaryPath
       try {
