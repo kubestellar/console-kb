@@ -198,15 +198,16 @@ One further class sits outside that alert's reach:
   non-zero (a non-zero count is the detected state - the alarm branch
   belongs to the caller), and exits 1 on a failed or unparsable query
   or a malformed threshold so a dead query can never read as a clean
-  window. **The mode is not yet invoked by any workflow**: a
+  window. **The mode is wired into the patrol**: the
   `Check for stuck queued runs` step in
-  `.github/workflows/startup-failure-patrol.yml` (the console
-  precedent, its PR #25734, which landed the identical wiring in the
-  patrol workflow - the count read, the stable tracker title
+  `.github/workflows/startup-failure-patrol.yml` (Prevention spec 13,
+  applied from the console precedent, its PR #25734 - the count read,
+  the stable tracker title
   `Workflow failure: run stuck in queued and never started`, dedup
   through the tested `select-tracker` mode, and the alarm branch's
-  `exit 1`) needs a workflows-capable lane, and its spec is
-  Prevention spec 13 below. Until it lands, the manual backstop is
+  `exit 1`) runs on every patrol whose list step succeeded, so a
+  detected zombie reds the patrol job and files or comments on the
+  deduplicated tracker. Between patrol runs, the manual backstop is
   the by-hand count:
 
   ```bash
@@ -228,6 +229,6 @@ One further class sits outside that alert's reach:
 
   The wiring-state drift pins in
   `scripts/__tests__/stuck-queued-wiring-doc-drift.test.mjs` hold this
-  section and the `docs/slo.md` entry to the unwired state in both
-  directions: the moment a workflow invokes the mode, the not-yet
-  caveat must flip in the same change.
+  section and the `docs/slo.md` entry to the wired state in both
+  directions: if the workflow step is ever removed, the caveat must
+  return in the same change.

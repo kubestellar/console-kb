@@ -710,18 +710,15 @@ query can never read as a clean window), with the pure helpers in
 `scripts/lib/startup-failure-patrol.mjs` and coverage in
 `scripts/__tests__/startup-failure-patrol.test.mjs` and the
 in-process `scripts/__tests__/startup-failure-patrol-main.test.mjs`.
-The workflow half - a `Check for stuck queued runs` step in
-`startup-failure-patrol.yml` invoking the mode, deduping its alarm
-onto the stable `Workflow failure: run stuck in queued and never
-started` title through the tested `select-tracker` mode, and exiting
-1 on a non-zero count - is pending: no workflow step invokes
-`stuck-queued-count` today (a `.github/workflows/` edit, outside
-this pushable half's reach until a lane with workflow-file write
-access or a maintainer applies it), the exact step YAML is
-Prevention spec 13 of the incident-response runbook, and the
-unwired state is pinned in both directions by
-`scripts/__tests__/stuck-queued-wiring-doc-drift.test.mjs`. Until it
-lands, the by-hand form works from any checkout:
+The workflow half has landed: the `Check for stuck queued runs`
+step in `startup-failure-patrol.yml` (Prevention spec 13, applied)
+invokes the mode on every patrol run whose list step succeeded,
+dedupes its alarm onto the stable `Workflow failure: run stuck in
+queued and never started` title through the tested
+`select-tracker` mode, and exits 1 on a non-zero count so a detected
+zombie reds the patrol job. The wired state is pinned in both
+directions by `scripts/__tests__/stuck-queued-wiring-doc-drift.test.mjs`.
+The by-hand form still works from any checkout between patrol runs:
 `REPOSITORY=kubestellar/console-kb node
 scripts/startup-failure-patrol.mjs stuck-queued-count`.
 

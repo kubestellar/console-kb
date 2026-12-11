@@ -1291,7 +1291,18 @@ REPOSITORY=kubestellar/console-kb CANARY_STATUS=pass RUN_COUNT=100 \
 
 ### Spec 13: `startup-failure-patrol.yml` stuck-queued step (the run-that-never-starts class)
 
-**Script half landed; workflow half pending.** The `stuck-queued-count`
+**Landed 2026-12-11** (the workflow-file half of #4181's script half,
+applied by a workflows-capable lane):
+`.github/workflows/startup-failure-patrol.yml` carries the
+`Check for stuck queued runs` step after the close-audit step exactly
+as the spec's shape prescribes - the count read through the mode's
+`run_count=` line, the stable tracker title, dedup through the tested
+`select-tracker` mode, and the alarm branch's `exit 1`. The prose and
+YAML that follow describe the pre-landing spec and are kept as the
+record of what this spec closed and why the step is shaped the way it
+is; the applier notes remain the triage guidance for a firing.
+
+**Both halves landed.** The `stuck-queued-count`
 mode of `scripts/startup-failure-patrol.mjs` (pure helpers
 `buildStuckQueuedUrl` / `stuckQueuedStatus` /
 `DEFAULT_STUCK_THRESHOLD_HOURS` in
@@ -1304,8 +1315,9 @@ the Actions API's server-computed `total_count` so a fetched-page cap
 can never undercount it, printing one `run_count=<N>` line plus the
 status vocabulary line, exiting 0 whether the count is zero or
 non-zero (a non-zero count is the detected state) and 1 on a failed or
-unparsable query or a malformed threshold. No workflow invokes the
-mode yet; the unwired state is pinned in both directions by
+unparsable query or a malformed threshold. The workflow half is
+landed too (the banner above); the wired state is pinned in both
+directions by
 `scripts/__tests__/stuck-queued-wiring-doc-drift.test.mjs`.
 
 Why the step is owed: a run that enters `queued` and never starts has
