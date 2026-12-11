@@ -15,6 +15,21 @@
  *   node scripts/workflow-failure-notify.mjs canary-body
  *   node scripts/workflow-failure-notify.mjs patrol-canary-run-count
  *   node scripts/workflow-failure-notify.mjs patrol-canary-body
+ *   node scripts/workflow-failure-notify.mjs select-tracker
+ *
+ * select-tracker prints the number of the open issue whose title
+ * exactly equals SEARCH_TITLE (the dedup selection the five
+ * alerting-workflow sites pasted inline, extracted per the accepted
+ * console-marketplace#1245 ruling; issue #4156): nothing on no match
+ * (exit 0), a multi-match reduced to the oldest with a ::warning:: on
+ * stderr, exit 1 on a dead or unparsable query so a broken dedup
+ * never reads as no-open-issue. The title crosses to the jq program
+ * through env.SEARCH_TITLE (never --arg: gh's --jq rejects the
+ * external jq binary's --arg; and never interpolation: the env form
+ * is the shell-injection hardening console's #13720 fix established).
+ * select-tracker requires REPOSITORY and SEARCH_TITLE; LABEL is
+ * optional (default workflow-failure, the label the five sites
+ * filtered by).
  *
  * Required env vars (mirroring the workflow_run event context):
  *   WORKFLOW_NAME   - e.g. "CodeQL Analysis"
@@ -109,6 +124,11 @@ import {
   renderPatrolCanaryBody,
   PATROL_WORKFLOW_FILE,
 } from './lib/patrol-canary.mjs'
+import {
+  buildSelectArgv,
+  parseSelectResult,
+  DEFAULT_LABEL,
+} from './lib/tracker-select.mjs'
 
 const log = createLogger('workflow-failure-notify')
 
@@ -345,9 +365,66 @@ export function main(mode, env = process.env) {
       )
       return 0
     }
+    case 'select-tracker': {
+      const repository = requireEnv('REPOSITORY', env)
+      const searchTitle = requireEnv('SEARCH_TITLE', env)
+      const label = env.LABEL || DEFAULT_LABEL
+      const ghBin = env.GH || 'gh'
+      // The dedup selection the five alerting-workflow sites pasted
+      // inline (#4156, the accepted console-marketplace#1245 class):
+      // one tested mode instead of five private copies. The argv is
+      // env-bounded (REPOSITORY, LABEL, and the title crossing via
+      // env.SEARCH_TITLE inside the jq program - gh's --jq rejects
+      // the external jq binary's --arg, the docs#7861 rule, and the
+      // env form is the shell-injection hardening console's #13720
+      // fix established for this query) and is ledgered at this line
+      // in .github/exec-sites.txt.
+      const argv = buildSelectArgv(repository, label)
+      const [, ...ghArgs] = argv
+      let stdoutText
+      try {
+        stdoutText = execFileSync(ghBin, ghArgs, { encoding: 'utf8' })
+      } catch (err) {
+        // A dead query must fail the caller, never read as
+        // no-open-issue: exit 1 with a diagnostic (the polarity rule
+        // canary-run-count and the patrol's list-runs carry - a false
+        // all-clear is the failure mode every detector here prevents).
+        log.error('gh issue list failed', {
+          repository,
+          label,
+          searchTitle,
+          error: err instanceof Error ? err.message : String(err),
+        })
+        process.exit(1)
+      }
+      let selection
+      try {
+        selection = parseSelectResult(stdoutText)
+      } catch (err) {
+        // An unparsable response is the same broken-dedup shape: a
+        // corrupt read must not pass through as an empty selection.
+        log.error('unparseable gh issue list result', {
+          repository,
+          label,
+          searchTitle,
+          error: err instanceof Error ? err.message : String(err),
+        })
+        process.exit(1)
+      }
+      // The multi-match warning goes to stderr (the run log) so the
+      // caller's single-number stdout assumption cannot be broken by
+      // output mixing; only the selected number prints on stdout.
+      if (selection.warning !== null) {
+        process.stderr.write(`::warning::${selection.warning}\n`)
+      }
+      if (selection.number !== null) {
+        process.stdout.write(`${selection.number}\n`)
+      }
+      return 0
+    }
     default:
       process.stderr.write(
-        `workflow-failure-notify.mjs: unknown mode '${mode}' (expected comment-body|issue-body|failed-jobs|canary-run-count|canary-body|patrol-canary-run-count|patrol-canary-body)\n`,
+        `workflow-failure-notify.mjs: unknown mode '${mode}' (expected comment-body|issue-body|failed-jobs|canary-run-count|canary-body|patrol-canary-run-count|patrol-canary-body|select-tracker)\n`,
       )
       process.exit(1)
   }

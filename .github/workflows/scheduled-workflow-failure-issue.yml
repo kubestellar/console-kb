@@ -83,19 +83,25 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPOSITORY: ${{ github.repository }}
           WORKFLOW_NAME: ${{ github.event.workflow_run.name }}
+        # Dedup against the "Workflow failure: <name>" title shape via
+        # the tested select-tracker mode of
+        # scripts/workflow-failure-notify.mjs (#4156, the accepted
+        # console-marketplace#1245 class): this step and the four
+        # other alerting sites each pasted the same search-then-select
+        # block inline, so the selection lives once in the tested
+        # mode. It prints the selected number on stdout (nothing on no
+        # match), reduces a multi-match to the oldest open tracker
+        # with a ::warning::, and exits 1 on a dead or unparsable
+        # query so a broken dedup never reads as no-open-issue - this
+        # step's GITHUB_OUTPUT writes are unreachable on that path,
+        # and the job reds instead (the polarity rule the count modes
+        # carry). The title crosses to the jq program through the
+        # mode's env.SEARCH_TITLE binding, never interpolation (the
+        # shell-injection hardening console's #13720 fix established
+        # for this same query shape).
         run: |
-          LABEL="workflow-failure"
-          SEARCH_TITLE="Workflow failure: ${WORKFLOW_NAME}"
-          export SEARCH_TITLE
-
-          EXISTING=$(gh issue list \
-            --repo "$REPOSITORY" \
-            --state open \
-            --label "$LABEL" \
-            --search "in:title \"${SEARCH_TITLE}\"" \
-            --json number,title \
-            --jq '.[] | select(.title == env.SEARCH_TITLE) | .number' \
-          )
+          export SEARCH_TITLE="Workflow failure: ${WORKFLOW_NAME}"
+          EXISTING=$(node scripts/workflow-failure-notify.mjs select-tracker)
 
           if [ -n "$EXISTING" ]; then
             echo "exists=true" >> "$GITHUB_OUTPUT"

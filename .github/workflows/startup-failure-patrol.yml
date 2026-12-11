@@ -107,18 +107,8 @@ jobs:
         # a dead patrol still reds the job via the summary step
         # instead of resolving anything on a guess.
         run: |
-          LABEL="workflow-failure"
-          SEARCH_TITLE="Workflow failure: pull_request_target startup_failure burst"
-          export SEARCH_TITLE
-
-          EXISTING=$(gh issue list \
-            --repo "$REPOSITORY" \
-            --state open \
-            --label "$LABEL" \
-            --search "in:title \"${SEARCH_TITLE}\"" \
-            --json number,title \
-            --jq '.[] | select(.title == env.SEARCH_TITLE) | .number' \
-          )
+          export SEARCH_TITLE="Workflow failure: pull_request_target startup_failure burst"
+          EXISTING=$(node scripts/workflow-failure-notify.mjs select-tracker)
 
           if [ -n "$EXISTING" ]; then
             echo "exists=true" >> "$GITHUB_OUTPUT"
@@ -203,17 +193,8 @@ jobs:
           REPOSITORY: ${{ github.repository }}
           PATROL_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          LABEL="workflow-failure"
-          SEARCH_TITLE="Workflow failure: pull_request_target startup_failure burst"
-          export SEARCH_TITLE
-          EXISTING=$(gh issue list \
-            --repo "$REPOSITORY" \
-            --state open \
-            --label "$LABEL" \
-            --search "in:title \"${SEARCH_TITLE}\"" \
-            --json number,title \
-            --jq '.[] | select(.title == env.SEARCH_TITLE) | .number' \
-          )
+          export SEARCH_TITLE="Workflow failure: pull_request_target startup_failure burst"
+          EXISTING=$(node scripts/workflow-failure-notify.mjs select-tracker)
           if [ -n "$EXISTING" ]; then
             BODY_FILE="$GITHUB_WORKSPACE/clean-window-comment.md"
             node scripts/startup-failure-patrol.mjs clean-window-body > "$BODY_FILE"

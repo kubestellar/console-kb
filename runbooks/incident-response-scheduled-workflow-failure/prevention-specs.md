@@ -1137,3 +1137,49 @@ node scripts/workflow-failure-notify.mjs patrol-canary-run-count
 `PATROL_FILE=startup-failure-patrol.yml` in the environment), which
 prints the patrol's own run count for the last 24 hours straight
 from the Actions API - the exact query the step wires.
+
+### Spec 11: `select-tracker` dedup-selection mode, the five sites' rewiring (from #4156)
+
+**Landed** (both halves: the script half by PR #4157, the workflow
+half by the workflows-capable lane that landed on top of it; issue
+#4156, this repository's instance of the accepted
+kubestellar/console-marketplace#1245 ruling, Option A: extract the
+mode now + land the copy-identity drift gate): the tested
+`select-tracker` mode of `scripts/workflow-failure-notify.mjs` (pure
+helpers in `scripts/lib/tracker-select.mjs`, pinned by
+`scripts/__tests__/tracker-select.test.mjs` and
+`scripts/__tests__/workflow-failure-notify-select-tracker-cli.test.mjs`)
+prints the open issue number whose title exactly equals the required
+`SEARCH_TITLE` env, reduces a multi-match to the oldest with a
+`::warning::` on stderr naming every match, and exits 1 on a dead or
+unparsable query so a broken dedup never reads as no-open-issue - the
+polarity rule canary-run-count and the patrol's list-runs already
+carry. The title crosses to the jq program through `env.SEARCH_TITLE`
+(never `--arg`: gh's embedded `--jq` rejects the external jq binary's
+flag; and never interpolation: the env form is the shell-injection
+hardening console's #13720 fix established for this same query).
+`LABEL` defaults to `workflow-failure`.
+
+All five sites that pasted the search-then-select dedup block inline
+now invoke the mode instead (`EXISTING=$(node
+scripts/workflow-failure-notify.mjs select-tracker)`):
+`scheduled-workflow-failure-issue.yml`'s open-issue check (exports
+`SEARCH_TITLE="Workflow failure: ${WORKFLOW_NAME}"` at call time),
+`alert-canary.yml`'s alert-liveness and patrol-liveness legs (export
+their dynamic titles at call time; `LABEL` stays unset for the
+workflow-failure default), and `startup-failure-patrol.yml`'s
+open-issue check and clean-window comment step (export the stable
+burst title). The copy-identity drift gate
+`scripts/check_workflow_inline_drift.py` (the
+console-marketplace #1247 shape, which console ported as #25601 and
+kubestellar-mcp as PR #1550) landed with the rewiring in
+`scripts-tests.yml`'s `workflow-inline-drift` job with its 17-case
+suite `scripts/__tests__/check-workflow-inline-drift.test.py`,
+warning-only first per the console-marketplace#1200 owner-ruling
+shape: the three divergent pairs it reports on today's tree (the
+cncf-install-gen label-create pair and cncf-mission-gen's two
+report-counter pairs, unrelated to the dedup class) print as
+`::warning::` and the gate exits 0; the enforcement flip waits for a
+green release window. The suite's landing census pins all five sites
+invoking the mode and no workflow carrying either filter variant of
+the inline jq shape anymore.

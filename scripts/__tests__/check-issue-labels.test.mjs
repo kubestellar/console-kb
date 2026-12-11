@@ -495,7 +495,7 @@ describe('the committed tree and allowlist', () => {
     const where = new Set(sites.map(s => s.where))
     expect(where.has('scripts/lib/outreach-helpers.mjs:34')).toBe(true)
     expect(where.has('scripts/generate-cncf-missions.mjs:229')).toBe(true)
-    expect(where.has('.github/workflows/scheduled-workflow-failure-issue.yml:177')).toBe(true)
+    expect(where.has('.github/workflows/scheduled-workflow-failure-issue.yml:183')).toBe(true)
   })
 })
 
