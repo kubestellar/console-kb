@@ -56,7 +56,8 @@ export function scoreMissionAdvanced(missionObj, project = 'unknown', filepath =
   //
   // The commented-out hook below is a placeholder for a future PR that would
   // optionally call an LLM to enrich issues/suggestions. Any such PR must go
-  // through the threat-model review required by docs/security/SECURITY-AI.md.
+  // through the security review standard in docs/security/code-review-policy.md
+  // (there is no dedicated AI threat-model doc; that path never existed).
   //
   // if (process.env.USE_AI_SCORER === 'true') {
   //   const aiResult = await callLlm(m);

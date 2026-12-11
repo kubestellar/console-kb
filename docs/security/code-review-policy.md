@@ -14,7 +14,7 @@ All changes to the repository **must** undergo mandatory code review before merg
 
 ### Enforcement via CODEOWNERS
 
-The `.github/CODEOWNERS` file defines reviewers required for different paths:
+The [`CODEOWNERS`](../../CODEOWNERS) file at the repository root defines reviewers required for different paths:
 
 ```
 # All knowledge base content requires review from designated owners
@@ -27,7 +27,7 @@ The `.github/CODEOWNERS` file defines reviewers required for different paths:
 ### Adding Code Owners
 
 To add yourself or a team as a code owner:
-1. Edit `.github/CODEOWNERS` file in a pull request
+1. Edit the [`CODEOWNERS`](../../CODEOWNERS) file at the repository root in a pull request
 2. Follow the format: `<path> @<github-username>` or `<path> @<github-organization>/<team-name>`
 3. Get approval from existing code owners
 4. Merge the change
