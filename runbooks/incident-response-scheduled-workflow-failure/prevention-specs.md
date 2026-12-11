@@ -1173,7 +1173,7 @@ burst title). The copy-identity drift gate
 `scripts/check_workflow_inline_drift.py` (the
 console-marketplace #1247 shape, which console ported as #25601 and
 kubestellar-mcp as PR #1550) landed with the rewiring in
-`scripts-tests.yml`'s `workflow-inline-drift` job with its 17-case
+`scripts-tests.yml`'s `workflow-inline-drift` job with its
 suite `scripts/__tests__/check-workflow-inline-drift.test.py`,
 warning-only first per the console-marketplace#1200 owner-ruling
 shape: the three divergent pairs it reports on today's tree (the
