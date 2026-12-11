@@ -32,11 +32,19 @@
  *
  * The patrol never closes the tracker itself (ending an incident stays
  * a human act), so the all-clear comment its `clean-window-body` mode
- * renders is the only evidence the close condition accepts; pinning
+ * renders is the evidence a BOT close must offer; pinning
  * the comment's heading (not a looser phrase) means only the patrol's
  * own resolution comment counts - prose describing the close
  * condition, including the reopen comments the collateral closes
- * produced, cannot satisfy it.
+ * produced, cannot satisfy it. A `User` close is its own evidence
+ * (#4158, the human-close arm the 2026-12-10 successor owner-close
+ * record demanded): the close event's actor arrives with the
+ * close-event history the reopened-tracker walk already fetches, and
+ * a human close with its ruling on the timeline is compliant without
+ * an all-clear - the same trust the all-clear grants the patrol's
+ * comment, and the shape the console-marketplace sibling's audit
+ * carries as its #1262 arm. Bot closes, and closes with no readable
+ * actor, keep the all-clear requirement unchanged.
  *
  * The audit judges every close a tracker's history carries, not only
  * the finally-closed state: a collateral-closed tracker that a lane
@@ -135,15 +143,35 @@ export const EVENTS_PAGE_CAP = 20
  * shared timeline). An open issue is always compliant - nothing to
  * judge yet.
  *
+ * The human-close arm (#4158): a close whose actor is a `User` is
+ * compliant with no all-clear, because the patrol deliberately never
+ * closes the tracker itself - "ending an incident stays a human act"
+ * - so a human close IS the contract's evidence, the same trust the
+ * all-clear grants the patrol's comment (the runbook's post-close
+ * verification paragraph; the console-marketplace sibling's #1262
+ * arm). Without the arm, the successor's owner close (2026-12-10,
+ * a `User` close with its detector-replay ruling on the timeline)
+ * reports as a standing false VIOLATION on every patrol run. Every
+ * other actor type - `Bot`, unknown, or missing (the finally-closed
+ * fallback, whose listing read carries no actor) - keeps the
+ * all-clear requirement unchanged: every collateral close in this
+ * repository's class was a bot close, and that is the class the
+ * audit exists to catch. A close with BOTH the all-clear and a User
+ * actor is judged on the all-clear (the more specific evidence), so
+ * the verdict line never double-counts.
+ *
  * @param {Array<{body: string, created_at?: string}>} comments - the
  *        issue's comment timeline (the shape the GitHub API returns;
  *        tests supply fixtures)
  * @param {string|null} closedAt - the close timestamp, or null for an
  *        open issue
  * @param {string} [state] - the issue state ('open' or 'closed')
+ * @param {string} [actorType] - the close event's actor type
+ *        ('User', 'Bot', 'unknown', or undefined when the read
+ *        carries no actor; the finally-closed fallback path)
  * @returns {{compliant: boolean, reason: string}}
  */
-export function classifyClose(comments, closedAt, state = 'closed') {
+export function classifyClose(comments, closedAt, state = 'closed', actorType) {
   if (state !== 'closed') {
     return { compliant: true, reason: 'open: no close to judge' }
   }
@@ -156,11 +184,20 @@ export function classifyClose(comments, closedAt, state = 'closed') {
       reason: 'clean-window all-clear present on the timeline',
     }
   }
+  if (actorType === 'User') {
+    return {
+      compliant: true,
+      reason:
+        `closed by a human at ${closedAt || 'unknown time'} with the ruling on the timeline ` +
+        `(the patrol never closes the tracker itself, so a human close is its own evidence; ` +
+        `the all-clear requirement applies to bot closes)`,
+    }
+  }
   return {
     compliant: false,
     reason:
-      `closed at ${closedAt || 'unknown time'} with no clean-window all-clear comment on its ` +
-      `timeline (the patrol's clean-window-body mode is the only evidence the Closing the Loop section accepts)`,
+      `closed at ${closedAt || 'unknown time'} by ${actorType || 'an unknown closer'} with no clean-window all-clear comment on its ` +
+      `timeline (the patrol's clean-window-body mode is the only evidence a bot close can offer; a human close needs none)`,
   }
 }
 
@@ -175,19 +212,23 @@ export function classifyClose(comments, closedAt, state = 'closed') {
  * class - carries its violations in its PAST closes, and reads as
  * `open` on every other surface (#4095: five recorded closes, five
  * reopens, zero finally closed; #4131). Each close event is judged
- * by the same all-clear rule `classifyClose` applies: the all-clear
- * is present-or-absent on the timeline, not time-ordered against
- * each close (the tap's ruling, kept identical so the two audits
- * cannot disagree on a shared timeline).
+ * by the same rule `classifyClose` applies: the all-clear is
+ * present-or-absent on the timeline, not time-ordered against each
+ * close, and the close event's own actor carries the human-close arm
+ * (#4158: a `User` close is its own evidence) - the tap's ruling,
+ * kept identical so the two audits cannot disagree on a shared
+ * timeline.
  *
  * The fallback: a finally-closed tracker whose event history returns
  * no close events (the events endpoint can lag or page oddly) is
  * still judged once, on the listing's `closed_at`, so the
  * finally-closed path's existing verdicts cannot silently disappear.
+ * The fallback carries no actor (the listing read has none), so it
+ * keeps the all-clear-only judgment.
  *
  * @param {Array<{body: string}>} comments - the tracker's comment
  *        timeline (the all-clear evidence, shared by every close)
- * @param {Array<{event: string, created_at: string|null}>} closeEvents -
+ * @param {Array<{event: string, created_at: string|null, actor?: {type: string}|null}>} closeEvents -
  *        the tracker's event history; only `closed` events are judged
  *        (selectCloseEvents is applied internally, so a mixed history
  *        and its filtered output both work)
@@ -202,11 +243,20 @@ export function classifyTrackerCloses(comments, closeEvents, state, closedAt) {
   const events = selectCloseEvents(closeEvents)
   if (events.length === 0) {
     if (state !== 'closed') return []
+    // The fallback carries no actor (the listing read has none), so
+    // it keeps the all-clear-only judgment (#4158).
     const verdict = classifyClose(comments, closedAt)
     return [{ closedAt: closedAt ?? null, ...verdict }]
   }
   return events.map(closeEvent => {
-    const verdict = classifyClose(comments, closeEvent.created_at)
+    // Each close is judged by its OWN actor (#4158): a history mixing
+    // a bot close and a human close returns one violation and one OK.
+    const verdict = classifyClose(
+      comments,
+      closeEvent.created_at,
+      'closed',
+      closeEvent.actor?.type,
+    )
     const reopened = state !== 'closed'
     return {
       closedAt: closeEvent.created_at,
@@ -241,12 +291,21 @@ export const COMMENTS_JQ = 'map({body, created_at})'
 
 /**
  * The server-side `gh api --jq` projection for one page of a
- * tracker's close-event history: the two fields the close-event
+ * tracker's close-event history: the fields the close-event
  * selection reads. Same #4049 rationale (an events page carries full
  * actor objects in every event otherwise; #4095's day-two history
  * was 112 events).
+ *
+ * The `actor` field is the human-close discriminator (#4158): the
+ * close event's actor type, `User` or `Bot`, collapses server-side
+ * so the page stays in kilobytes (only the type discriminates; the
+ * login is deliberately not projected). A missing actor projects as
+ * null - the pre-#4158 history shape - and reads as unknown
+ * downstream, keeping the all-clear-only judgment (a close that
+ * cannot be shown to be a human close is judged on the all-clear
+ * alone, the same conservative read a malformed created_at gets).
  */
-export const EVENTS_JQ = 'map({event, created_at})'
+export const EVENTS_JQ = 'map({event, created_at, actor: (if .actor == null then null else {type: .actor.type} end)})'
 
 /**
  * `maxBuffer` for the `gh api` child calls, in bytes (the patrol's
@@ -395,9 +454,18 @@ export function eventsHitPageCap(page) {
  * each close's own compliance from the comment timeline, exactly as
  * the finally-closed path does.
  *
- * @param {Array<{event: string, created_at?: string}>} events - one
+ * The close event's `actor` (the EVENTS_JQ projection's collapsed
+ * `{type}` object, or null) is kept beside `event`/`created_at` so
+ * the classifier can judge by closer (#4158): the burst can end with
+ * the tracker closed by a human's root-cause fix or replay ruling -
+ * the patrol deliberately never closes the tracker itself, so a
+ * `User` close is its own evidence - and a close that arrives with
+ * no readable actor keeps the all-clear-only judgment (unknown, not
+ * human, reads conservatively).
+ *
+ * @param {Array<{event: string, created_at?: string, actor?: {type: string}|null}>} events - one
  *        history page's items (the shape EVENTS_JQ projects)
- * @returns {Array<{event: string, created_at: string|null}>}
+ * @returns {Array<{event: string, created_at: string|null, actor: {type: string}|null}>}
  */
 export function selectCloseEvents(events) {
   if (!Array.isArray(events)) return []
@@ -407,6 +475,7 @@ export function selectCloseEvents(events) {
     .map(event => ({
       event: 'closed',
       created_at: event.created_at ?? null,
+      actor: event.actor && typeof event.actor === 'object' ? { type: event.actor.type } : null,
     }))
 }
 

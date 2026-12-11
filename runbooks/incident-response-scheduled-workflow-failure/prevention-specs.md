@@ -961,26 +961,35 @@ node scripts/check-burst-tracker-closes.mjs --audit kubestellar/console-kb
 ```
 
 **Follow-up (the human-close arm, from the 2026-12-10 successor
-owner-close record):** the classifier as landed accepts exactly one
-compliant shape - the patrol's clean-window comment on the timeline
-- so it reports a `User` close as a VIOLATION. The first human
-close of a burst tracker this repository has recorded (the
-successor's detector-replay close, 2026-12-10T14:34:56Z, ruling on
-the timeline, verified live as the audit's seventh standing
-violation: `trackers:2, closes:7, violations:7`) is therefore a
-false VIOLATION on every future patrol run until the classifier
-learns the closer-actor read the reopened-tracker walk already
-fetches: the events endpoint carries each close event's actor, so
-the projection needs `actor.login`/`actor.type` beside
-`event`/`created_at`, and `classifyClose` needs the `User`-close
-arm - a human close is its own evidence, exactly the trust the
-all-clear grants the patrol's comment, and the shape the
-console-marketplace sibling's audit already carries as its #1262
-human-close arm. Bot closes keep the all-clear requirement
+owner-close record) - landed 2026-12-11 in #4158:** the classifier
+as first landed accepted exactly one compliant shape - the patrol's
+clean-window comment on the timeline - so it reported a `User`
+close as a VIOLATION. The first human close of a burst tracker this
+repository has recorded (the successor's detector-replay close,
+2026-12-10T14:34:56Z, ruling on the timeline, verified live as the
+audit's seventh standing violation: `trackers:2, closes:7,
+violations:7`) was therefore a false VIOLATION on every future
+patrol run until the classifier learned the closer-actor read the
+reopened-tracker walk already fetches: the events endpoint carries
+each close event's actor, so the projection now carries
+`actor.type` beside `event`/`created_at`, and `classifyClose`
+carries the `User`-close arm - a human close is its own evidence,
+exactly the trust the all-clear grants the patrol's comment, and
+the shape the console-marketplace sibling's audit already carries
+as its #1262 human-close arm. `selectCloseEvents` keeps the
+collapsed actor object, `classifyTrackerCloses` judges each close
+by its own actor (a history mixing a bot close and a human close
+returns one violation and one OK), the `--selftest` mode prints the
+human-close fixture, and the finally-closed fallback keeps the
+all-clear-only judgment because the listing read carries no actor.
+Bot closes keep the all-clear requirement
 unchanged: every collateral close in this repository's class was a
 bot close, and that is the class the audit exists to catch. The
-scope-and-incident-classes part's post-close verification paragraph
-carries the full record.
+by-hand run after the fix returns the owner close as OK with the
+record `trackers:2, closes:7, violations:6` (verified live
+2026-12-11 ~01:35 UTC), so the wired step's verdict count no longer
+carries the owner close. The scope-and-incident-classes part's
+post-close verification paragraph carries the full record.
 
 ### Spec 10: `alert-canary.yml` patrol-liveness step (from #4135)
 

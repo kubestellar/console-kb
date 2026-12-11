@@ -429,10 +429,12 @@ the paragraph waited for can no longer land on any timeline, and
 the 2026-12-11 slot's expected shape is instead a green silent
 clean window with no open tracker to comment on. The successor's
 owner close is a `User` close with its ruling on the timeline - its
-own evidence, not a contract violation - but the landed close audit
-has no human-close arm, so it reports that close as a standing
-false VIOLATION on every patrol run until the classifier learns
-the closer-actor read (the runbook's spec 9 follow-up). The durable
+own evidence, not a contract violation - but the close audit as first landed
+had no human-close arm, so it reported that close as a standing
+false VIOLATION on every patrol run until the classifier learned
+the closer-actor read (the human-close arm, landed 2026-12-11 in
+#4158: the audit now reads the close event's own actor, and a
+`User` close is its own evidence). The durable
 window facts are unchanged: zero in-class `startup_failure` runs
 in this repository since 2026-12-09T13:39:36Z.
 
