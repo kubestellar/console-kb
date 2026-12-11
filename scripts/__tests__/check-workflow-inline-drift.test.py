@@ -134,6 +134,39 @@ def _workflow_with_body(body):
     )
 
 
+# One run block carrying TWO same-shaped, textually divergent
+# statements: sibling commands of one step, not copies at two sites
+# (the docs #7892 audited shape - a step reported as drifted against
+# itself; on this tree all three pre-fix warnings were exactly this).
+SELF_PAIR_WORKFLOW = """name: S
+on: [push]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: One step two arms
+        run: |
+""" + DEDUP_BLOCK + DEDUP_BLOCK_DRIFTED
+
+
+# A workflow whose run block is followed by ANOTHER step: the block
+# scan must re-examine the line its body loop broke on (the next
+# step's `- name:` line), or every step after a multi-line run block
+# inherits the first block's step name (docs #7892's finding; 19 of
+# this tree's 78 run blocks were misattributed at the fix landing).
+WORKFLOW_TWO_STEPS = """name: T
+on: [push]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: First step
+        run: |
+""" + DEDUP_BLOCK + """      - name: Second step
+        run: |
+""" + DEDUP_BLOCK_DRIFTED
+
+
 class GateUnitTests(unittest.TestCase):
     """check_all() against synthetic trees."""
 
@@ -290,6 +323,69 @@ class GateUnitTests(unittest.TestCase):
             site_a, site_b, _ta, _tb = violations[0]
             self.assertIn("Check for existing", site_a + site_b)
 
+    def test_site_label_names_the_step_after_a_run_block(self):
+        # The terminator-line regression: the block scan used to
+        # advance past the line its body loop broke on - the next
+        # step's `- name:` line - so every step after a multi-line
+        # run block inherited the FIRST block's step name (19 of 78
+        # run blocks on this tree, docs #7892's finding). Red on the
+        # pre-fix gate: both labels read "First step".
+        with tempfile.TemporaryDirectory() as root:
+            _write(root, ".github/workflows/t.yml", WORKFLOW_TWO_STEPS)
+            sites = [
+                site for site, _body in GATE._iter_run_blocks(
+                    GATE.Path(root) / ".github" / "workflows" / "t.yml"
+                )
+            ]
+            self.assertEqual(len(sites), 2)
+            self.assertEqual(
+                sites, ["t.yml: First step", "t.yml: Second step"]
+            )
+
+    def test_a_step_cannot_drift_against_itself(self):
+        # The docs #7892 / console #25683 site-attribution fix: two
+        # same-shaped statements inside ONE run block are sibling
+        # commands of one step, not copies at two sites. The drift
+        # class is copies at DIFFERENT sites; a same-site pair is
+        # noise that buries the real pairs (all three pre-fix
+        # warnings on this tree were exactly this shape). Red on the
+        # pre-fix gate: the pair loop reported the step with itself.
+        with tempfile.TemporaryDirectory() as root:
+            _write(root, ".github/workflows/s.yml", SELF_PAIR_WORKFLOW)
+            self.assertEqual(GATE.check_all(GATE.Path(root)), [])
+
+    def test_compiled_lock_files_are_out_of_scope(self):
+        # gh-aw compiled *.lock.yml artifacts are regenerated from
+        # their sources: a divergence between two locks is a compiler
+        # or source difference, never hand drift, and reporting it
+        # sends a maintainer to edit a file whose header forbids
+        # editing (docs #7892's exclusion; this tree carries none
+        # today). Red on the pre-fix gate: the *.yml glob matched
+        # *.lock.yml too.
+        with tempfile.TemporaryDirectory() as root:
+            _write(root, ".github/workflows/a.lock.yml", WORKFLOW_A)
+            _write(
+                root,
+                ".github/workflows/b.lock.yml",
+                _workflow_with_body(DEDUP_BLOCK_DRIFTED),
+            )
+            self.assertEqual(GATE.check_all(GATE.Path(root)), [])
+
+    def test_hand_authored_yml_still_scanned_beside_locks(self):
+        # The lock-file filter must not swallow the hand-authored
+        # files: the founding drifted pair still reports when a
+        # compiled lock file sits in the same directory.
+        with tempfile.TemporaryDirectory() as root:
+            _write(root, ".github/workflows/a.yml", WORKFLOW_A)
+            _write(
+                root,
+                ".github/workflows/b.yml",
+                _workflow_with_body(DEDUP_BLOCK_DRIFTED),
+            )
+            _write(root, ".github/workflows/c.lock.yml", WORKFLOW_A)
+            violations = GATE.check_all(GATE.Path(root))
+            self.assertEqual(len(violations), 1)
+
 
 class GateCLITests(unittest.TestCase):
     """The CLI surface, exit codes and the WARNING_ONLY landing."""
@@ -316,27 +412,36 @@ class GateCLITests(unittest.TestCase):
         # warning-only.
         res = self._run(REPO_ROOT)
         self.assertEqual(res.returncode, 0, res.stderr)
-        # With drifted pairs in the tree the OK summary line lands at
-        # the END of stdout, after the ::warning:: lines (the mcp port
-        # measured a clean tree, so its startswith("OK") assert does
-        # not fit this repository's three pre-landing pairs; the
-        # warning-only contract is the summary line's presence and the
-        # exit code, not its position).
-        self.assertIn("OK (warning-only)", res.stdout)
+        # The summary line's presence and the exit code are the
+        # contract, not which summary prints: with drifted pairs in
+        # the tree the "OK (warning-only)" line lands at the END of
+        # stdout after the ::warning:: lines, and with a clean tree
+        # (the post-#7892 state: the pre-fix three pairs were all
+        # same-site noise, skipped now) the gate prints its clean OK
+        # line instead (the mcp port's startswith(("OK", "::warning::"))
+        # shape, relaxed here for the same reason).
+        self.assertTrue(
+            res.stdout.startswith(("OK", "::warning::")),
+            f"unexpected stdout: {res.stdout[:200]}",
+        )
 
     def test_real_tree_reports_only_the_pre_landing_pairs(self):
-        # This tree's three drifted pairs are the pre-landing pairs
-        # measured 2026-12-10 on the five-site-rewired tree
-        # (cncf-install-gen.yml's label-create pair and
-        # cncf-mission-gen.yml's two report-counter pairs); the
-        # five-site #4156 dedup families are GONE from the report -
-        # the rewiring this suite guards. Whatever else the tree
-        # reports, warnings are ::warning:: and never ::error:: (the
-        # warning-only landing), and the exit code is 0 either way.
+        # The pre-fix tree reported three drifted pairs, but the docs
+        # #7892 audit shape re-measured them: all three were a step
+        # paired against itself (cncf-install-gen.yml's two
+        # label-create arms inside one step, and
+        # cncf-mission-gen.yml's counter greps inside one step) -
+        # sibling commands, not copies at two sites - so the
+        # same-site skip added by the docs #7892 port takes the real
+        # tree to zero pairs. The five-site #4156 dedup families stay
+        # GONE from the report - the rewiring this suite guards.
+        # Whatever else the tree reports, warnings are ::warning::
+        # and never ::error:: (the warning-only landing), and the
+        # exit code is 0 either way.
         res = self._run(REPO_ROOT)
         self.assertEqual(res.returncode, 0, res.stderr)
         self.assertNotIn("::error::", res.stdout)
-        self.assertIn("OK (warning-only): 3 drifted inline-copy", res.stdout)
+        self.assertIn("OK: no drifted inline workflow-logic copies", res.stdout)
         self.assertNotIn("search-then-select", res.stdout)
 
     def test_warning_only_gate_never_emits_errors(self):

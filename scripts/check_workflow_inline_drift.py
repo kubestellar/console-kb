@@ -214,6 +214,20 @@ def _iter_run_blocks(workflow: Path):
                 break
             site = f"{workflow.name}: {step_name or f'run #{run_index}'}"
             yield site, "\n".join(body)
+            # The body loop above breaks ON the first non-body line,
+            # which in a normal steps list is the next step's
+            # `- name:` line (or the next `run:`), so it must be
+            # re-examined by this loop: falling through to `i += 1`
+            # here would skip it and leave every step name after a
+            # multi-line run block stale (the first block's name).
+            # Measured on this tree at the fix landing: 19 of 36 run
+            # blocks across cncf-install-gen.yml,
+            # cncf-mission-gen.yml and startup-failure-patrol.yml
+            # carried the wrong step name (docs #7892's finding,
+            # fixed there by PR #7893 and in every sibling repo
+            # since: console #25683, console-marketplace #1290,
+            # kubestellar-mcp PR #1550).
+            continue
         i += 1
 
 
@@ -223,7 +237,16 @@ def collect_copies(root: Path) -> dict[str, list[tuple[str, str]]]:
     copies: dict[str, list[tuple[str, str]]] = defaultdict(list)
     if not workflow_dir.is_dir():
         return copies
-    for workflow in sorted(workflow_dir.glob("*.yml")):
+    # ``*.lock.yml`` files are gh-aw COMPILED artifacts ("DO NOT
+    # EDIT", regenerated from their sources): a divergence between
+    # two locks is a compiler-version or source difference, never
+    # hand drift, and reporting it sends a maintainer to edit a file
+    # the header forbids editing (docs #7892's exclusion, mirrored by
+    # every sibling repo's port; this tree carries none today, the
+    # filter keeps it that way).
+    for workflow in sorted(
+        p for p in workflow_dir.glob("*.yml") if not p.name.endswith(".lock.yml")
+    ):
         for site, body in _iter_run_blocks(workflow):
             for statement in _split_statements(body):
                 normalized = _normalize(statement)
@@ -270,6 +293,16 @@ def check_all(root: Path) -> list[tuple[str, str, str, str]]:
         variants = sorted(texts.items())
         first_text, first_sites = variants[0]
         for other_text, other_sites in variants[1:]:
+            # A step cannot drift against itself: two same-shaped
+            # statements inside ONE run block are sibling commands of
+            # one step, not copies at two sites. The drift class is
+            # copies at DIFFERENT sites (docs #7892's audited shape;
+            # on this tree at the fix landing all three reported
+            # pairs were exactly this noise - the two label-create
+            # arms of one step and the counter greps of one step,
+            # each warning pairing a step with itself).
+            if first_sites[0] == other_sites[0]:
+                continue
             violations.append(
                 (first_sites[0], other_sites[0], first_text, other_text)
             )
