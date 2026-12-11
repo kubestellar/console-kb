@@ -188,13 +188,31 @@ jobs:
           FORCE_RESCAN: ${{ needs.plan.outputs.force_rescan }}
           MAX_COPILOT_ISSUES: ${{ needs.plan.outputs.max_copilot_issues }}
         run: node scripts/generate-cncf-missions.mjs
+      - name: Stage batch-numbered search state
+        # #4176: every generate batch writes its updated ledger to the SAME
+        # search-state.json filename, and the collect job's download-artifact
+        # with merge-multiple: true extracts all batch artifacts concurrently
+        # onto that one path - 14 concurrent writers produce a torn
+        # interleaved file (two JSON documents concatenated), which the merge
+        # script then self-heals to an empty ledger and commits to master
+        # (48 recorded wipes). The merge script's batch arm has always globbed
+        # search-state-<N>.json (scripts/merge-search-state.mjs), but no file
+        # of that name ever existed - this step is the missing other half.
+        # With per-batch names, merge-multiple extracts without collision and
+        # the deep-merge path finally merges every batch's IDs as designed.
+        # Idempotent and skipped in dry runs (no search-state.json is written).
+        if: needs.plan.outputs.dry_run != 'true'
+        run: |
+          if [ -f search-state.json ]; then
+            cp search-state.json "search-state-${{ matrix.batch }}.json"
+          fi
       - name: Upload artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: report-batch-${{ matrix.batch }}
           path: |
             generation-report*.md
-            search-state.json
+            search-state*.json
           if-no-files-found: ignore
 
   collect:
