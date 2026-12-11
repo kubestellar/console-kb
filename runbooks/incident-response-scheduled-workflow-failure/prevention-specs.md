@@ -1180,9 +1180,10 @@ shape: the three divergent pairs it reports on today's tree (the
 cncf-install-gen label-create pair and cncf-mission-gen's two
 report-counter pairs, unrelated to the dedup class) print as
 `::warning::` and the gate exits 0; the enforcement flip waits for a
-green release window. The suite's landing census pins all five sites
-invoking the mode and no workflow carrying either filter variant of
-the inline jq shape anymore.
+green release window. The suite's landing census pins the sites
+invoking the mode (five at the rewiring, six since spec 13's
+stuck-queued step added the patrol's third) and no workflow carrying
+either filter variant of the inline jq shape anymore.
 
 ### Spec 12: `alert-canary.yml` canary outcome-record step (the canary's own silent modes)
 

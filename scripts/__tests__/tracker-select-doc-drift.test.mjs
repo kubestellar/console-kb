@@ -69,12 +69,13 @@ describe('tracker-select doc drift guards', () => {
       expect(body).toContain('workflow-failure-notify.mjs select-tracker')
     }
     // The census the spec records: one site in the alert, two in the
-    // canary, two in the patrol - five invocations total.
+    // canary, three in the patrol (the spec 13 stuck-queued step
+    // added the sixth) - six invocations total.
     const total = workflowBodies().reduce(
       (sum, body) => sum + body.split('workflow-failure-notify.mjs select-tracker').length - 1,
       0,
     )
-    expect(total).toBe(5)
+    expect(total).toBe(6)
   })
 
   it('spec 11 records the drift gate that landed with the rewiring', () => {
