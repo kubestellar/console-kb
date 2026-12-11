@@ -94,14 +94,22 @@ describe('cncf-mission-gen.yml batch artifact naming drift guards (#4176)', () =
     // step, extracted so the assertion sees only the uploaded names.
     const uploadIdx = workflow.indexOf('- name: Upload artifacts')
     expect(uploadIdx).toBeGreaterThan(-1)
-    const pathMatch = workflow
-      .slice(uploadIdx)
-      .match(/path: \|\n(\s+.+\n)+?(?=\s+(?:if-no-files-found|[-\w]+:))/)
+    // Line-anchored scan, no backtracking-prone nested repetition: find
+    // the `path: |` line, then take the indented lines that follow until
+    // the first non-indented continuation key (CodeQL flagged the
+    // original regex's `(\s+.+\n)+?` as exponential on crafted inputs).
+    const uploadSection = workflow.slice(uploadIdx)
+    const pathHeader = uploadSection.match(/path: \|\n/)
     expect(
-      pathMatch,
+      pathHeader,
       'the Upload artifacts step must carry a path list',
     ).toBeTruthy()
-    const pathList = pathMatch[1]
+    const pathLines = []
+    for (const line of uploadSection.slice(pathHeader.index + pathHeader[0].length).split('\n')) {
+      if (!/^\s+\S/.test(line)) break
+      pathLines.push(line)
+    }
+    const pathList = pathLines.join('\n') + '\n'
     expect(
       pathList,
       'the upload path must list search-state*.json (the batch-numbered copies)',
