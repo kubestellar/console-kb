@@ -1,0 +1,132 @@
+/**
+ * canary-summary-wiring-doc-drift.test.mjs
+ *
+ * Drift tests pinning the canary-summary record's coverage claim to
+ * `.github/workflows/alert-canary.yml`'s actual wiring state.
+ *
+ * The `canary-summary` mode of `scripts/workflow-failure-notify.mjs`
+ * emits the bounded `alert-canary-summary` record (status,
+ * run_count, window_hours, action) so a green canary run leaves a
+ * grep-able outcome behind and a dead query cannot read as a healthy
+ * window. The mode's contract is behavior-tested in
+ * `scripts/__tests__/workflow-failure-notify-canary-summary-main.test.mjs`
+ * (in-process, per the CLI entry coverage floor); the workflow step
+ * that would invoke it lives under `.github/workflows/alert-canary.yml`
+ * (an `if: always()` step, the same final-record shape
+ * `startup-failure-patrol.yml`'s summary step takes) and needs a
+ * workflows-capable lane, so the step is pending and `docs/slo.md`'s
+ * fourth-blind-spot entry documents it as such.
+ *
+ * This is the kb instance of the tap's
+ * `scripts/test_canary_summary_wiring_doc_drift.py` (homebrew-tap
+ * issue #901's family): the pending wording was held by nothing, so
+ * the slo.md entry could silently rot in either direction (a landed
+ * step still described as unwired, or present-tense coverage while
+ * no step exists) with no failing test.
+ *
+ * Both directions are pinned, the same shape:
+ *
+ * - while no executed line of `alert-canary.yml` invokes the mode,
+ *   the slo.md entry must carry the not-yet wording anchored to its
+ *   own subject;
+ * - once a step invokes `canary-summary`, the not-yet wording must
+ *   be dropped in the same PR that lands it.
+ *
+ * The pending pin is anchored to the entry's own subject on BOTH
+ * sides of the flip (the #4096 collision class): docs/slo.md carries
+ * several near-identical "not yet invoked/wired" clauses whose own
+ * steps stay genuinely unwired, and an un-anchored wired-branch
+ * assertNotRegex scanning the whole document fails the suite on a
+ * doc that is right when a sibling entry's clause trips it. The pin
+ * pairs the clause with this entry's own subject - the
+ * `alert-canary-summary` record name - so a sibling entry's clause
+ * cannot satisfy or trip either branch.
+ *
+ * Pure filesystem reads: no network, no GitHub API calls, no workflow
+ * changes (this lane's token cannot push workflow files, which is
+ * why the pending wording exists at all).
+ */
+import { describe, it, expect } from 'vitest'
+import { readdirSync, readFileSync } from 'node:fs'
+import { join, dirname } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const __dirname = dirname(fileURLToPath(import.meta.url))
+const REPO_ROOT = join(__dirname, '..', '..')
+const WORKFLOWS_DIR = join(REPO_ROOT, '.github', 'workflows')
+const SLO = join(REPO_ROOT, 'docs', 'slo.md')
+const SCRIPT = join(REPO_ROOT, 'scripts', 'workflow-failure-notify.mjs')
+
+/**
+ * The fourth-blind-spot entry's own slice of docs/slo.md: from the
+ * entry's opening anchor to the fifth blind spot that follows it.
+ * The slo.md flip assertions read only this slice so that another
+ * entry's paragraph (which carries its own copy of the same hand-off
+ * wording) cannot trip them - the PR #4096 collision class.
+ *
+ * Exits the test process loudly when either anchor is missing, the
+ * same contract the alert-canary-doc-drift suite's slice uses: a
+ * moved heading must fail the suite, not silently widen the slice.
+ */
+function canaryEntrySlice(slo) {
+  const start = slo.indexOf("A fourth alert blind spot exists for the alert's own liveness:")
+  const end = slo.indexOf('A fifth blind spot of the same shape exists')
+  if (start === -1 || end === -1 || end <= start) {
+    throw new Error(
+      'canary entry anchors missing or out of order in docs/slo.md; ' +
+        'update canaryEntrySlice() when the section headings move',
+    )
+  }
+  return slo.slice(start, end)
+}
+
+/** True when any workflow file's executed body invokes the mode. */
+function workflowsInvokeCanarySummary() {
+  return readdirSync(WORKFLOWS_DIR)
+    .filter((name) => name.endsWith('.yml') || name.endsWith('.yaml'))
+    .some((name) =>
+      readFileSync(join(WORKFLOWS_DIR, name), 'utf-8').includes('canary-summary'),
+    )
+}
+
+describe('canary-summary wiring doc drift', () => {
+  const slo = readFileSync(SLO, 'utf-8')
+  const entry = canaryEntrySlice(slo)
+  const wired = workflowsInvokeCanarySummary()
+  const script = readFileSync(SCRIPT, 'utf-8')
+
+  it('the mode the docs cite stays defined in the script (the citation cannot rot)', () => {
+    expect(script).toContain("case 'canary-summary'")
+    expect(script).toContain('alert-canary-summary')
+  })
+
+  it('while the workflow half is unwired, the slo.md entry carries the not-yet wording anchored to the record name', () => {
+    if (wired) return // the flip arm below owns the wired state
+    expect(entry).toContain('canary-summary')
+    expect(entry).toContain('alert-canary-summary')
+    // The not-yet wording, anchored to THIS entry's own subject: the
+    // record name, not a bare "not yet wired" a sibling entry could
+    // satisfy (the #4096 collision class).
+    expect(entry).toMatch(/alert-canary-summary[\s\S]*?no workflow step invokes `canary-summary`/i)
+    expect(entry).toMatch(/The workflow half[\s\S]*?is pending/i)
+  })
+
+  it('once a workflow step invokes canary-summary, the not-yet wording must be gone', () => {
+    if (!wired) return // the pending arm above owns the unwired state
+    expect(entry).not.toMatch(/no workflow step invokes `canary-summary`/i)
+    expect(entry).not.toMatch(/The workflow half[\s\S]*?is pending/i)
+    // And the landed state is claimed present-tense, anchored to the
+    // record name.
+    expect(entry).toContain('alert-canary-summary')
+  })
+
+  it('the grep-for-it diagnostic stays true while unwired: no workflow line names the record', () => {
+    if (wired) return
+    const names = readdirSync(WORKFLOWS_DIR)
+      .filter((name) => name.endsWith('.yml') || name.endsWith('.yaml'))
+      .map((name) => readFileSync(join(WORKFLOWS_DIR, name), 'utf-8'))
+    for (const body of names) {
+      expect(body).not.toContain('alert-canary-summary')
+    }
+  })
+})

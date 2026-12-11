@@ -16,6 +16,7 @@
  *   node scripts/workflow-failure-notify.mjs patrol-canary-run-count
  *   node scripts/workflow-failure-notify.mjs patrol-canary-body
  *   node scripts/workflow-failure-notify.mjs select-tracker
+ *   node scripts/workflow-failure-notify.mjs canary-summary
  *
  * select-tracker prints the number of the open issue whose title
  * exactly equals SEARCH_TITLE (the dedup selection the five
@@ -65,6 +66,41 @@
  *   GITHUB_RUN_ID     - the canary's own run id
  * canary-body prints the single-line issue/comment body used when the
  * alert workflow itself has not run in the window.
+ * canary-summary mode uses (to be called from an `if: always()` step of
+ * .github/workflows/alert-canary.yml once the workflow half lands, the
+ * same two-half shape patrol-summary took in startup-failure-patrol.yml;
+ * the mode is runnable by hand today):
+ *   REPOSITORY      - e.g. "kubestellar/console-kb" (required; keeps the
+ *                     env contract loud when half-set)
+ *   CANARY_STATUS   - the canary's outcome vocabulary, mirroring
+ *                     PATROL_STATUS: "pass" (the query succeeded and the
+ *                     watched workflow ran in the window), "stale" (the
+ *                     query succeeded, zero runs - the canary's alarm
+ *                     condition, the detected state this record exists
+ *                     to make grep-able), or "query_error" (the count
+ *                     query failed; RUN_COUNT is the literal "unknown",
+ *                     never zero)
+ *   RUN_COUNT       - the count step's output (the literal "unknown"
+ *                     after a failed query, so the record cannot be
+ *                     mistaken for a clean zero)
+ * canary-summary optional:
+ *   WINDOW_HOURS    - the window the count was measured over (default
+ *                     24, matching canary-run-count's own default)
+ *   CANARY_ACTION   - what the canary did about the window ("none" for
+ *                     a pass, "comment" or "issue" when the alarm
+ *                     branch filed or commented, "skipped" when the
+ *                     alarm steps were skipped after a query error);
+ *                     defaults to "unknown"
+ * canary-summary prints one `alert-canary-summary` JSON line on stdout
+ * (`{event, level, status, run_count, window_hours, action}` via the
+ * shared logger's summary()) plus the $GITHUB_STEP_SUMMARY table when
+ * that variable is set - the every-scheduled-detector-emits-one
+ * convention startup-failure-patrol.mjs's patrol-summary (spec 8) and
+ * check-burst-tracker-closes.mjs's audit record (spec 9) established.
+ * It exits 0 on "pass" and "stale" (a stale window is the canary
+ * detecting its class - the alarm branch belongs to the workflow's
+ * issue/comment steps) and 1 on "query_error" or any other value, the
+ * record emitted first so a dead query is still grep-able.
  * patrol-canary-run-count and patrol-canary-body modes use (to be called
  * from a patrol-liveness step of alert-canary.yml once the workflow half
  * of #4135 lands - the same script-first, wiring-after two-half shape
@@ -107,7 +143,9 @@
  * canary-run-count / patrol-canary-run-count query.
  */
 import { execFileSync } from 'node:child_process'
+import { appendFileSync } from 'node:fs'
 import { createLogger } from './lib/logger.mjs'
+import { appendStepSummaryTable } from './lib/step-summary-table.mjs'
 import {
   renderCommentBody,
   renderIssueBody,
@@ -118,6 +156,8 @@ import {
   renderCanaryBody,
   windowCutoffIso,
   DEFAULT_WINDOW_HOURS,
+  buildCanarySummaryRecord,
+  CANARY_SUMMARY_ROWS,
 } from './lib/alert-canary.mjs'
 import {
   buildPatrolRunsUrl,
@@ -422,9 +462,57 @@ export function main(mode, env = process.env) {
       }
       return 0
     }
+    case 'canary-summary': {
+      // The canary run's outcome record (the patrol-summary shape
+      // applied one workflow short): the canary is the alerting
+      // layer's own watchdog, and without this mode its green runs
+      // leave nothing grep-able behind - a clean window, a detected
+      // dead alert/patrol, and a dead query are indistinguishable
+      // from the job log alone. Keyed on CANARY_STATUS, never the
+      // count alone: the count cannot distinguish a clean window
+      // from a dead query, and keying on the count is exactly how a
+      // failed query reads as clean. The record is emitted first
+      // (so a failure is still grep-able), then the exit status
+      // carries it to the job conclusion for an if: always() step -
+      // the same contract patrol-summary holds for the patrol job.
+      const repository = requireEnv('REPOSITORY', env)
+      const status = requireEnv('CANARY_STATUS', env)
+      const runCount = requireEnv('RUN_COUNT', env)
+      const record = buildCanarySummaryRecord({
+        status,
+        runCount,
+        windowHours: canaryWindowHours(env),
+        action: env.CANARY_ACTION || 'unknown',
+      })
+      // The event name stays a literal so the registry-drift scanner
+      // (render-ci-step-summary-registry-drift.test.mjs) keeps
+      // finding this emission site (the check-exec-sites-ledger
+      // convention for summary() calls).
+      log.summary('alert-canary-summary', {
+        level: record.level,
+        status: record.status,
+        run_count: record.run_count,
+        window_hours: record.window_hours,
+        action: record.action,
+      })
+      appendStepSummaryTable(
+        'Alert Workflow Canary',
+        CANARY_SUMMARY_ROWS.map(([key, label]) => [label, record[key]]),
+        { env, appendFile: appendFileSync },
+      )
+      // A query_error (or an unexpected status value) must not read
+      // as a passing canary: exit 1 after the record. "stale" is the
+      // canary DETECTING its class (the alarm branch belongs to the
+      // workflow's issue/comment steps), the same distinction
+      // patrol-summary draws for "burst". process.exit, not a
+      // returned code: this CLI's entrypoint calls main() without
+      // propagating its return value.
+      if (record.status !== 'pass' && record.status !== 'stale') process.exit(1)
+      return 0
+    }
     default:
       process.stderr.write(
-        `workflow-failure-notify.mjs: unknown mode '${mode}' (expected comment-body|issue-body|failed-jobs|canary-run-count|canary-body|patrol-canary-run-count|patrol-canary-body|select-tracker)\n`,
+        `workflow-failure-notify.mjs: unknown mode '${mode}' (expected comment-body|issue-body|failed-jobs|canary-run-count|canary-body|patrol-canary-run-count|patrol-canary-body|select-tracker|canary-summary)\n`,
       )
       process.exit(1)
   }

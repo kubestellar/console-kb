@@ -187,3 +187,69 @@ export function renderCanaryBody({
     `run: ${githubServerUrl}/${repository}/actions/runs/${canaryRunId}\n`
   )
 }
+
+/**
+ * The canary run's bounded outcome record, the shape the CLI's
+ * `canary-summary` mode emits through `log.summary` and the
+ * `$GITHUB_STEP_SUMMARY` table.
+ *
+ * Mirrors `lib/startup-failure-patrol.mjs`'s `buildPatrolSummaryRecord`
+ * (spec 8's "Write patrol outcome record" step) with the canary's own
+ * vocabulary swapped in: the canary is the alerting layer's own
+ * watchdog, and its run leaves nothing grep-able on any exit path
+ * without it - a green window, a detected stale alert/patrol (the
+ * alarm branch files an issue and exits 1), and a dead query are
+ * indistinguishable from the job log alone.
+ *
+ * `run_count` keeps its caller-given form: the literal string
+ * "unknown" after a failed query must never be read as a clean zero
+ * by anything parsing the record numerically, so the value is forced
+ * through `String(...)` rather than `Number(...)` - the same rule
+ * `buildPatrolSummaryRecord`'s `run_count` carries.
+ *
+ * @param {object} options
+ * @param {'pass'|'stale'|'query_error'} options.status - from
+ *        {@link canaryStatus} (the record's caller derives it from the
+ *        count step's outcome the same way the patrol's summary step
+ *        derives `PATROL_STATUS` from the list step's outcome)
+ * @param {string} options.runCount - the count step's output, or the
+ *        literal "unknown" after a failed query
+ * @param {number} [options.windowHours] - the window the count was
+ *        measured over (default 24, `DEFAULT_WINDOW_HOURS`)
+ * @param {string} [options.action] - what the canary did about the
+ *        window ("none" for a pass, "comment" or "issue" when the
+ *        alarm branch filed or commented, "skipped" when the alarm
+ *        steps were skipped after a query error); defaults to
+ *        "unknown"
+ * @returns {Record<string, string|number>} the bounded record
+ */
+export function buildCanarySummaryRecord({
+  status,
+  runCount,
+  windowHours = DEFAULT_WINDOW_HOURS,
+  action = 'unknown',
+} = {}) {
+  return {
+    level: status === 'query_error' ? 'error' : 'info',
+    status,
+    run_count: String(runCount),
+    window_hours: windowHours,
+    action,
+  }
+}
+
+/**
+ * The (record key, table label) pairs the canary's step-summary table
+ * and the `alert-canary-summary` KNOWN_EVENTS entry render, in table
+ * order. Lives beside the record builder (the
+ * `PATROL_SUMMARY_ROWS` / `AUDIT_SUMMARY_ROWS` convention) so the
+ * in-process table the CLI appends and the registry-driven table
+ * `render-ci-step-summary.mjs` posts from a tee'd log cannot drift
+ * apart.
+ */
+export const CANARY_SUMMARY_ROWS = [
+  ['status', 'Status'],
+  ['run_count', 'Runs in window'],
+  ['window_hours', 'Window (h)'],
+  ['action', 'Action'],
+]
