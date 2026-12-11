@@ -960,6 +960,28 @@ change needed:
 node scripts/check-burst-tracker-closes.mjs --audit kubestellar/console-kb
 ```
 
+**Follow-up (the human-close arm, from the 2026-12-10 successor
+owner-close record):** the classifier as landed accepts exactly one
+compliant shape - the patrol's clean-window comment on the timeline
+- so it reports a `User` close as a VIOLATION. The first human
+close of a burst tracker this repository has recorded (the
+successor's detector-replay close, 2026-12-10T14:34:56Z, ruling on
+the timeline, verified live as the audit's seventh standing
+violation: `trackers:2, closes:7, violations:7`) is therefore a
+false VIOLATION on every future patrol run until the classifier
+learns the closer-actor read the reopened-tracker walk already
+fetches: the events endpoint carries each close event's actor, so
+the projection needs `actor.login`/`actor.type` beside
+`event`/`created_at`, and `classifyClose` needs the `User`-close
+arm - a human close is its own evidence, exactly the trust the
+all-clear grants the patrol's comment, and the shape the
+console-marketplace sibling's audit already carries as its #1262
+human-close arm. Bot closes keep the all-clear requirement
+unchanged: every collateral close in this repository's class was a
+bot close, and that is the class the audit exists to catch. The
+scope-and-incident-classes part's post-close verification paragraph
+carries the full record.
+
 ### Spec 10: `alert-canary.yml` patrol-liveness step (from #4135)
 
 **Landed** (the workflow-file half of #4135, applied from this spec):
