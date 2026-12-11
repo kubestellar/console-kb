@@ -193,6 +193,8 @@ npm run duplication-check
 node check-exec-sites-ledger.mjs --strict
 ```
 
+A third ratchet rides inside `npm test` itself: when the vitest coverage collector runs (CI always, locally via `CI_COVERAGE=1`), `scripts/ci-test-summary.mjs` compares each top-level `scripts/*.mjs` CLI entry point's measured statements percentage against the per-file floor table `CLI_ENTRY_FLOORS` in `scripts/lib/ci-test-summary.mjs` (issue #4149). v8 coverage does not attribute a spawned child process's execution to the file under test, so a CLI mode tested only through `spawnSync` measures as uncovered — the per-file floor is what fails that PR instead of a follow-up finding. A new top-level `scripts/*.mjs` file must add its floor to the table in the same PR (the gate names un-enumerated files); a suite that raises a file's coverage should bump its floor in the same PR. Floors move up, never down.
+
 #### The quality bar
 
 `KB Quality Enforcement` scores every changed mission on five dimensions (clarity, completeness, correctness, structure, observability) and fails below **60/100** (`MIN_SCORE` in `scripts/advanced-quality-scorer.mjs`). The scorer prints the per-dimension breakdown and actionable suggestions; the most common miss is observability, which wants expected outputs or log checks in the resolution. The threshold can be overridden locally via the `KB_QUALITY_THRESHOLD` environment variable for tuning experiments, but CI always uses the default.

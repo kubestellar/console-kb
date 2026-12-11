@@ -27,9 +27,19 @@
  * (2026-12-05: four silent push failures at branches 83.97% vs the 84%
  * floor, all tests green, previously distinguishable only by opening the
  * raw log).
+ *
+ * The per-file half of issue #4149 also runs here: after vitest exits,
+ * `readMeasuredStatements()` reads the same json-summary's per-file
+ * entries and `perFileFloorBreaches()` (lib/ci-test-summary.mjs)
+ * compares them against CLI_ENTRY_FLOORS. A CLI mode that lands
+ * spawn-only drops its file below its floor and fails this step in its
+ * own PR — the promise the aggregate thresholds cannot make per file,
+ * and the reason this check lives in the wrapper and not in a vitest
+ * suite: v8 writes the json-summary at run end, after every in-run
+ * test file has already executed.
  */
 import { spawnSync } from 'node:child_process';
-import { readFileSync, appendFileSync, unlinkSync } from 'node:fs';
+import { readFileSync, appendFileSync, unlinkSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -39,6 +49,8 @@ import {
   buildStepSummaryMarkdown,
   enforcedExitCode,
   pickCoverageTotals,
+  perFileFloorBreaches,
+  CLI_ENTRY_FLOORS,
 } from './lib/ci-test-summary.mjs';
 
 const log = createLogger('ci-test-summary');
@@ -121,6 +133,12 @@ export function writeStepSummary(summary, env = process.env) {
 // whenever --coverage ran; absent otherwise.
 const COVERAGE_SUMMARY_PATH = join('coverage', 'coverage-summary.json');
 
+// Cap on the per-file breach names folded into the single joined
+// record field (issue #4149): enough to name every CLI entry point
+// with room to grow, small enough that a wholesale regression still
+// emits a bounded line. The step summary carries the full list.
+const PER_FILE_BREACH_LIST_CAP = 64;
+
 /**
  * Reads the aggregate coverage percentages from the json-summary report.
  * Exported for unit testing. Returns null when the file is missing (the
@@ -139,6 +157,69 @@ export function readCoverageTotals(
   } catch {
     return null;
   }
+}
+
+// The coverage include's name for every .config. file (the pattern
+// vitest.config.mjs itself excludes), so the per-file enumeration and
+// the coverage measurement agree on what counts as a CLI entry point.
+const CONFIG_FILE_PATTERN = /\.config\./;
+
+/**
+ * Reads the per-file statements percentages out of the same
+ * json-summary report readCoverageTotals consumes, keyed by
+ * scripts/-relative path (the leading absolute prefix the reporter
+ * writes is stripped, so the keys match CLI_ENTRY_FLOORS).
+ *
+ * Exported for unit testing. Returns null when the file is missing
+ * (the collector did not run) or unreadable/malformed — the same
+ * absence-is-not-failure rule the aggregate reader follows, so a
+ * local `npm test` without the collector carries no per-file fields
+ * and cannot fail the per-file gate.
+ * @param {string} [summaryPath] - overridable for unit testing.
+ * @param {Function} [readFile] - overridable for unit testing.
+ * @returns {Record<string, number>|null}
+ */
+export function readMeasuredStatements(
+  summaryPath = COVERAGE_SUMMARY_PATH,
+  readFile = readFileSync,
+) {
+  try {
+    const parsed = JSON.parse(readFile(summaryPath, 'utf-8'));
+    const measured = {};
+    for (const [absPath, entry] of Object.entries(parsed)) {
+      if (absPath === 'total') continue;
+      const pct = entry?.statements?.pct;
+      if (typeof pct !== 'number' || !Number.isFinite(pct)) continue;
+      // The reporter keys files absolutely (/home/runner/work/.../scripts/
+      // name.mjs); the floors key them scripts/-relative.
+      const idx = absPath.lastIndexOf('scripts/');
+      const rel = idx === -1 ? absPath : absPath.slice(idx + 'scripts/'.length);
+      measured[rel] = pct;
+    }
+    return measured;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Lists the CLI entry-point candidates the tree carries: every
+ * top-level .mjs file under scripts/ except the config files the
+ * coverage include itself excludes. Exported for unit testing and
+ * consumed by main()'s per-file gate (issue #4149's enumeration
+ * half: a new CLI script cannot land un-enumerated).
+ * @param {string} [dir] - overridable for unit testing.
+ * @param {Function} [readDir] - overridable for unit testing.
+ * @returns {string[]}
+ */
+export function listCliEntryPoints(
+  dir = '.',
+  readDir = readdirSync,
+) {
+  return readDir(dir)
+    .filter((name) => name.endsWith('.mjs'))
+    .filter((name) => !CONFIG_FILE_PATTERN.test(name))
+    .sort();
 }
 
 /**
@@ -192,6 +273,41 @@ async function main() {
     };
   const summary = buildSummary(report, exitCode, coverage);
 
+  // The per-file half of issue #4149: v8 does not attribute a spawned
+  // child's execution to the file under test, so a CLI mode whose only
+  // suite spawns the script drops that file's measured percentage while
+  // the aggregate climbs over it. The floors live in lib/ci-test-summary
+  // .mjs's CLI_ENTRY_FLOORS; the detector treats an enumerated file with
+  // no measurement as a breach (in CI the collector always runs and the
+  // coverage include measures every top-level .mjs, so absence there
+  // means the file stopped being measured). Null (local run without the
+  // collector) skips the gate — absence is not a breach. Enforced from
+  // day one: the floors carry ~2 points of slack, so only a real drop
+  // (a new spawn-only mode, a suite deleted) crosses one, and that is
+  // exactly the PR that must fail.
+  const measuredStatements = readMeasuredStatements();
+  const breaches =
+    measuredStatements === null
+      ? null
+      : perFileFloorBreaches(
+          measuredStatements,
+          CLI_ENTRY_FLOORS,
+          listCliEntryPoints(),
+        );
+  if (breaches && (breaches.below.length > 0 || breaches.unenumerated.length > 0)) {
+    // The record fields are bounded primitives (lib/logger.mjs's
+    // sanitizeFields drops arrays, the same reason coverage_below's
+    // array never reaches the JSON line): counts plus one joined
+    // string, capped so a wholesale regression cannot emit an
+    // unbounded line. The full per-file list lands in the step
+    // summary, which has no such constraint.
+    summary.per_file_below_count = breaches.below.length;
+    summary.per_file_unenumerated_count = breaches.unenumerated.length;
+    summary.per_file_breaches = breaches.below.concat(breaches.unenumerated)
+      .slice(0, PER_FILE_BREACH_LIST_CAP)
+      .join(',');
+  }
+
   writeStepSummary(summary);
   log.summary('scripts-test-summary', {
     level: summary.status === 'pass' ? 'info' : 'error',
@@ -205,6 +321,13 @@ async function main() {
   // step-summary marker above already name which metrics and the bump
   // to make). Read through the summary so the record and the exit can
   // never disagree about what the run observed.
+  //
+  // The #4149 per-file gate exits before it: a below-floor or
+  // un-enumerated CLI entry point fails the step in the PR that
+  // introduced it, naming the file in the record fields above.
+  if (breaches && (breaches.below.length > 0 || breaches.unenumerated.length > 0)) {
+    process.exit(1);
+  }
   process.exit(enforcedExitCode(exitCode, summary));
 }
 
