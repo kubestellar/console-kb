@@ -85,25 +85,57 @@ corruption incident.
    state corruption's user-facing impact is external (upstream CNCF repo
    noise), not a KubeStellar Console outage.
 
+## Root cause (verified from the Dec-7 and Dec-11 wipes, #4176)
+
+The corrupt base is not a rebase-stash artifact: it is a torn concurrent
+write on the collect runner. Every `generate` batch job loads the committed
+`search-state.json`, adds its batch's IDs, and saves it back to the same
+filename; the `Upload artifacts` step packed that one file into every
+`report-batch-<N>` artifact, and the collect job's `download-artifact`
+with `merge-multiple: true` extracts every batch artifact **concurrently onto
+the same `search-state.json` path**. The torn result is two JSON documents
+concatenated (the Dec-11 parse error fired at position 58807, just inside
+that run's batch-0 artifact whose first document ends at 58810; the Dec-7
+error position sits the same way inside its run's batch-0 artifact). The
+merge script's batch arm globs `search-state-<N>.json` — a name no file
+ever carried — so the dedup memory lived only in the committed base, and
+the self-heal above then turned the torn read into a committed empty
+ledger. Fixed in two halves:
+
+- **Script half (#4177)**: the self-heal refuses to erase a salvageable
+  ledger — a corrupt base whose first complete JSON document holds a real
+  project set exits 1 for triage instead of writing the empty state.
+- **Workflow half (this repo, the `Stage batch-numbered search state`
+  step in `cncf-mission-gen.yml`)**: each batch uploads its ledger as
+  `search-state-<N>.json`, so `merge-multiple: true` extracts without
+  collision and the merge's existing `search-state-<N>.json` glob finally
+  deep-merges every batch's IDs as designed. The batch files merge into
+  the checked-out base; no single writer ever touches the base file.
+
 ## Root-cause follow-up
 
 1. Re-run the detection commands above against the reverted state to
    confirm `processedIds` counts are restored.
 2. Inspect the `collect` job logs for the run that produced the bad
    commit — the merge step logs `Error merging <file>: <message>` on a
-   per-batch parse failure (non-fatal, but a signal); the retry-loop
-   `git rebase` steps can also leave a partially-applied stash if a
-   rebase conflict occurs mid-loop, which is the most likely source of a
-   malformed working-tree file.
+   per-batch parse failure (non-fatal, but a signal). Note that the
+   retry-loop `git rebase` steps were the pre-#4176 working theory for
+   the malformed working-tree file; the verified cause is the torn
+   concurrent artifact extraction described in "Root cause" above.
 3. File a postmortem using
    [`runbooks/POSTMORTEM_TEMPLATE.md`](./POSTMORTEM_TEMPLATE.md).
 
-## Prevention (tracked, not implemented by this runbook)
+## Prevention (partly landed; the remaining gaps are tracked)
 
 The `merge-search-state.mjs` job-summary warning (see above) covers
-detection for the corrupt-base case. Two gaps remain, and both require
-editing `.github/workflows/*.yml`, which needs `workflows` permission this
-contribution's credentials do not have — tracked in the same follow-up as
+detection for the corrupt-base case, and the #4176 fix closed the cause
+itself: the `Stage batch-numbered search state` step in
+`cncf-mission-gen.yml` uploads each batch's ledger under its batch-numbered
+name, so the concurrent `merge-multiple: true` extraction no longer writes
+every batch's file onto one path, and the merge's `search-state-<N>.json` glob
+finally matches. The #4177 script half additionally refuses to erase a
+salvageable ledger on a corrupt base. Two gaps remain, and both require
+editing `.github/workflows/*.yml`, tracked in the same follow-up as
 [`runbooks/incident-response-index-publish-failure.md`](./incident-response-index-publish-failure.md#prevention-tracked-not-implemented-by-this-runbook)
 and the open `[operations]` issue on scheduled-workflow failure alerts:
 
