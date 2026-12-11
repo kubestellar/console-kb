@@ -166,3 +166,68 @@ One further class sits outside that alert's reach:
   issue and reds the canary job, so a never-runs alert now has a
   detector. The manual history check in this runbook's Detection
   section remains the fallback for triaging a firing.
+
+- A run that never starts (stuck `queued`). The shadow class of the
+  burst above: a run that is created and never starts at all sits in
+  `queued` forever with zero jobs ever created, no conclusion, and no
+  events, so every detector named in this runbook is blind to it - the
+  alert's `workflow_run` arm fires only on `completed` events, the
+  canary steps count the alert's and the patrol's own runs, the
+  patrol's `list-runs` queries runs that *concluded*
+  `startup_failure`, and the close audit reads issue timelines, not
+  run state. The worst case is a PR-gating workflow stuck this way:
+  the check sits `queued` on the PR forever with no failure to alert
+  on, silently blocking the merge. The sibling evidence shows the
+  class is real and recurring: console 35 live instances (oldest
+  2026-03-05, 24 distinct workflows), docs 27 (oldest 2026-05-12),
+  kubestellar-mcp 1 (queued since 2026-12-07) - every one found by an
+  agent querying the Actions API by hand, none by a detector. This
+  repository holds zero today (verified 2026-12-11), which is when
+  the detector should land, before the class's next burst.
+
+  **The tested script half is landed**: the `stuck-queued-count` mode
+  of `scripts/startup-failure-patrol.mjs` (the port of
+  kubestellar-mcp's [#1552](https://github.com/kubestellar/kubestellar-mcp/pull/1552);
+  console's #25722 and docs' #7905 are the Node siblings) counts the
+  repository's runs still `queued` older than `STUCK_THRESHOLD_HOURS`
+  (default 6h) over a server-side `created=*..<before>` window -
+  reading the Actions API's server-computed `total_count` so a
+  fetched-page cap can never undercount it - prints one
+  `run_count=<N>` line plus the status vocabulary line (`clean` /
+  `stuck` / `query_error`), exits 0 whether the count is zero or
+  non-zero (a non-zero count is the detected state - the alarm branch
+  belongs to the caller), and exits 1 on a failed or unparsable query
+  or a malformed threshold so a dead query can never read as a clean
+  window. **The mode is not yet invoked by any workflow**: a
+  `Check for stuck queued runs` step in
+  `.github/workflows/startup-failure-patrol.yml` (the console
+  precedent, its PR #25734, which landed the identical wiring in the
+  patrol workflow - the count read, the stable tracker title
+  `Workflow failure: run stuck in queued and never started`, dedup
+  through the tested `select-tracker` mode, and the alarm branch's
+  `exit 1`) needs a workflows-capable lane, and its spec is
+  Prevention spec 13 below. Until it lands, the manual backstop is
+  the by-hand count:
+
+  ```bash
+  REPOSITORY=kubestellar/console-kb node scripts/startup-failure-patrol.mjs stuck-queued-count
+  ```
+
+  A non-zero count is the alarm - find and cancel the stuck run from
+  the Actions UI or `gh api -X POST
+  repos/kubestellar/console-kb/actions/runs/<run-id>/cancel` (a
+  maintainer step; agents' tokens are denied the Actions write
+  endpoints). The full backlog, if one accumulates, can be cleared in
+  one pass:
+
+  ```bash
+  gh api "repos/kubestellar/console-kb/actions/runs?status=queued&per_page=100" \
+    --jq '.workflow_runs[].id' \
+    | xargs -I{} gh api -X POST repos/kubestellar/console-kb/actions/runs/{}/cancel
+  ```
+
+  The wiring-state drift pins in
+  `scripts/__tests__/stuck-queued-wiring-doc-drift.test.mjs` hold this
+  section and the `docs/slo.md` entry to the unwired state in both
+  directions: the moment a workflow invokes the mode, the not-yet
+  caveat must flip in the same change.

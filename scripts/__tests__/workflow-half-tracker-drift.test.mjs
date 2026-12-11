@@ -148,6 +148,16 @@ const SPLIT_HALVES = [
     // script must contain is the case arm, not the full command.
     scriptNeedle: "case 'canary-summary'",
   },
+  {
+    name: 'stuck-queued patrol step',
+    modeString: 'startup-failure-patrol.mjs stuck-queued-count',
+    specHeading:
+      '### Spec 13: `startup-failure-patrol.yml` stuck-queued step (the run-that-never-starts class)',
+    script: 'scripts/startup-failure-patrol.mjs',
+    // The invocation names the script's own file; the load-bearing
+    // part the script must keep defining is the mode's case arm.
+    scriptNeedle: "case 'stuck-queued-count'",
+  },
 ]
 
 describe('workflow-half tracker drift guards', () => {

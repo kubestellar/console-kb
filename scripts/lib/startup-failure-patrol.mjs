@@ -50,6 +50,21 @@ export const PATROL_EVENT = 'pull_request_target'
 /** Earliest activation instant recorded for the fleet's enabling policies. */
 export const DEFAULT_POLICY_CUTOFF_ISO = '2026-12-09T15:27:20Z'
 
+/**
+ * The default stuck-run threshold for `stuck-queued-count`, in hours:
+ * how old a run still in `queued` must be before it counts as stuck
+ * (the run-that-never-starts class, the port of kubestellar-mcp's
+ * stuck-queued-count #1552; console #25722 and docs #7905 are the
+ * Node siblings). This repository's queue latency is ~0s on every
+ * run that starts (the completed runs' `run_started_at` equals their
+ * `created_at`), so 6h is far above any legitimate delay while still
+ * catching a same-day zombie. The threshold is deliberately
+ * independent of DEFAULT_LOOKBACK_HOURS: the lookback bounds a
+ * CONCLUDED run's class, this bounds a never-started run's age, and
+ * coupling them would widen one by widening the other.
+ */
+export const DEFAULT_STUCK_THRESHOLD_HOURS = 6
+
 /** Returns the earliest active policy's creation time, or null when none allows the patrol event. */
 export function resolvePolicyCutoffMs(policies) {
   let earliest = null
@@ -127,6 +142,69 @@ export const MAX_BUFFER_BYTES = 16 * 1024 * 1024
 export function buildRunsUrl(repository, sinceIso, page = 1) {
   const pagePart = page > 1 ? `&page=${page}` : ''
   return `repos/${repository}/actions/runs?status=startup_failure&created=${sinceIso}..*&per_page=${PER_PAGE}${pagePart}`
+}
+
+/**
+ * Builds the Actions API endpoint whose `.total_count` is the
+ * repository's count of runs still `queued` older than the threshold
+ * (the `stuck-queued-count` mode, the run-that-never-starts class -
+ * the port of kubestellar-mcp's stuck-queued-count #1552; console
+ * #25722 and docs #7905 are the Node siblings).
+ *
+ * Why `per_page=1` and a `created=*..<before>` range, not a fetched
+ * page count: the count must be the API's own server-computed
+ * `total_count` for the window, not a count of the runs a client
+ * happens to fetch (a fetched page is capped by whatever limit
+ * fetched it, the page-ceiling class buildRunsUrl's MAX_PAGES cap
+ * guards the other side of). The window upper bound is stated once,
+ * server-side, in the `created` parameter: every run created before
+ * it and still `queued` counts, so legitimately-queued young runs are
+ * excluded by the API itself, not by a client-side filter that could
+ * disagree with the server's boundary.
+ *
+ * Why no workflow filter (unlike buildRunsUrl, whose burst class is
+ * one event): the stuck-run class spans every workflow in the
+ * repository - console's 35 live instances cover 24 distinct
+ * workflows - and pinning one workflow would read as a clean window
+ * while a zombie sat on every other workflow.
+ *
+ * @param {string} repository - e.g. "kubestellar/console-kb"
+ * @param {string} beforeIso - the window's upper bound (now minus the
+ *        stuck threshold), an ISO-8601 UTC instant at second precision
+ *        (lookbackCutoff's output)
+ * @returns {string} the `gh api` path (no leading slash)
+ */
+export function buildStuckQueuedUrl(repository, beforeIso) {
+  return `repos/${repository}/actions/runs?status=queued&created=*..${beforeIso}&per_page=1`
+}
+
+/**
+ * The stuck-queued verdict from a measured stuck-run count (the
+ * `stuck-queued-count` mode's classification, the run-that-never-starts
+ * class).
+ *
+ * `stuck` is the detected state - one or more runs still `queued` older
+ * than the threshold, the alarm a caller exists to file - not a mode
+ * failure, so a well-formed non-zero count is a valid output the mode
+ * prints (`run_count=N`, `status=stuck`, exit 0); the alarm branch
+ * (filing the issue, exiting 1) belongs to the caller, the same
+ * polarity `patrolStatus` gives a burst. `clean` is the healthy
+ * window. `query_error` is a failure of the mode's own query and must
+ * never read as either: an empty or non-numeric count is a broken
+ * query result, not a zero - the classification rule lives in
+ * `lib/run-count-status.mjs`'s shared `runCountStatus` (delegated,
+ * not restated: the jscpd ratchet counts a restated copy as a new
+ * clone), the same rule `patrolStatus` applies to the burst window
+ * (a dead query must never report a false all-clear, and never a
+ * false alarm either: both directions cost an operator trust in the
+ * one detector the class has).
+ *
+ * @param {number|string} runCount - the measured count, or the literal
+ *        string "unknown" when the query failed
+ * @returns {'clean'|'stuck'|'query_error'} the status vocabulary
+ */
+export function stuckQueuedStatus(runCount) {
+  return runCountStatus(runCount, 'stuck', 'clean')
 }
 
 /**

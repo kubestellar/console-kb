@@ -36,6 +36,7 @@
  * and list-runs/patrol-summary.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { MAX_BUFFER_BYTES } from '../lib/startup-failure-patrol.mjs'
 
 const execFileSyncMock = vi.fn()
 const policyApiMock = vi.fn()
@@ -595,5 +596,154 @@ describe('startup-failure-patrol.mjs main() — unknown mode', () => {
     expect(errText).toContain('patrol-body')
     expect(errText).toContain('clean-window-body')
     expect(errText).toContain('patrol-summary')
+  })
+})
+
+describe('startup-failure-patrol.mjs main() — stuck-queued-count', () => {
+  let stderrSpy
+  let exitSpy
+  beforeEach(() => {
+    execFileSyncMock.mockReset()
+    policyApiMock.mockReset().mockImplementation(() => { throw new Error('HTTP 403') })
+    readFileSyncMock.mockReset()
+    readFileSyncMock.mockReturnValue('')
+    stderrSpy = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+    exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => undefined)
+  })
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('prints run_count and status lines and returns 0 on a stuck window', async () => {
+    // The alarm branch consumes exactly the two lines; a non-zero
+    // count is the DETECTED state and still exits 0 - the alarm
+    // branch (filing the issue, exiting 1) belongs to the caller.
+    execFileSyncMock.mockReturnValue('27\n')
+    const cap = capturedStdout()
+    const { main } = await loadModule()
+    const code = main('stuck-queued-count', { ...BASE_ENV }, cap.stdout)
+
+    expect(code).toBe(0)
+    expect(exitSpy).not.toHaveBeenCalled()
+    expect(cap.text()).toBe('run_count=27\nstatus=stuck\n')
+  })
+
+  it('prints run_count=0, status=clean and returns 0 on a clean window', async () => {
+    execFileSyncMock.mockReturnValue('0\n')
+    const cap = capturedStdout()
+    const { main } = await loadModule()
+    const code = main('stuck-queued-count', { ...BASE_ENV }, cap.stdout)
+
+    expect(code).toBe(0)
+    expect(cap.text()).toBe('run_count=0\nstatus=clean\n')
+  })
+
+  it('queries the repository-wide runs endpoint with the server-side upper-bound window and total_count projection', async () => {
+    // The window upper bound is now minus the default 6h threshold;
+    // NOW pins the clock so the boundary is assertable. per_page=1
+    // plus .total_count: the count is the server's own window total,
+    // exact no matter how many runs the window holds (the
+    // page-ceiling defect class). No workflow filter: the class
+    // spans every workflow in the repository.
+    execFileSyncMock.mockReturnValue('0\n')
+    const cap = capturedStdout()
+    const { main } = await loadModule()
+    main('stuck-queued-count', { ...BASE_ENV, NOW: '2026-12-06T12:00:00Z' }, cap.stdout)
+
+    expect(execFileSyncMock).toHaveBeenCalledTimes(1)
+    const [bin, args, opts] = execFileSyncMock.mock.calls[0]
+    expect(bin).toBe('gh')
+    expect(args).toEqual(
+      expect.arrayContaining([
+        'api',
+        expect.stringMatching(
+          /^repos\/kubestellar\/console-kb\/actions\/runs\?status=queued&created=\*\.\.2026-12-06T06:00:00Z&per_page=1$/,
+        ),
+        '--jq',
+        '.total_count',
+      ]),
+    )
+    expect(String(args)).not.toContain('/actions/workflows/')
+    expect(opts.maxBuffer).toBe(MAX_BUFFER_BYTES)
+  })
+
+  it('a custom STUCK_THRESHOLD_HOURS moves the window boundary', async () => {
+    execFileSyncMock.mockReturnValue('3\n')
+    const cap = capturedStdout()
+    const { main } = await loadModule()
+    main(
+      'stuck-queued-count',
+      { ...BASE_ENV, NOW: '2026-12-06T12:00:00Z', STUCK_THRESHOLD_HOURS: '48' },
+      cap.stdout,
+    )
+
+    const url = execFileSyncMock.mock.calls[0][1].find(
+      (a) => typeof a === 'string' && a.includes('created='),
+    )
+    expect(url).toContain('created=*..2026-12-04T12:00:00Z')
+  })
+
+  it('exits 1 with the mode-scoped diagnostic and no count line when the query fails', async () => {
+    // A dead query must fail the mode, never read as a clean window:
+    // exit 1 with a diagnostic naming the mode and its query context
+    // (status=queued), no count line printed. The mocked process.exit
+    // returns undefined so execution would continue past the failure;
+    // what matters in-process is that the exit(1) was requested and
+    // the diagnostic printed (the spawn suite already proves the real
+    // process dies before the stdout writes).
+    execFileSyncMock.mockImplementation(() => {
+      throw new Error('gh: connection refused')
+    })
+    const { main } = await loadModule()
+    main('stuck-queued-count', { ...BASE_ENV }, capturedStdout().stdout)
+
+    expect(exitSpy).toHaveBeenCalledWith(1)
+    const errText = stderrSpy.mock.calls.map(([chunk]) => String(chunk)).join('')
+    expect(errText).toMatch(/stuck-queued-count: gh api failed for repo=kubestellar\/console-kb status=queued/)
+  })
+
+  it('exits 1 when gh succeeds but its stdout is not a bare count', async () => {
+    // A garbled projection (a rate-limit banner, an auth warning)
+    // must not be printed as a count: the regex gate treats anything
+    // non-numeric as a failed query, the same polarity as a dead one
+    // (the mocked exit continues like the test above; the spawn
+    // suite proves the real process prints no count line).
+    execFileSyncMock.mockReturnValue('gh: warning rate limit\n')
+    const { main } = await loadModule()
+    main('stuck-queued-count', { ...BASE_ENV }, capturedStdout().stdout)
+
+    expect(exitSpy).toHaveBeenCalledWith(1)
+    const errText = stderrSpy.mock.calls.map(([chunk]) => String(chunk)).join('')
+    expect(errText).toContain('unexpected gh output')
+  })
+
+  it('exits 1 when REPOSITORY is missing', async () => {
+    const { main } = await loadModule()
+    main('stuck-queued-count', { ...BASE_ENV, REPOSITORY: undefined }, capturedStdout().stdout)
+
+    // The mocked process.exit returns undefined so execution would
+    // continue past requireEnv; what matters in-process is that the
+    // exit(1) was requested and the diagnostic printed (the spawn
+    // suite already proves the real process never continues).
+    expect(exitSpy).toHaveBeenCalledWith(1)
+    const errText = stderrSpy.mock.calls.map(([chunk]) => String(chunk)).join('')
+    expect(errText).toContain('missing required env var REPOSITORY')
+  })
+
+  it('exits 1 on a malformed STUCK_THRESHOLD_HOURS rather than widening or narrowing the window', async () => {
+    // The exit spy throws the sentinel so execution cannot flow past
+    // the guard into lookbackCutoff(NaN) (the spy's non-throwing
+    // default would let the NaN reach the Date arithmetic and fail as
+    // a RangeError instead).
+    exitSpy.mockImplementation((code) => {
+      throw new Error(`__PROCESS_EXIT_${code}__`)
+    })
+    const { main } = await loadModule()
+    expect(() =>
+      main('stuck-queued-count', { ...BASE_ENV, STUCK_THRESHOLD_HOURS: 'soon' }, capturedStdout().stdout),
+    ).toThrow('__PROCESS_EXIT_1__')
+    const errText = stderrSpy.mock.calls.map(([chunk]) => String(chunk)).join('')
+    expect(errText).toContain("invalid STUCK_THRESHOLD_HOURS 'soon'")
+    expect(execFileSyncMock).not.toHaveBeenCalled()
   })
 })
