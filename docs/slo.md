@@ -716,7 +716,17 @@ invokes the mode on every patrol run whose list step succeeded,
 dedupes its alarm onto the stable `Workflow failure: run stuck in
 queued and never started` title through the tested
 `select-tracker` mode, and exits 1 on a non-zero count so a detected
-zombie reds the patrol job. The wired state is pinned in both
+zombie reds the patrol job. The outcome record carries both windows
+a patrol run measures (the console #25737 landed shape, issue
+#4188): its `stuck_status`/`stuck_run_count` legs are the stuck
+window's verdict - `stuck` a detection, `query_error` a dead stuck
+query at level `error`, the literal `unknown` an unbound measurement
+(never a clean window) - sitting between the burst legs and
+`lookback_hours`; the script half has landed, and the two env
+bindings that feed the legs from the stuck step's outputs wait on a
+workflows-capable lane (until then every record reads
+`unknown`/`unknown` here, the correct absent-measurement encoding).
+The wired state is pinned in both
 directions by `scripts/__tests__/stuck-queued-wiring-doc-drift.test.mjs`.
 The by-hand form still works from any checkout between patrol runs:
 `REPOSITORY=kubestellar/console-kb node

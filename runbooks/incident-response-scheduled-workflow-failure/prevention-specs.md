@@ -796,6 +796,31 @@ the count is exactly how a failed query reads as clean.
         run: node scripts/startup-failure-patrol.mjs patrol-summary
 ```
 
+The record carries both windows a patrol run measures (issue #4188,
+the console #25737 landed shape): the burst legs (`status`,
+`run_count`) from the list step and the stuck legs (`stuck_status`,
+`stuck_run_count`) from the stuck step's outputs. The stuck legs sit
+between the burst legs and `lookback_hours` in the record and in the
+step-summary table, and read as the stuck window's own verdict:
+`stuck` is the detection (an incident marker, not a patrol failure -
+the same polarity a detected burst carries), `query_error` is a dead
+stuck query (raises the record's level to `error` and exits 1 so the
+`if: always()` summary step cannot wash the stuck step's red out),
+and the literal `unknown` means no stuck measurement was bound
+(never a clean window). Until the workflow half of the stuck-leg
+wiring lands (the stuck step moving before this step, its `id:` +
+outputs capture, and the two env lines below), every record carries
+`unknown`/`unknown` - the correct absent-measurement encoding, but
+not the intended one:
+
+```yaml
+          # the two stuck-leg bindings the workflows lane adds to the
+          # summary step's env: map (with the step move and the
+          # outputs capture, one change)
+          STUCK_STATUS: ${{ steps.stuck.outputs.status || 'unknown' }}
+          STUCK_RUN_COUNT: ${{ steps.stuck.outputs.count || 'unknown' }}
+```
+
 Notes for the applier:
 
 - The `PATROL_STATUS` expression must not be simplified to read the

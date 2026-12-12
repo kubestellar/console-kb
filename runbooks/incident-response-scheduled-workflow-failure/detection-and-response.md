@@ -227,6 +227,20 @@ One further class sits outside that alert's reach:
     | xargs -I{} gh api -X POST repos/kubestellar/console-kb/actions/runs/{}/cancel
   ```
 
+  How to read the patrol's outcome record for this class: the record
+  carries both windows a patrol run measures, so the
+  `PATROL_SUMMARY` line's `stuck_status`/`stuck_run_count` legs are
+  the stuck window's verdict, not the burst window's (`status`/
+  `run_count` are the burst legs; the stuck legs sit between them and
+  `lookback_hours`). A `stuck_status` of `stuck` is the detection -
+  an incident marker, not a patrol failure, the same polarity a
+  detected burst carries; `query_error` is a dead stuck query and
+  raises the record's level to `error`; and the literal `unknown`
+  means no stuck measurement was bound in that run's wiring (never a
+  clean window). Until the workflow half of the record wiring lands
+  (issue #4188), every patrol run emits `unknown`/`unknown` here -
+  the correct absent-measurement encoding, but not the intended one.
+
   The wiring-state drift pins in
   `scripts/__tests__/stuck-queued-wiring-doc-drift.test.mjs` hold this
   section and the `docs/slo.md` entry to the wired state in both

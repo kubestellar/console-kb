@@ -43,6 +43,7 @@ import {
   renderCleanWindowBody,
   buildPatrolSummaryRecord,
   patrolStatus,
+  PATROL_SUMMARY_ROWS,
   hasMorePages,
   pageRunCount,
   stuckQueuedStatus,
@@ -643,8 +644,12 @@ describe('CLI patrol-summary', () => {
       RUN_COUNT: '0',
       PATROL_ACTION: 'none',
     })
+    // The two-leg record (issue #4188): the stuck legs default to the
+    // literal unknown - never clean - when the caller binds no stuck
+    // env, the absent-measurement polarity the record contract
+    // requires (the console #25737 landed shape).
     expect(out).toBe(
-      '{"event":"startup-failure-patrol-summary","level":"info","status":"pass","run_count":"0","lookback_hours":26,"action":"none"}\n',
+      '{"event":"startup-failure-patrol-summary","level":"info","status":"pass","run_count":"0","stuck_status":"unknown","stuck_run_count":"unknown","lookback_hours":26,"action":"none"}\n',
     )
   })
 
@@ -728,6 +733,10 @@ describe('CLI patrol-summary', () => {
     expect(summary).toContain('## Startup Failure Patrol')
     expect(summary).toContain('| Status | burst |')
     expect(summary).toContain('| Runs in window | 81 |')
+    // the two new table rows (issue #4188): a record field without a
+    // row is invisible in the summary tab
+    expect(summary).toContain('| Stuck-queued status | unknown |')
+    expect(summary).toContain('| Runs stuck queued | unknown |')
     expect(summary).toContain('| Lookback (h) | 26 |')
     expect(summary).toContain('| Action | issue |')
     rmSync(dir, { recursive: true, force: true })
@@ -740,6 +749,98 @@ describe('CLI patrol-summary', () => {
       RUN_COUNT: '0',
     })
     expect(out).toContain('"action":"unknown"')
+  })
+
+  // ── the stuck legs ride the record (issue #4188, the console
+  // #25737 landed shape): a bound stuck window reaches the one
+  // grep-able line, an unbound one reads unknown - never clean - and
+  // the exit contract keeps a dead stuck query red through this
+  // if: always() step while a detection stays an incident marker. ──
+  it('STUCK_STATUS and STUCK_RUN_COUNT ride the record when set', () => {
+    const out = run(['patrol-summary'], {
+      REPOSITORY: 'kubestellar/console-kb',
+      PATROL_STATUS: 'pass',
+      RUN_COUNT: '0',
+      STUCK_STATUS: 'stuck',
+      STUCK_RUN_COUNT: '3',
+    })
+    expect(out).toContain('"stuck_status":"stuck"')
+    expect(out).toContain('"stuck_run_count":"3"')
+    // a detection is an incident marker, not a patrol failure: the
+    // alarm exit belongs to the stuck step that filed the tracker
+  })
+
+  it('an invalid STUCK_STATUS is rejected, not emitted', () => {
+    const result = spawnSync(process.execPath, [CLI, 'patrol-summary'], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        REPOSITORY: 'kubestellar/console-kb',
+        PATROL_STATUS: 'pass',
+        RUN_COUNT: '0',
+        STUCK_STATUS: 'green',
+        STUCK_RUN_COUNT: '3',
+      },
+    })
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain("invalid STUCK_STATUS 'green' (expected clean|stuck|query_error)")
+    // fail-fast before any emission: the record is not emitted with a
+    // value nothing can interpret
+    expect(result.stdout || '').not.toContain('startup-failure-patrol-summary')
+  })
+
+  it('a STUCK_RUN_COUNT that disagrees with STUCK_STATUS is rejected', () => {
+    // clean pairs with 0, stuck with a positive integer, query_error
+    // with the literal unknown: a disagreeing pair is a broken
+    // binding, not a measurement.
+    const result = spawnSync(process.execPath, [CLI, 'patrol-summary'], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        REPOSITORY: 'kubestellar/console-kb',
+        PATROL_STATUS: 'pass',
+        RUN_COUNT: '0',
+        STUCK_STATUS: 'clean',
+        STUCK_RUN_COUNT: '7',
+      },
+    })
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain("STUCK_RUN_COUNT '7' does not match STUCK_STATUS 'clean'")
+  })
+
+  it('exits 1 on a stuck query_error AFTER emitting the record', () => {
+    // The summary step runs if: always(), so it is the step that can
+    // wash the stuck step's own red out; the exit must not let it.
+    const result = spawnSync(process.execPath, [CLI, 'patrol-summary'], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        REPOSITORY: 'kubestellar/console-kb',
+        PATROL_STATUS: 'pass',
+        RUN_COUNT: '0',
+        STUCK_STATUS: 'query_error',
+        STUCK_RUN_COUNT: 'unknown',
+      },
+    })
+    expect(result.status).toBe(1)
+    expect(result.stdout).toContain('"stuck_status":"query_error"')
+    expect(result.stdout).toContain('"level":"error"')
+  })
+
+  it('a detected stuck window exits 0 (the alarm exit belongs to the stuck step)', () => {
+    const result = spawnSync(process.execPath, [CLI, 'patrol-summary'], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        REPOSITORY: 'kubestellar/console-kb',
+        PATROL_STATUS: 'pass',
+        RUN_COUNT: '0',
+        STUCK_STATUS: 'stuck',
+        STUCK_RUN_COUNT: '3',
+      },
+    })
+    expect(result.status).toBe(0)
+    expect(result.stdout).toContain('"stuck_status":"stuck"')
   })
 
   it('fails fast on each missing required env var', () => {
@@ -784,6 +885,8 @@ describe('buildPatrolSummaryRecord', () => {
       level: 'info',
       status: 'burst',
       run_count: '81',
+      stuck_status: 'unknown',
+      stuck_run_count: 'unknown',
       lookback_hours: 26,
       action: 'issue',
     })
@@ -799,12 +902,83 @@ describe('buildPatrolSummaryRecord', () => {
     expect(record.level).toBe('error')
     expect(record.run_count).toBe('unknown')
     expect(record.action).toBe('skipped')
+    // the stuck legs carry the same absent-measurement polarity
+    expect(record.stuck_status).toBe('unknown')
+    expect(record.stuck_run_count).toBe('unknown')
   })
 
   it('defaults lookback to the patrol default and action to unknown', () => {
     const record = buildPatrolSummaryRecord({ status: 'pass', runCount: '0' })
     expect(record.lookback_hours).toBe(DEFAULT_LOOKBACK_HOURS)
     expect(record.action).toBe('unknown')
+  })
+
+  // ── the stuck-queued leg of the record (issue #4188, the console
+  // #25737 landed shape: a patrol run measures TWO windows, and the
+  // record must carry both or a detected stuck window reads as a
+  // passing patrol in the one grep-able line) ──────────────────────
+  it('carries the stuck window as part of the record, not a separate one', () => {
+    const record = buildPatrolSummaryRecord({
+      status: 'pass',
+      runCount: '0',
+      lookbackHours: 26,
+      action: 'clean_window',
+      stuckStatus: 'stuck',
+      stuckRunCount: '3',
+    })
+    expect(record.stuck_status).toBe('stuck')
+    expect(record.stuck_run_count).toBe('3')
+    // the burst legs stay unchanged (additive, not a rename)
+    expect(record.status).toBe('pass')
+    expect(record.run_count).toBe('0')
+  })
+
+  it('omitted stuck legs default to unknown, never clean', () => {
+    // The polarity rule every count in this record carries: an absent
+    // measurement is "unknown", never a zero. A workflow edit that
+    // drops the stuck env bindings must produce a record that cannot
+    // be read as a clean stuck window - the same reason RUN_COUNT
+    // stays the literal string "unknown" after a failed query.
+    const record = buildPatrolSummaryRecord({ status: 'pass', runCount: '0' })
+    expect(record.stuck_status).toBe('unknown')
+    expect(record.stuck_run_count).toBe('unknown')
+  })
+
+  it('a query_error stuck leg raises the record level; a detection stays info', () => {
+    // The stuck step reds the job on a dead query (exit 1 under its
+    // set -euo pipefail), but the record is emitted by the summary
+    // step with if: always() - the record's own level line is where a
+    // grep-able "error" appears for the dead stuck query, the same
+    // encoding PATROL_STATUS=query_error already carries for the
+    // burst leg.
+    const record = buildPatrolSummaryRecord({
+      status: 'pass',
+      runCount: '0',
+      stuckStatus: 'query_error',
+      stuckRunCount: 'unknown',
+    })
+    expect(record.level).toBe('error')
+    // and a stuck detection is an incident marker, not a patrol
+    // failure (the same level rule the burst leg carries)
+    const detection = buildPatrolSummaryRecord({
+      status: 'pass',
+      runCount: '0',
+      stuckStatus: 'stuck',
+      stuckRunCount: '3',
+    })
+    expect(detection.level).toBe('info')
+  })
+
+  it('PATROL_SUMMARY_ROWS renders the stuck legs beside the burst legs', () => {
+    // The rows list is what the $GITHUB_STEP_SUMMARY table renders; a
+    // record field without a row is invisible in the summary tab (the
+    // one surface a green run leaves behind).
+    const keys = PATROL_SUMMARY_ROWS.map(([key]) => key)
+    expect(keys).toContain('stuck_status')
+    expect(keys).toContain('stuck_run_count')
+    // order: the stuck legs follow the burst legs they shadow
+    expect(keys.indexOf('stuck_status')).toBeGreaterThan(keys.indexOf('run_count'))
+    expect(keys.indexOf('stuck_run_count')).toBeGreaterThan(keys.indexOf('run_count'))
   })
 })
 
