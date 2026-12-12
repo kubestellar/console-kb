@@ -643,9 +643,120 @@ describe('CLI patrol-summary', () => {
       RUN_COUNT: '0',
       PATROL_ACTION: 'none',
     })
+    // The stuck legs default to the literal unknown (never clean/0)
+    // when the workflow binds no STUCK_STATUS/STUCK_RUN_COUNT (#4188).
     expect(out).toBe(
-      '{"event":"startup-failure-patrol-summary","level":"info","status":"pass","run_count":"0","lookback_hours":26,"action":"none"}\n',
+      '{"event":"startup-failure-patrol-summary","level":"info","status":"pass","run_count":"0","stuck_status":"unknown","stuck_run_count":"unknown","lookback_hours":26,"action":"none"}\n',
     )
+  })
+
+  it('carries a bound stuck window in the record (burst window first, stuck second)', () => {
+    // #4188: the stuck step's outputs reach the record as
+    // stuck_status/stuck_run_count, placed after run_count; a
+    // detected stuck window is an info-level incident marker that
+    // exits 0 (the alarm exit belongs to the stuck step).
+    const out = run(['patrol-summary'], {
+      REPOSITORY: 'kubestellar/console-kb',
+      PATROL_STATUS: 'pass',
+      RUN_COUNT: '0',
+      STUCK_STATUS: 'stuck',
+      STUCK_RUN_COUNT: '3',
+    })
+    expect(out).toContain('"stuck_status":"stuck"')
+    expect(out).toContain('"stuck_run_count":"3"')
+    expect(out).toContain('"level":"info"')
+    expect(out.indexOf('"stuck_status"')).toBeGreaterThan(out.indexOf('"run_count"'))
+    expect(out.indexOf('"stuck_status"')).toBeLessThan(out.indexOf('"lookback_hours"'))
+  })
+
+  it('an absent stuck measurement never reads as a clean stuck window', () => {
+    // The absent-measurement default: unbound STUCK_STATUS leaves
+    // stuck_status at the literal unknown, never clean/0 - a dropped
+    // binding cannot turn every patrol into an all-clear for the
+    // stuck class (the console #25736 polarity rule).
+    const out = run(['patrol-summary'], {
+      REPOSITORY: 'kubestellar/console-kb',
+      PATROL_STATUS: 'burst',
+      RUN_COUNT: '5',
+    })
+    expect(out).toContain('"stuck_status":"unknown"')
+    expect(out).toContain('"stuck_run_count":"unknown"')
+    expect(out).not.toContain('"stuck_status":"clean"')
+  })
+
+  it('exits 1 after emitting when the stuck window query failed (query_error)', () => {
+    // The stuck window's query_error must not be washed out by the
+    // summary step's if: always(): the record is emitted at error
+    // level first, then the exit carries it - the same belt-and-
+    // braces the burst window's query_error carries.
+    const result = spawnSync(process.execPath, [CLI, 'patrol-summary'], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        REPOSITORY: 'kubestellar/console-kb',
+        PATROL_STATUS: 'pass',
+        RUN_COUNT: '0',
+        STUCK_STATUS: 'query_error',
+        STUCK_RUN_COUNT: 'unknown',
+      },
+    })
+    expect(result.status).toBe(1)
+    expect(result.stdout).toContain('"level":"error"')
+    expect(result.stdout).toContain('"stuck_status":"query_error"')
+    expect(result.stdout).toContain('"stuck_run_count":"unknown"')
+  })
+
+  it('fails fast on an STUCK_STATUS outside the stuck vocabulary, before any emission', () => {
+    // A bound status is vocabulary-checked against the stuck mode's
+    // own classification (clean|stuck|query_error) - a typo must
+    // refuse rather than render a record a responder cannot read.
+    const result = spawnSync(process.execPath, [CLI, 'patrol-summary'], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        REPOSITORY: 'kubestellar/console-kb',
+        PATROL_STATUS: 'pass',
+        RUN_COUNT: '0',
+        STUCK_STATUS: 'Clean',
+        STUCK_RUN_COUNT: '0',
+      },
+    })
+    expect(result.status).toBe(1)
+    expect(result.stdout).not.toContain('startup-failure-patrol-summary')
+    expect(result.stderr).toContain("invalid STUCK_STATUS 'Clean'")
+  })
+
+  it('fails fast on a bound status whose count does not match it', () => {
+    // clean pairs with 0; stuck pairs with a positive integer: a
+    // mismatched pair is a broken capture, not a record to emit.
+    const result = spawnSync(process.execPath, [CLI, 'patrol-summary'], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        REPOSITORY: 'kubestellar/console-kb',
+        PATROL_STATUS: 'pass',
+        RUN_COUNT: '0',
+        STUCK_STATUS: 'stuck',
+        STUCK_RUN_COUNT: '0',
+      },
+    })
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain("does not match STUCK_RUN_COUNT '0'")
+  })
+
+  it('fails fast on a status bound without its count', () => {
+    const result = spawnSync(process.execPath, [CLI, 'patrol-summary'], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        REPOSITORY: 'kubestellar/console-kb',
+        PATROL_STATUS: 'pass',
+        RUN_COUNT: '0',
+        STUCK_STATUS: 'clean',
+      },
+    })
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('STUCK_STATUS is bound but STUCK_RUN_COUNT is not')
   })
 
   it('emits the record and exits 0 on a detected burst (the incident, not a patrol failure)', () => {
@@ -721,6 +832,8 @@ describe('CLI patrol-summary', () => {
       PATROL_STATUS: 'burst',
       RUN_COUNT: '81',
       PATROL_ACTION: 'issue',
+      STUCK_STATUS: 'stuck',
+      STUCK_RUN_COUNT: '3',
       GITHUB_STEP_SUMMARY: summaryPath,
     })
     expect(out.trim()).not.toContain('|')
@@ -728,6 +841,13 @@ describe('CLI patrol-summary', () => {
     expect(summary).toContain('## Startup Failure Patrol')
     expect(summary).toContain('| Status | burst |')
     expect(summary).toContain('| Runs in window | 81 |')
+    // both new table rows, in record order (burst window first,
+    // stuck window second, #4188)
+    expect(summary).toContain('| Stuck-queued status | stuck |')
+    expect(summary).toContain('| Runs stuck queued | 3 |')
+    expect(summary.indexOf('| Stuck-queued status |')).toBeGreaterThan(
+      summary.indexOf('| Runs in window |'),
+    )
     expect(summary).toContain('| Lookback (h) | 26 |')
     expect(summary).toContain('| Action | issue |')
     rmSync(dir, { recursive: true, force: true })
@@ -780,13 +900,54 @@ describe('buildPatrolSummaryRecord', () => {
       lookbackHours: 26,
       action: 'issue',
     })
+    // The stuck legs default to the literal unknown (#4188): a
+    // caller that binds no stuck env - a by-hand run, the workflow
+    // before its binding half lands - gets the previous record plus
+    // the two unknown legs, never clean/0.
     expect(record).toEqual({
       level: 'info',
       status: 'burst',
       run_count: '81',
+      stuck_status: 'unknown',
+      stuck_run_count: 'unknown',
       lookback_hours: 26,
       action: 'issue',
     })
+  })
+
+  it('carries a bound stuck window after the burst window, level error on stuck query_error', () => {
+    const record = buildPatrolSummaryRecord({
+      status: 'pass',
+      runCount: '0',
+      stuckStatus: 'query_error',
+      stuckRunCount: 'unknown',
+    })
+    expect(record.stuck_status).toBe('query_error')
+    expect(record.stuck_run_count).toBe('unknown')
+    expect(record.level).toBe('error')
+    // key order: burst window first, stuck window second, then the
+    // lookback/action tail (the table row order follows it)
+    expect(Object.keys(record)).toEqual([
+      'level',
+      'status',
+      'run_count',
+      'stuck_status',
+      'stuck_run_count',
+      'lookback_hours',
+      'action',
+    ])
+  })
+
+  it('a detected stuck window stays info level (the incident, not a patrol failure)', () => {
+    const record = buildPatrolSummaryRecord({
+      status: 'pass',
+      runCount: '0',
+      stuckStatus: 'stuck',
+      stuckRunCount: '35',
+    })
+    expect(record.level).toBe('info')
+    expect(record.stuck_status).toBe('stuck')
+    expect(record.stuck_run_count).toBe('35')
   })
 
   it('marks query_error records level error and keeps unknown textual', () => {

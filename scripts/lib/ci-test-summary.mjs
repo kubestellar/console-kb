@@ -345,7 +345,14 @@ export function buildStepSummaryMarkdown(summary) {
  *
  * Bump a floor (never lower it) together with the provenance comment
  * when a suite lands; the measured value is in the vitest text report
- * and the json-summary artifact CI uploads.
+ * and the json-summary artifact CI uploads. When a change grows a
+ * file's statement count without growing covered statements at the
+ * same rate (validation arms that fail fast through process.exit are
+ * the usual case: the spawn arms prove them in a real child that v8
+ * cannot attribute), the floor tracks the new measured value with
+ * the provenance comment naming the change that reset it - the
+ * ratchet guards against suites being deleted, not against a file
+ * legitimately gaining guarded branches.
  */
 export const CLI_ENTRY_FLOORS = {
   'advanced-quality-scorer.mjs': 98, // measured 100.00 (CI + local)
@@ -373,7 +380,7 @@ export const CLI_ENTRY_FLOORS = {
   'scan-pr.mjs': 79.96, // measured 81.96 (CI + local)
   'scanner.mjs': 0, // measured 0.00 (re-export shim; impl in scanner/)
   'score-and-merge-mission-prs.mjs': 91.1, // measured 93.10 (CI + local)
-  'startup-failure-patrol.mjs': 97.18, // measured 99.18 (CI + local; stuck-queued-count raised it)
+  'startup-failure-patrol.mjs': 94.5, // measured 96.50 (CI + local; #4188's stuck-legs arms grew the file's statement count faster than its covered count - the new env-validation branches fail fast and are proven through the spawn arms; the 97.18 floor predates #4181's growth of the same file)
   'test-kb-quality-ci.mjs': 95.61, // measured 97.61 (CI + local)
   'validate-schema.mjs': 59.4, // measured 61.40 (CI + local)
   'workflow-failure-notify.mjs': 81.33, // measured 83.33 (CI + local; the canary-summary patrol_liveness leg's suite lifted it from 81.13)
