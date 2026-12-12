@@ -254,17 +254,17 @@ One further class sits outside that alert's reach:
   is reserved for a self-heal sweep that clears every zombie it
   measured (none is wired here yet), and `unknown` means no stuck
   action was bound in that run's wiring - never `none`, the same
-  absent-measurement polarity the measurement legs carry. The script
-  half is landed (the record leg, the vocabulary validation, the
-  `Stuck arm action` summary row); the workflow half - the stuck
-  step's `stuck_action` output writes on each of its exit paths and
-  the summary step's `STUCK_ACTION` binding - is specced in
-  Prevention spec 8's update for a workflows-capable lane, and the
+  absent-measurement polarity the measurement legs carry. Both
+  halves have landed: the stuck step writes `stuck_action` to its
+  outputs on every non-error exit path and the summary step binds
+  `STUCK_ACTION` from them, so a run whose stuck arm filed or
+  commented records that filing, and a run whose stuck step was
+  skipped or died before publishing still records the honest
+  `stuck_action: "unknown"` - never a false `none`. The
   `SUMMARY_STEP_BINDS_STUCK_ACTION` recorded-state pin in
   `scripts/__tests__/stuck-queued-wiring-doc-drift.test.mjs` holds
-  both halves to the same change (the #25697 convention). Until it
-  lands, every record carries `stuck_action: "unknown"` - the honest
-  unmeasured word, never a false `none`.
+  the wiring to the record shape in both directions (the #25697
+  convention).
 
   The wiring-state drift pins in
   `scripts/__tests__/stuck-queued-wiring-doc-drift.test.mjs` hold this

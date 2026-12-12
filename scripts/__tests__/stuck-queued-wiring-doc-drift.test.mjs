@@ -236,15 +236,16 @@ describe('stuck-queued-count wiring doc drift', () => {
   // non-error exit path (none on the measured-clean branch,
   // comment/issue on the alarm branch's two filings, each before the
   // exit it follows), and the summary step must bind STUCK_ACTION
-  // from it. This lane's token cannot push workflow files, so the
-  // script half (the record leg, the vocabulary, the validation)
-  // lands first and this constant records that the workflow half is
-  // still open: false while no binding exists, flipped to true in the
-  // same change that lands the env line, failing both directions if
-  // either half drifts alone (the #25697 recorded-broken-state
-  // convention the stuck-legs pin above follows).
+  // from it. Both halves have landed: the script half carried the
+  // record leg, the vocabulary and the validation, and the
+  // workflows-capable lane landed the stuck step's three writes and
+  // the env line, flipping this constant to true in the same change
+  // (the #25697 recorded-broken-state convention the stuck-legs pin
+  // above follows). The pin now fails in both directions: dropping
+  // the env line, or flipping the constant back on a head that still
+  // carries it.
   it('records whether the summary step binds STUCK_ACTION, matching the workflow state', () => {
-    const SUMMARY_STEP_BINDS_STUCK_ACTION = false
+    const SUMMARY_STEP_BINDS_STUCK_ACTION = true
     const wf = readFileSync(join(WORKFLOWS_DIR, 'startup-failure-patrol.yml'), 'utf8')
     const steps = wf.split(/^ {6}- /m).slice(1)
     const summaryStep = steps.find((s) => /Write patrol outcome record/.test(s.split('\n')[0]))
@@ -273,14 +274,11 @@ describe('stuck-queued-count wiring doc drift', () => {
   // its non-error exit paths - none on the measured-clean branch,
   // comment/issue on the alarm branch's two filings, each BEFORE the
   // exit it follows so the output survives into steps.stuck.outputs
-  // (the exact way count=/status= are written). While the workflow
-  // half is unlanded this pin is armed as a pending requirement:
-  // SUMMARY_STEP_BINDS_STUCK_ACTION is false, no write exists, and
-  // the same workflows-capable change that lands the env line must
-  // land the three writes with it (then this pin holds them in place
-  // and fails if any one is dropped again).
+  // (the exact way count=/status= are written). Landed with the env
+  // line in the same workflows-capable change: this pin holds the
+  // three writes in place and fails if any one is dropped again.
   it('the stuck step writes stuck_action on every non-error exit path once the workflow half lands (issue #4197)', () => {
-    const SUMMARY_STEP_BINDS_STUCK_ACTION = false
+    const SUMMARY_STEP_BINDS_STUCK_ACTION = true
     const wf = readFileSync(join(WORKFLOWS_DIR, 'startup-failure-patrol.yml'), 'utf8')
     const steps = wf.split(/^ {6}- /m).slice(1)
     const stuckStep = steps.find((s) => /Check for stuck queued runs/.test(s.split('\n')[0]))

@@ -828,21 +828,20 @@ The stuck arm's *action* has its own leg beside its measurements
 names only the burst arm's filings (`PATROL_ACTION` is written by the
 burst steps alone), so a run whose stuck arm filed or commented on
 the stuck tracker would record `action: "none"` - a filing reads as
-an idle run in the one grep-able line. The script half is landed
-(`stuck_action` in the record with the closed vocabulary
+an idle run in the one grep-able line. Both halves have landed:
+`stuck_action` in the record with the closed vocabulary
 `none|issue|comment|cancel_clean|unknown`, vocabulary-validated env
-`STUCK_ACTION`, and the `Stuck arm action` summary row); `none` is a
-MEASURED clean window, `issue`/`comment` name the alarm branch's
-filing, `cancel_clean` is reserved for a self-heal sweep (none is
-wired here yet), and `unknown` - never `none` - is the
-absent-measurement default. The workflow half is specced here for a
-workflows-capable lane, two edits:
-
-First, in the stuck step (spec 13's step, which already carries
-`id: stuck` and publishes `count=`/`status=` before its alarm
-branch), add `stuck_action` writes on every non-error exit path,
-each BEFORE the exit it follows so the output survives into
-`steps.stuck.outputs`. On the measured-clean branch:
+`STUCK_ACTION`, and the `Stuck arm action` summary row (the script
+half); `none` is a MEASURED clean window, `issue`/`comment` name the
+alarm branch's filing, `cancel_clean` is reserved for a self-heal
+sweep (none is wired here yet), and `unknown` - never `none` - is
+the absent-measurement default. The workflow half, landed by a
+workflows-capable lane, is the step shapes below - the stuck step's
+(spec 13's step, which carries `id: stuck` and publishes
+`count=`/`status=` before its alarm branch) three `stuck_action`
+writes on its non-error exit paths, each BEFORE the exit it follows
+so the output survives into `steps.stuck.outputs`. On the
+measured-clean branch:
 
 ```yaml
           if [ "$COUNT" -eq 0 ]; then
@@ -884,12 +883,11 @@ bindings:
 
 A dead stuck query exits the step before any output, which is the
 correct not-measurement encoding - the leg keeps its `unknown`
-default. The same change that lands these two edits must flip
-`SUMMARY_STEP_BINDS_STUCK_ACTION` from `false` to `true` in
-`scripts/__tests__/stuck-queued-wiring-doc-drift.test.mjs` (the
-#25697 recorded-broken-state convention; the pin fails in both
-directions - a landing without the flip, or a flip without the
-binding).
+default. `SUMMARY_STEP_BINDS_STUCK_ACTION` sits at `true` in
+`scripts/__tests__/stuck-queued-wiring-doc-drift.test.mjs`, flipped
+in the same change that landed these edits (the #25697
+recorded-broken-state convention; the pin fails in both directions -
+a dropped binding or write, or a flip without them).
 
 Notes for the applier:
 
