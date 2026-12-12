@@ -207,38 +207,6 @@ jobs:
             echo "PATROL_ACTION=none" >> "$GITHUB_ENV"
           fi
 
-      - name: Write patrol outcome record
-        # Spec 8's outcome-record step, placed last with if: always()
-        # so it fires on every exit path. PATROL_STATUS keys on the
-        # list step's *outcome*, not its count: the count output alone
-        # cannot distinguish a clean window from a dead query, and
-        # keying on the count is exactly how a failed query reads as
-        # clean. The summary step exits 1 on query_error after
-        # emitting the record, so a dead query reds the job through
-        # this step even though the list step already red it.
-        if: always()
-        env:
-          REPOSITORY: ${{ github.repository }}
-          PATROL_STATUS: ${{ steps.list.outcome == 'success' && (steps.list.outputs.run_count == '0' && 'pass' || 'burst') || 'query_error' }}
-          RUN_COUNT: ${{ steps.list.outputs.run_count || 'unknown' }}
-          PATROL_ACTION: ${{ env.PATROL_ACTION || 'unknown' }}
-        run: node scripts/startup-failure-patrol.mjs patrol-summary
-
-      - name: Audit closed burst trackers
-        # Spec 9's close-audit step (#4106), applied verbatim from the
-        # runbook's Prevention section: the close-event observer for
-        # the tracker-state contract. Whatever closed a
-        # burst-tracking issue - keyword, association-sweep
-        # connection, or hand - the close is compliant only when the
-        # issue's own timeline carries the patrol's clean-window
-        # all-clear comment. Historical violations are reported
-        # (exit 0, warn-level record); only a failed query reds the
-        # job (a dead query must never read as a clean audit).
-        if: always() && steps.list.outcome == 'success'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REPOSITORY: ${{ github.repository }}
-        run: node scripts/check-burst-tracker-closes.mjs --audit "$REPOSITORY"
       - name: Check for stuck queued runs
         # Spec 13 (the run-that-never-starts class): a run that enters
         # `queued` and never starts has no conclusion, no jobs and no
@@ -253,11 +221,25 @@ jobs:
         # whether the count is zero or non-zero (the alarm branch
         # belongs to this step), 1 on a failed or unparsable query or
         # a malformed threshold, which reds the patrol job instead of
-        # reading as a clean window. The sed pipe reads the count
-        # line only (the mode also prints a `status=` line; a plain
-        # $(...) capture would carry both lines into the -eq guard
-        # and break it).
+        # reading as a clean window. The mode prints run_count= and
+        # status= back to back; the one-pass capture below reads both
+        # lines from a single invocation (a second invocation would
+        # re-query the Actions API and could disagree with the first)
+        # and the sed splits keep the two-line output out of the -eq
+        # guard.
+        #
+        # #4188's workflow half: this step sits BEFORE the "Write
+        # patrol outcome record" step (the record step is if: always()
+        # and reads steps.stuck.outputs, so the stuck step must have
+        # completed - succeeded, failed or skipped - first), carries
+        # id: stuck, and publishes count=/status= to $GITHUB_OUTPUT
+        # before any alarm branch so a detected or dead state still
+        # reaches the record. A dead query exits 1 inside the mode
+        # before any output under the step's set -euo pipefail, so
+        # both legs keep their safe unknown default (never clean) in
+        # the record.
         if: always() && steps.list.outcome == 'success'
+        id: stuck
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPOSITORY: ${{ github.repository }}
@@ -270,8 +252,14 @@ jobs:
           SEARCH_TITLE: "Workflow failure: run stuck in queued and never started"
         run: |
           set -euo pipefail
-          COUNT=$(node scripts/startup-failure-patrol.mjs stuck-queued-count | sed -n 's/^run_count=//p')
+          STUCK_OUT="$(node scripts/startup-failure-patrol.mjs stuck-queued-count)"
+          COUNT="$(printf '%s\n' "$STUCK_OUT" | sed -n 's/^run_count=//p')"
+          STUCK_ST="$(printf '%s\n' "$STUCK_OUT" | sed -n 's/^status=//p')"
           echo "Runs stuck queued older than the threshold: $COUNT"
+          {
+            echo "count=$COUNT"
+            echo "status=$STUCK_ST"
+          } >> "$GITHUB_OUTPUT"
           if [ "$COUNT" -eq 0 ]; then
             exit 0
           fi
@@ -293,3 +281,45 @@ jobs:
           fi
           exit 1
 
+      - name: Write patrol outcome record
+        # Spec 8's outcome-record step, placed last with if: always()
+        # so it fires on every exit path. PATROL_STATUS keys on the
+        # list step's *outcome*, not its count: the count output alone
+        # cannot distinguish a clean window from a dead query, and
+        # keying on the count is exactly how a failed query reads as
+        # clean. The summary step exits 1 on query_error after
+        # emitting the record, so a dead query reds the job through
+        # this step even though the list step already red it.
+        if: always()
+        env:
+          REPOSITORY: ${{ github.repository }}
+          PATROL_STATUS: ${{ steps.list.outcome == 'success' && (steps.list.outputs.run_count == '0' && 'pass' || 'burst') || 'query_error' }}
+          RUN_COUNT: ${{ steps.list.outputs.run_count || 'unknown' }}
+          PATROL_ACTION: ${{ env.PATROL_ACTION || 'unknown' }}
+          # The stuck-leg bindings (#4188's workflow half, the console
+          # #25737 landed shape): the stuck step publishes count=/status=
+          # to $GITHUB_OUTPUT before its alarm branch, so these read a
+          # measured verdict on every patrol run whose list step
+          # succeeded and fall back to the literal unknown - never a
+          # clean window - when the stuck step was skipped or wrote
+          # nothing (a dead query exits inside the mode before the
+          # outputs write, keeping both legs unknown).
+          STUCK_STATUS: ${{ steps.stuck.outputs.status || 'unknown' }}
+          STUCK_RUN_COUNT: ${{ steps.stuck.outputs.count || 'unknown' }}
+        run: node scripts/startup-failure-patrol.mjs patrol-summary
+
+      - name: Audit closed burst trackers
+        # Spec 9's close-audit step (#4106), applied verbatim from the
+        # runbook's Prevention section: the close-event observer for
+        # the tracker-state contract. Whatever closed a
+        # burst-tracking issue - keyword, association-sweep
+        # connection, or hand - the close is compliant only when the
+        # issue's own timeline carries the patrol's clean-window
+        # all-clear comment. Historical violations are reported
+        # (exit 0, warn-level record); only a failed query reds the
+        # job (a dead query must never read as a clean audit).
+        if: always() && steps.list.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+        run: node scripts/check-burst-tracker-closes.mjs --audit "$REPOSITORY"

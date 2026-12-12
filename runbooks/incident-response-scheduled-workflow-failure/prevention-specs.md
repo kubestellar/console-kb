@@ -779,7 +779,8 @@ commenting:
           fi
 ```
 
-Second, the outcome-record step, placed last in the job with
+Second, the outcome-record step, near-last in the job (after the
+stuck step whose outputs it reads, before the close-audit step) with
 `if: always()` so it fires on every exit path. `PATROL_STATUS` keys
 on the list step's *outcome*, not its count: the count output alone
 cannot distinguish a clean window from a dead query, and keying on
@@ -794,6 +795,32 @@ the count is exactly how a failed query reads as clean.
           RUN_COUNT: ${{ steps.list.outputs.run_count || 'unknown' }}
           PATROL_ACTION: ${{ env.PATROL_ACTION || 'unknown' }}
         run: node scripts/startup-failure-patrol.mjs patrol-summary
+```
+
+The record carries both windows a patrol run measures (issue #4188,
+the console #25737 landed shape): the burst legs (`status`,
+`run_count`) from the list step and the stuck legs (`stuck_status`,
+`stuck_run_count`) from the stuck step's outputs. The stuck legs sit
+between the burst legs and `lookback_hours` in the record and in the
+step-summary table, and read as the stuck window's own verdict:
+`stuck` is the detection (an incident marker, not a patrol failure -
+the same polarity a detected burst carries), `query_error` is a dead
+stuck query (raises the record's level to `error` and exits 1 so the
+`if: always()` summary step cannot wash the stuck step's red out),
+and the literal `unknown` means no stuck measurement was bound
+(never a clean window). The stuck-leg wiring has landed with the
+record: the stuck step (spec 13) sits before this step, publishes
+its verdict through `id: stuck` outputs, and the summary step's env
+map carries the two bindings below, so a run whose list step
+succeeded records a measured stuck verdict while a skipped or
+dead-before-publish stuck step still records `unknown`/`unknown` -
+the correct absent-measurement encoding:
+
+```yaml
+          # the two stuck-leg bindings reading the stuck step's
+          # published outputs (#4188's workflow half, landed)
+          STUCK_STATUS: ${{ steps.stuck.outputs.status || 'unknown' }}
+          STUCK_RUN_COUNT: ${{ steps.stuck.outputs.count || 'unknown' }}
 ```
 
 Notes for the applier:
@@ -1293,12 +1320,19 @@ REPOSITORY=kubestellar/console-kb CANARY_STATUS=pass RUN_COUNT=100 \
 ### Spec 13: `startup-failure-patrol.yml` stuck-queued step (the run-that-never-starts class)
 
 **Landed 2026-12-11** (the workflow-file half of #4181's script half,
-applied by a workflows-capable lane):
+applied by a workflows-capable lane; updated 2026-12-12 by #4188's
+workflow half):
 `.github/workflows/startup-failure-patrol.yml` carries the
-`Check for stuck queued runs` step after the close-audit step exactly
-as the spec's shape prescribes - the count read through the mode's
-`run_count=` line, the stable tracker title, dedup through the tested
-`select-tracker` mode, and the alarm branch's `exit 1`. The prose and
+`Check for stuck queued runs` step exactly as the spec's shape
+prescribes - the count read through the mode's `run_count=` line,
+the stable tracker title, dedup through the tested
+`select-tracker` mode, and the alarm branch's `exit 1` - with one
+#4188 change over the original landing: the step now sits before the
+"Write patrol outcome record" step (not after the close-audit step),
+carries `id: stuck`, and publishes its measured `count=`/`status=`
+to `$GITHUB_OUTPUT` before the alarm branch so the patrol's outcome
+record can carry the stuck window's verdict (spec 8's stuck legs).
+The prose and
 YAML that follow describe the pre-landing spec and are kept as the
 record of what this spec closed and why the step is shaped the way it
 is; the applier notes remain the triage guidance for a firing.
@@ -1335,8 +1369,11 @@ sibling precedent); this spec is this repository's mechanical apply
 sheet for the same step.
 
 One edit to `.github/workflows/startup-failure-patrol.yml`: a step
-after the "Audit closed burst trackers" step (the last step today),
-so the stuck check runs on every patrol regardless of what the burst
+after the "Audit closed burst trackers" step (the last step at
+spec-writing time; the #4188 workflow half later moved the step
+before the "Write patrol outcome record" step so the record can read
+its outputs - the banner above records the landed position), so the
+stuck check runs on every patrol regardless of what the burst
 window held:
 
 ```yaml
