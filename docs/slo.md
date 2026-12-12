@@ -739,15 +739,15 @@ stuck arm's filing has its own `stuck_action` leg from the closed
 vocabulary `none|issue|comment|cancel_clean|unknown` - `none` a
 MEASURED clean window, `issue`/`comment` the alarm branch's filing,
 `cancel_clean` reserved for a self-heal sweep, `unknown` an unbound
-action (never the measured did-nothing `none`). The script half is
-landed (the record leg, the vocabulary-validated `STUCK_ACTION` env,
-the `Stuck arm action` summary row); the workflow half - the stuck
-step's three `stuck_action` output writes and the summary step's
-`STUCK_ACTION` binding - is specced on Prevention spec 8's update
-for a workflows-capable lane, held by the
-`SUMMARY_STEP_BINDS_STUCK_ACTION` recorded-state pin so neither half
-can drift alone, and until it lands every record carries the honest
-`stuck_action: "unknown"`.
+action (never the measured did-nothing `none`). Both halves have
+landed: the script half carries the record leg, the
+vocabulary-validated `STUCK_ACTION` env and the `Stuck arm action`
+summary row, and the workflow's stuck step writes `stuck_action` to
+its outputs on every non-error exit path while the summary step
+binds `STUCK_ACTION` from them, so every patrol run whose stuck step
+ran carries the arm's measured action in the one grep-able record
+line (a skipped or dead-before-publish stuck step still records the
+honest `stuck_action: "unknown"`, never a false `none`).
 The by-hand form still works from any checkout between patrol runs:
 `REPOSITORY=kubestellar/console-kb node
 scripts/startup-failure-patrol.mjs stuck-queued-count`.
