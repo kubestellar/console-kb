@@ -50,6 +50,7 @@ jobs:
           persist-credentials: false
 
       - name: Check alert workflow ran in last 24h
+        id: alert
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPOSITORY: ${{ github.repository }}
@@ -66,6 +67,7 @@ jobs:
           COUNT=$(node scripts/workflow-failure-notify.mjs canary-run-count)
           COUNT=${COUNT#run_count=}
           echo "Alert workflow runs in the last 24h: $COUNT"
+          echo "run_count=$COUNT" >> "$GITHUB_OUTPUT"
           if [ "$COUNT" -gt 0 ]; then
             exit 0
           fi
@@ -99,6 +101,7 @@ jobs:
           exit 1
 
       - name: Check startup-failure patrol ran in last 24h
+        id: patrol-liveness
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPOSITORY: ${{ github.repository }}
@@ -123,6 +126,7 @@ jobs:
           COUNT=$(node scripts/workflow-failure-notify.mjs patrol-canary-run-count)
           COUNT=${COUNT#run_count=}
           echo "Patrol runs in the last 24h: $COUNT"
+          echo "run_count=$COUNT" >> "$GITHUB_OUTPUT"
           if [ "$COUNT" -gt 0 ]; then
             exit 0
           fi
@@ -153,3 +157,19 @@ jobs:
               --label "workflow-failure,kind/bug,lifecycle/frozen" --body "$BODY"
           fi
           exit 1
+
+      - name: Write canary outcome record
+        # The canary run's outcome record (the patrol's spec 8 shape,
+        # one workflow short): the canary is the alerting layer's own
+        # watchdog, so its run must leave a grep-able record on every
+        # exit path - a green window, a detected dead alert or patrol,
+        # and a dead query are indistinguishable from the job log
+        # alone without it.
+        if: always()
+        env:
+          REPOSITORY: ${{ github.repository }}
+          CANARY_STATUS: ${{ (steps.alert.outcome == 'success' || steps.patrol-liveness.outcome == 'success') && 'pass' || 'query_error' }}
+          RUN_COUNT: ${{ steps.alert.outputs.run_count || 'unknown' }}
+          PATROL_LIVENESS: ${{ steps.patrol-liveness.outcome || 'unknown' }}
+          CANARY_ACTION: ${{ env.CANARY_ACTION || 'unknown' }}
+        run: node scripts/workflow-failure-notify.mjs canary-summary
