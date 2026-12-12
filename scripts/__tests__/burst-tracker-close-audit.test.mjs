@@ -957,7 +957,12 @@ describe('helper layer in-process (ghBin stub through runCli)', () => {
     }
   })
 
-  it('refuses to audit a listing still full at the page cap (truncation polarity)', () => {
+  // The cap-walk test spawns LISTING_PAGE_CAP + 1 stub `gh` processes and
+  // each one parses the full ~480KB route table the stub embeds, so the
+  // test needs ~6s wall clock against the 5s default and flakes on any
+  // loaded runner (measured 5 of 6 runs over the limit locally on
+  // 2026-12-12; the walk's polarity, not its speed, is what this pins).
+  it('refuses to audit a listing still full at the page cap (truncation polarity)', { timeout: 30_000 }, () => {
     const dir = mkdtempSync(join(tmpdir(), 'burst-audit-cap-'))
     try {
       // Every listing page comes back full, so the walk reaches the
