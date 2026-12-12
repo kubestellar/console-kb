@@ -610,12 +610,13 @@ window files (or comments on) a liveness issue and reds the canary
 job. The runbook's Detection section (the manual history check)
 remains the fallback for triaging a firing.
 
-The canary's own run outcome is the remaining unwired half of the
-fourth blind spot's detection: the canary job's log carries only its
-two run-count echo lines, so a green window, a detected dead alert or
-patrol (the alarm branch files an issue and exits 1), and a dead
-query are indistinguishable from the log alone. The tested script
-half has landed: `scripts/workflow-failure-notify.mjs` gained the
+The canary's own run outcome is the fourth blind spot's remaining
+detection half, and both its halves have landed: the canary job's log
+carried only its two run-count echo lines, so a green window, a
+detected dead alert or patrol (the alarm branch files an issue and
+exits 1), and a dead query were indistinguishable from the log
+alone. The tested script half:
+`scripts/workflow-failure-notify.mjs` gained the
 `canary-summary` mode (one bounded `alert-canary-summary` record
 line - status, run_count, patrol_liveness, window_hours, action -
 keyed on `CANARY_STATUS`, never the count alone, with `run_count`
@@ -636,17 +637,17 @@ read as a measured-clean patrol window - validates its vocabulary
 (`success|failure|skipped|cancelled|unknown`) with a fail-fast exit
 before any emission, and keeps a detected patrol window (`failure`,
 the alarm that step filed) at info level and exit 0, the same
-polarity the record's own `stale` status carries. The workflow half -
-an `if: always()` step in `alert-canary.yml` invoking the mode with
-`PATROL_LIVENESS: ${{ steps.patrol-liveness.outcome || 'unknown' }}`
+polarity the record's own `stale` status carries. The workflow half
+- an `if: always()` step in `alert-canary.yml` invoking the mode
+with `PATROL_LIVENESS: ${{ steps.patrol-liveness.outcome || 'unknown' }}`
 among its env bindings, the same final-record shape
-`startup-failure-patrol.yml`'s summary step takes - is pending: no workflow step invokes `canary-summary` today (a
-`.github/workflows/` edit, outside this pushable half's reach until
-a lane with workflow-file write access or a maintainer applies it),
-and the unwired state is pinned in both directions by
+`startup-failure-patrol.yml`'s summary step takes - has landed too
+(runbook spec 12, applied by a workflows-capable lane): every canary
+run now leaves the record on every exit path, and the wired state is
+pinned in both directions by
 `scripts/__tests__/canary-summary-wiring-doc-drift.test.mjs` (the
 tap's `test_canary_summary_wiring_doc_drift.py` shape, its #901
-family). Until it lands, the by-hand form works from any checkout:
+family). The by-hand form still works from any checkout:
 `REPOSITORY=kubestellar/console-kb CANARY_STATUS=pass RUN_COUNT=<n>
 PATROL_LIVENESS=success
 node scripts/workflow-failure-notify.mjs canary-summary`.

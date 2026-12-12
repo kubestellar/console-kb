@@ -132,6 +132,37 @@ describe('canary-summary wiring doc drift', () => {
     expect(canary).toContain("steps.patrol-liveness.outcome || 'unknown'")
   })
 
+  it('the landed summary step derives CANARY_STATUS from the alert-liveness outcome plus count, the PATROL_STATUS shape', () => {
+    if (!wired) return // the wiring itself is what flips this arm on
+    const canary = readFileSync(join(WORKFLOWS_DIR, 'alert-canary.yml'), 'utf-8')
+    // The status derivation the runbook spec 12 records: outcome
+    // success is a pass, outcome failure with a published run_count
+    // of 0 is the stale window the alarm branch just filed (info
+    // level, exit 0 in the mode - the canary DETECTING its class),
+    // and outcome failure with no published count is a dead query.
+    // Keying on the outcome alone (the spec's earlier draft shape)
+    // maps the detected-stale window onto query_error, which the
+    // mode's own contract keeps distinct - this pin holds the
+    // derivation to the PATROL_STATUS shape the landed wiring takes.
+    expect(canary).toContain(
+      "steps.alert-liveness.outcome == 'success' && 'pass' || (steps.alert-liveness.outputs.run_count == '0' && 'stale' || 'query_error')",
+    )
+    // RUN_COUNT is the alert window's leg alone: it reads the
+    // alert-liveness step's published count, never the patrol
+    // step's - a patrol-window count is not the alert window's
+    // measurement, and falling through to it would dress an
+    // unmeasured alert window as measured.
+    expect(canary).toContain(
+      "RUN_COUNT: \${{ steps.alert-liveness.outputs.run_count || 'unknown' }}",
+    )
+    // Both liveness steps publish their counts before their -gt 0
+    // guards, so the record step's env reaches the measured number
+    // without a re-query.
+    expect(canary).toContain(
+      'echo "run_count=$COUNT" >> "$GITHUB_OUTPUT"',
+    )
+  })
+
   it('the grep-for-it diagnostic stays true while unwired: no workflow line names the record', () => {
     if (wired) return
     const names = readdirSync(WORKFLOWS_DIR)
