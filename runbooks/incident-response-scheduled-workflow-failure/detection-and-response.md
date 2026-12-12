@@ -237,9 +237,12 @@ One further class sits outside that alert's reach:
   detected burst carries; `query_error` is a dead stuck query and
   raises the record's level to `error`; and the literal `unknown`
   means no stuck measurement was bound in that run's wiring (never a
-  clean window). Until the workflow half of the record wiring lands
-  (issue #4188), every patrol run emits `unknown`/`unknown` here -
-  the correct absent-measurement encoding, but not the intended one.
+  clean window). The stuck step sits before the record step and
+  publishes its verdict through `id: stuck` outputs the record step
+  binds (`STUCK_STATUS`/`STUCK_RUN_COUNT`), so a run whose list step
+  succeeded carries a measured stuck verdict; a run where the stuck
+  step was skipped or its query died before publishing still records
+  `unknown`/`unknown` - the correct absent-measurement encoding.
 
   The wiring-state drift pins in
   `scripts/__tests__/stuck-queued-wiring-doc-drift.test.mjs` hold this

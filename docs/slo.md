@@ -722,10 +722,11 @@ a patrol run measures (the console #25737 landed shape, issue
 window's verdict - `stuck` a detection, `query_error` a dead stuck
 query at level `error`, the literal `unknown` an unbound measurement
 (never a clean window) - sitting between the burst legs and
-`lookback_hours`; the script half has landed, and the two env
-bindings that feed the legs from the stuck step's outputs wait on a
-workflows-capable lane (until then every record reads
-`unknown`/`unknown` here, the correct absent-measurement encoding).
+`lookback_hours`. Both halves have landed: the stuck step (with its
+`id: stuck` outputs capture) sits before the record step and the
+record step's env binds `STUCK_STATUS`/`STUCK_RUN_COUNT` from those
+outputs, so every patrol run whose list step succeeded carries a
+measured stuck verdict in the one grep-able record line.
 The wired state is pinned in both
 directions by `scripts/__tests__/stuck-queued-wiring-doc-drift.test.mjs`.
 The by-hand form still works from any checkout between patrol runs:

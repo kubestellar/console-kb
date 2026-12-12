@@ -193,14 +193,16 @@ describe('stuck-queued-count wiring doc drift', () => {
   // #25697/#25736 pin convention): the patrol workflow's "Write patrol
   // outcome record" step must read STUCK_STATUS/STUCK_RUN_COUNT from
   // the stuck step's outputs once the stuck step moves before it and
-  // publishes them. This PR lands the script half only - the record
-  // carries unknown/unknown until a workflows-capable lane lands the
-  // step move, the id: stuck outputs capture and the two env lines -
-  // so the constant below records the current false state; that lane
-  // MUST flip it to true in the same change that lands the env lines,
-  // exactly as the console sibling's pin did.
+  // publishes them. Both halves have landed: the script half carried
+  // the record's stuck legs, and the workflows lane landed the step
+  // move (the stuck step now sits before the record step), the
+  // id: stuck outputs capture and the two env lines, flipping this
+  // constant to true in the same change - exactly as the console
+  // sibling's pin did. The pin now fails in both directions: dropping
+  // either env line, or flipping the constant back on a head that
+  // still carries them.
   it('records whether the summary step binds the stuck legs, matching the workflow state', () => {
-    const SUMMARY_STEP_BINDS_STUCK_LEGS = false
+    const SUMMARY_STEP_BINDS_STUCK_LEGS = true
     const wf = readFileSync(join(WORKFLOWS_DIR, 'startup-failure-patrol.yml'), 'utf8')
     // walk the workflow's steps the way the engine does: split on the
     // step bullet at 6-space indent
