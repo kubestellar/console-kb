@@ -102,10 +102,19 @@
  *                     nothing can interpret.
  *   STUCK_RUN_COUNT - patrol-summary only: the stuck window's
  *                     run_count output, or the literal "unknown"
- *                     after a failed query. Must agree with
- *                     STUCK_STATUS (0 pairs with clean, a positive
- *                     integer with stuck, "unknown" with
- *                     query_error); a disagreeing pair exits 1.
+ *                     after a failed query or for an unmeasured
+ *                     window. Must agree with STUCK_STATUS (0 pairs
+ *                     with clean, a digit-only positive integer with
+ *                     stuck - a fractional or negative value is a
+ *                     broken capture, not a measurement, since
+ *                     queryRunCount emits digit-only counts - and
+ *                     "unknown" with query_error and with the
+ *                     unbound/unmeasured "unknown" status); a
+ *                     disagreeing pair exits 1, including an
+ *                     unknown status riding a numeric count - a
+ *                     pair the stuck step itself can never produce,
+ *                     since a successful query prints clean|stuck
+ *                     and a dead query exits before any output.
  *   STUCK_THRESHOLD_HOURS - stuck-queued-count only: how old a run
  *                     still in `queued` must be before it counts as
  *                     stuck (default 6; this repository's queue
@@ -127,7 +136,9 @@
  * bound STUCK_STATUS of "query_error" returns 1 (the summary step
  * runs if: always() and must not wash the stuck step's own red out)
  * while "stuck" is the detected state and returns 0 (the alarm exit
- * belongs to the stuck step that filed the tracker);
+ * belongs to the stuck step that filed the tracker). A STUCK pair
+ * that disagrees (either direction, including the unknown/numeric
+ * mix) exits 1 before any emission;
  * stuck-queued-count 0 on a successful query whether the
  * count is zero or non-zero (a non-zero count is the detected state,
  * the alarm branch is the caller's) and 1 on a failed or unparsable
@@ -433,7 +444,25 @@ export function main(mode, env = process.env, stdout = process.stdout) {
       // nothing can interpret.
       const stuckStatus = env.STUCK_STATUS === undefined || env.STUCK_STATUS === '' ? 'unknown' : env.STUCK_STATUS
       const stuckRunCount = env.STUCK_RUN_COUNT === undefined || env.STUCK_RUN_COUNT === '' ? 'unknown' : env.STUCK_RUN_COUNT
-      if (stuckStatus !== 'unknown') {
+      if (stuckStatus === 'unknown') {
+        // The unmeasured window: only the fallback pair unknown/unknown
+        // reads as an absent measurement (the workflow binding's own
+        // `|| 'unknown'` arms, when the stuck step was skipped or its
+        // query died before publishing). An unknown status riding a
+        // count is the one pair the mode itself can never produce - a
+        // successful stuck query prints status=clean|stuck and a dead
+        // query exits before any output - so it is a broken binding,
+        // and the count cross-check below must not be skipped for it:
+        // a record mixing an unmeasured status with a numeric count is
+        // a mixed verdict a log pipeline can misread as a stuck count
+        // (the header contract's "a disagreeing pair exits 1").
+        if (stuckRunCount !== 'unknown') {
+          process.stderr.write(
+            `startup-failure-patrol.mjs: STUCK_RUN_COUNT '${stuckRunCount}' does not match STUCK_STATUS 'unknown' (expected unknown)\n`,
+          )
+          process.exit(1)
+        }
+      } else {
         const normalizedStuck = stuckQueuedStatus(stuckStatus === 'clean' ? 0 : stuckStatus === 'stuck' ? 1 : 'unknown')
         if (normalizedStuck !== stuckStatus) {
           process.stderr.write(
@@ -444,9 +473,15 @@ export function main(mode, env = process.env, stdout = process.stdout) {
         // A bound status carries a count bound to the same vocabulary:
         // clean pairs with 0, stuck with a positive integer, and
         // query_error with the literal unknown - anything else is a
-        // broken binding, not a measurement.
+        // broken binding, not a measurement. The digit-only shape is
+        // what queryRunCount emits (a fractional or negative value is
+        // a broken capture, not a measurement the stuck window made),
+        // so the stuck arm checks it directly instead of delegating to
+        // runCountStatus, which accepts any positive finite number
+        // while the diagnostic here promises an integer.
         const normalizedCount = stuckQueuedStatus(stuckRunCount)
-        if (normalizedCount !== stuckStatus) {
+        const stuckCountIsInteger = /^\d+$/.test(stuckRunCount)
+        if (normalizedCount !== stuckStatus || (stuckStatus === 'stuck' && !stuckCountIsInteger)) {
           process.stderr.write(
             `startup-failure-patrol.mjs: STUCK_RUN_COUNT '${stuckRunCount}' does not match STUCK_STATUS '${stuckStatus}' (expected ${stuckStatus === 'clean' ? '0' : stuckStatus === 'stuck' ? 'a positive integer' : 'unknown'})\n`,
           )

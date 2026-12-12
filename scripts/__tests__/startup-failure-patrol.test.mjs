@@ -808,6 +808,87 @@ describe('CLI patrol-summary', () => {
     expect(result.stderr).toContain("STUCK_RUN_COUNT '7' does not match STUCK_STATUS 'clean'")
   })
 
+  it('an unknown STUCK_STATUS riding a numeric STUCK_RUN_COUNT is rejected', () => {
+    // The one pair the mode itself can never produce: a successful
+    // stuck query prints status=clean|stuck, a dead query exits before
+    // any output. unknown/3 is a broken binding, not a measurement,
+    // and must fail fast like every other disagreeing pair - the CLI
+    // header contract says so ("a disagreeing pair exits 1"), and a
+    // record carrying an unmeasured status plus a numeric count is a
+    // mixed verdict a log pipeline can misread as a stuck count.
+    const result = spawnSync(process.execPath, [CLI, 'patrol-summary'], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        REPOSITORY: 'kubestellar/console-kb',
+        PATROL_STATUS: 'pass',
+        RUN_COUNT: '0',
+        STUCK_STATUS: 'unknown',
+        STUCK_RUN_COUNT: '3',
+      },
+    })
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain("STUCK_RUN_COUNT '3' does not match STUCK_STATUS 'unknown' (expected unknown)")
+    // fail-fast before any emission
+    expect(result.stdout || '').not.toContain('startup-failure-patrol-summary')
+  })
+
+  it('a numeric STUCK_RUN_COUNT with no STUCK_STATUS bound is rejected', () => {
+    // The same broken binding through the absent arm: only the
+    // fallback pair unknown/unknown (or no bindings at all) reads as
+    // an unmeasured window, never a half-measured one.
+    const result = spawnSync(process.execPath, [CLI, 'patrol-summary'], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        REPOSITORY: 'kubestellar/console-kb',
+        PATROL_STATUS: 'pass',
+        RUN_COUNT: '0',
+        STUCK_RUN_COUNT: '3',
+      },
+    })
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain("STUCK_RUN_COUNT '3' does not match STUCK_STATUS 'unknown' (expected unknown)")
+    expect(result.stdout || '').not.toContain('startup-failure-patrol-summary')
+  })
+
+  it('an unknown STUCK_STATUS with the unknown STUCK_RUN_COUNT still records the absent measurement', () => {
+    // The workflow binding's own fallback pair (`steps.stuck.outputs.
+    // status || 'unknown'` / `... || 'unknown'` when the stuck step
+    // was skipped or died before publishing): the same absent
+    // measurement as leaving both unbound, never an error, never
+    // clean.
+    const out = run(['patrol-summary'], {
+      REPOSITORY: 'kubestellar/console-kb',
+      PATROL_STATUS: 'pass',
+      RUN_COUNT: '0',
+      STUCK_STATUS: 'unknown',
+      STUCK_RUN_COUNT: 'unknown',
+    })
+    expect(out).toContain('"stuck_status":"unknown"')
+    expect(out).toContain('"stuck_run_count":"unknown"')
+  })
+
+  it('a fractional STUCK_RUN_COUNT is rejected under a stuck status', () => {
+    // queryRunCount only ever emits digit-only counts, so a bound
+    // 1.5 is a broken capture; the diagnostic itself says "a
+    // positive integer" and the guard must mean it.
+    const result = spawnSync(process.execPath, [CLI, 'patrol-summary'], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        REPOSITORY: 'kubestellar/console-kb',
+        PATROL_STATUS: 'pass',
+        RUN_COUNT: '0',
+        STUCK_STATUS: 'stuck',
+        STUCK_RUN_COUNT: '1.5',
+      },
+    })
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain("STUCK_RUN_COUNT '1.5' does not match STUCK_STATUS 'stuck' (expected a positive integer)")
+    expect(result.stdout || '').not.toContain('startup-failure-patrol-summary')
+  })
+
   it('exits 1 on a stuck query_error AFTER emitting the record', () => {
     // The summary step runs if: always(), so it is the step that can
     // wash the stuck step's own red out; the exit must not let it.

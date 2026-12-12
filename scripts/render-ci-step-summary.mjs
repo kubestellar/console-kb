@@ -235,12 +235,20 @@ export const KNOWN_EVENTS = {
     // apart (the generation-run-summary convention).
     fields: PATROL_SUMMARY_ROWS,
     // `burst` is the patrol detecting its class - the incident the
-    // tracker issue carries, not a patrol failure; `query_error` is
-    // the patrol's own query failing and must never read as the clean
-    // `pass` window (run_count is the literal "unknown" there).
+    // tracker issue carries, not a patrol failure; `query_error` in
+    // EITHER window (burst `status` or `stuck_status`) is a patrol
+    // query failing and must never read as the clean `pass` window
+    // (that window's count is the literal "unknown" there). The stuck
+    // leg is keyed directly, not through the record's `level`, so the
+    // verdict names which window died - and a stuck `query_error`
+    // riding a passing burst window no longer renders "✅ pass" while
+    // the record's own level is error and the patrol-summary CLI
+    // exited 1 on the same input (the #4189 review finding).
     result: s =>
       (s.status === 'query_error' ? '❌ query_error'
+        : s.stuck_status === 'query_error' ? '❌ stuck query_error'
         : s.status === 'burst' ? '🚨 burst'
+        : s.stuck_status === 'stuck' ? '🚨 stuck'
         : '✅ pass'),
   },
   'issue-labels-summary': {

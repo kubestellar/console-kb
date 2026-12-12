@@ -210,21 +210,33 @@ describe('stuck-queued-count wiring doc drift', () => {
     const summaryStep = steps.find((s) => /Write patrol outcome record/.test(s.split('\n')[0]))
     expect(summaryStep, 'the patrol workflow has a summary step').toBeDefined()
     const envHeader = /\n {8}env:\n/.exec(summaryStep)
-    let binds = false
+    // Both legs tracked independently: a single surviving line must
+    // NOT satisfy the pin. The precise silent-degradation case this
+    // pin exists to catch is a workflow edit dropping exactly one
+    // binding - a dropped STUCK_STATUS line leaves the record falling
+    // back to stuck_status=unknown while stuck_run_count still
+    // carries the measurement, a mixed verdict the record's polarity
+    // rules cannot express - so a first-match break (the pin's earlier
+    // shape) let the one-line drop pass that the both-directions
+    // comment below already claimed the pin caught.
+    let bindsStatus = false
+    let bindsCount = false
     if (envHeader !== null) {
       const envLines = summaryStep.slice(envHeader.index + envHeader[0].length).split('\n')
       for (const line of envLines) {
         if (line.trim() === '') continue
         const indent = line.length - line.trimStart().length
         if (indent <= 8) break
-        if (/^ {10}STUCK_(STATUS|RUN_COUNT):/.test(line)) { binds = true; break }
+        if (/^ {10}STUCK_STATUS:/.test(line)) bindsStatus = true
+        if (/^ {10}STUCK_RUN_COUNT:/.test(line)) bindsCount = true
       }
     }
+    const binds = bindsStatus && bindsCount
     expect(binds).toBe(
       SUMMARY_STEP_BINDS_STUCK_LEGS,
       binds
         ? 'the summary step binds the stuck legs as the constant expects: if this fails, SUMMARY_STEP_BINDS_STUCK_LEGS was flipped to true on a head that still carries the env lines - restore the constant to the recorded state or land the env lines with it'
-        : 'the summary step does not yet bind STUCK_STATUS/STUCK_RUN_COUNT (the stuck-legs record PR left the workflow half to a workflows-capable lane): when that lane lands the two env lines, it must flip SUMMARY_STEP_BINDS_STUCK_LEGS to true in the same change',
+        : 'the summary step does not yet bind both STUCK_STATUS and STUCK_RUN_COUNT (the stuck-legs record PR left the workflow half to a workflows-capable lane): when that lane lands the two env lines, it must flip SUMMARY_STEP_BINDS_STUCK_LEGS to true in the same change - and a head that carries only ONE of the two lines is the silent-degradation drop this pin fails on',
     )
   })
 })
