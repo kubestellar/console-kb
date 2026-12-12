@@ -376,7 +376,7 @@ export const CLI_ENTRY_FLOORS = {
   'startup-failure-patrol.mjs': 96.55, // measured 98.55 (CI + local)
   'test-kb-quality-ci.mjs': 95.61, // measured 97.61 (CI + local)
   'validate-schema.mjs': 59.4, // measured 61.40 (CI + local)
-  'workflow-failure-notify.mjs': 79.13, // measured 81.13 (CI + local)
+  'workflow-failure-notify.mjs': 81.33, // measured 83.33 (CI + local; the canary-summary patrol_liveness leg's suite lifted it from 81.13)
 };
 
 /**

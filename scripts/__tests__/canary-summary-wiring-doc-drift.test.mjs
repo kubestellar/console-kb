@@ -120,6 +120,18 @@ describe('canary-summary wiring doc drift', () => {
     expect(entry).toContain('alert-canary-summary')
   })
 
+  it('once the workflow half lands, alert-canary.yml binds PATROL_LIVENESS from the patrol-liveness step', () => {
+    if (!wired) return // the unwired arm above owns the pending state
+    const canary = readFileSync(join(WORKFLOWS_DIR, 'alert-canary.yml'), 'utf-8')
+    // The leg's binding: the patrol-liveness step's outcome, with the
+    // absent-measurement default (the tap #978 workflow-half shape).
+    // A landed summary step that omits the binding makes every record
+    // read patrol_liveness: unknown - visible, but a dead hand-off
+    // the docs' wired wording would hide.
+    expect(canary).toContain('PATROL_LIVENESS:')
+    expect(canary).toContain("steps.patrol-liveness.outcome || 'unknown'")
+  })
+
   it('the grep-for-it diagnostic stays true while unwired: no workflow line names the record', () => {
     if (wired) return
     const names = readdirSync(WORKFLOWS_DIR)
@@ -127,6 +139,38 @@ describe('canary-summary wiring doc drift', () => {
       .map((name) => readFileSync(join(WORKFLOWS_DIR, name), 'utf-8'))
     for (const body of names) {
       expect(body).not.toContain('alert-canary-summary')
+    }
+  })
+
+  it('the record carries the patrol_liveness leg the docs describe, with the unknown-never-success default', () => {
+    // The second-detector-window pin (the tap #978 shape): the slo.md
+    // entry and runbook spec 12 describe a record whose patrol_liveness
+    // leg defaults to the literal "unknown" and validates its
+    // vocabulary, so the record shape the docs claim must exist in
+    // both the lib builder and the CLI's emission - a doc claim with
+    // no record behind it is the citation-rot class this suite
+    // exists for.
+    const lib = readFileSync(
+      join(REPO_ROOT, 'scripts', 'lib', 'alert-canary.mjs'),
+      'utf-8',
+    )
+    expect(script).toContain('patrolLiveness')
+    expect(script).toContain('PATROL_LIVENESS')
+    expect(script).toContain('patrol_liveness: record.patrol_liveness')
+    expect(lib).toContain("patrolLiveness = 'unknown'")
+    // The docs keep claiming the leg and its polarity, anchored to
+    // this entry's own slice (the #4096 collision class).
+    expect(entry).toContain('patrol_liveness')
+    expect(entry).toMatch(/literal `unknown`[^.]*never `success`/)
+  })
+
+  it('while the workflow half is unwired, no workflow line binds PATROL_LIVENESS (the leg reads unknown on every run)', () => {
+    if (wired) return // the flip arm: once wired, the binding must exist
+    const names = readdirSync(WORKFLOWS_DIR)
+      .filter((name) => name.endsWith('.yml') || name.endsWith('.yaml'))
+      .map((name) => readFileSync(join(WORKFLOWS_DIR, name), 'utf-8'))
+    for (const body of names) {
+      expect(body).not.toContain('PATROL_LIVENESS')
     }
   })
 })

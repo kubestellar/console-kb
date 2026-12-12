@@ -40,7 +40,14 @@
  *   7. a custom WINDOW_HOURS and CANARY_ACTION are carried through;
  *   8. the $GITHUB_STEP_SUMMARY table is appended when that variable
  *      is set (the shared appendStepSummaryTable helper);
- *   9. the unknown-mode message names canary-summary.
+ *   9. the unknown-mode message names canary-summary;
+ *  10. the patrol_liveness leg (the SECOND detector window a canary
+ *      run measures, the tap #978 shape) defaults to the literal
+ *      "unknown" - never "success" - when PATROL_LIVENESS is unbound,
+ *      carries a measured step outcome through when bound, keeps a
+ *      detected patrol window at info level and exit 0 (the alarm
+ *      belongs to the step that filed it), and fails fast with exit 1
+ *      and nothing emitted on an out-of-vocabulary value.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdtempSync, readFileSync } from 'node:fs'
@@ -92,9 +99,66 @@ describe('workflow-failure-notify.mjs main() — canary-summary', () => {
       level: 'info',
       status: 'pass',
       run_count: '100',
+      // The patrol_liveness leg's absent-measurement default (tap
+      // #978's polarity): unbound reads as the literal "unknown",
+      // never "success" - an absent measurement must not read as a
+      // measured-clean patrol window.
+      patrol_liveness: 'unknown',
       window_hours: 24,
       action: 'unknown',
     })
+  })
+
+  it('carries a measured PATROL_LIVENESS outcome into the record', async () => {
+    // The dead hand-off regression (the tap #978 class): before the
+    // leg existed, PATROL_LIVENESS could be bound and the record
+    // ignored it - a reader could not tell whether the patrol-
+    // liveness step ran, passed, failed or was skipped.
+    const { main } = await loadModule()
+    const result = main('canary-summary', {
+      ...SUMMARY_ENV,
+      PATROL_LIVENESS: 'success',
+    })
+    expect(result).toBe(0)
+    const record = JSON.parse(recordLine(writeSpy))
+    expect(record.patrol_liveness).toBe('success')
+  })
+
+  it('keeps a detected patrol window at info level and exit 0: the alarm belongs to the step that filed it', async () => {
+    // A "failure" outcome is the patrol-liveness step DETECTING its
+    // class (it files its tracker and exits 1 itself); the record
+    // must carry it visibly without adding its own exit-1 arm - the
+    // same distinction the record's own "stale" status carries for
+    // the alert window.
+    const { main } = await loadModule()
+    const result = main('canary-summary', {
+      ...SUMMARY_ENV,
+      PATROL_LIVENESS: 'failure',
+    })
+    expect(result).toBe(0)
+    expect(exitSpy).not.toHaveBeenCalled()
+    const record = JSON.parse(recordLine(writeSpy))
+    expect(record.level).toBe('info')
+    expect(record.patrol_liveness).toBe('failure')
+  })
+
+  it('fails fast on an out-of-vocabulary PATROL_LIVENESS value, nothing emitted', async () => {
+    // A mis-bound env var must not ride the record as though it were
+    // measured: the guard fires BEFORE the emission, the same
+    // fail-fast contract the required-env and WINDOW_HOURS guards
+    // carry (a partial record is worse than none - it reads as a run
+    // that happened).
+    const { main } = await loadModule()
+    exitSpy.mockImplementation((code) => {
+      throw new Error(`__PROCESS_EXIT_${code}__`)
+    })
+    expect(() =>
+      main('canary-summary', { ...SUMMARY_ENV, PATROL_LIVENESS: 'pass' }),
+    ).toThrow('__PROCESS_EXIT_1__')
+    expect(stderrSpy).toHaveBeenCalledWith(
+      expect.stringContaining("PATROL_LIVENESS 'pass' is not in the step-outcome vocabulary"),
+    )
+    expect(recordLine(writeSpy)).toBeUndefined()
   })
 
   it('emits the stale record at info level and stays exit 0: the detected state, not a canary failure', async () => {
@@ -207,6 +271,7 @@ describe('workflow-failure-notify.mjs main() — canary-summary', () => {
     expect(appended).toContain('## Alert Workflow Canary')
     expect(appended).toContain('| Status | pass |')
     expect(appended).toContain('| Runs in window | 100 |')
+    expect(appended).toContain('| Patrol liveness | unknown |')
     expect(appended).toContain('| Window (h) | 24 |')
     expect(appended).toContain('| Action | unknown |')
   })

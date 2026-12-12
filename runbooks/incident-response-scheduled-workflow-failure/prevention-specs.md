@@ -1190,18 +1190,19 @@ the inline jq shape anymore.
 mode of `scripts/workflow-failure-notify.mjs` emits the canary run's
 bounded outcome record (the spec 8 "Write patrol outcome record"
 shape applied one workflow short): one `alert-canary-summary` JSON
-line - status (`pass`/`stale`/`query_error`), run_count, window_hours,
-action - keyed on `CANARY_STATUS`, never the count alone, with
-`run_count` carrying the literal `unknown` after a failed query so
-the record can never read as a clean zero. Exit 0 on `pass` and
-`stale` (a stale window is the canary DETECTING its class - the alarm
-branch belongs to the workflow's issue/comment steps, the same
-distinction `patrol-summary` draws for `burst`), 1 on `query_error`
-or any other value, the record emitted first. The pure record builder
-and table rows live in `scripts/lib/alert-canary.mjs`
-(`buildCanarySummaryRecord` / `CANARY_SUMMARY_ROWS`), the event is
-registered in `render-ci-step-summary.mjs`'s `KNOWN_EVENTS`, and the
-coverage is in-process
+line - status (`pass`/`stale`/`query_error`), run_count,
+patrol_liveness, window_hours, action - keyed on `CANARY_STATUS`,
+never the count alone, with `run_count` carrying the literal
+`unknown` after a failed query so the record can never read as a
+clean zero. Exit 0 on `pass` and `stale` (a stale window is the canary
+DETECTING its class - the alarm branch belongs to the workflow's
+issue/comment steps, the same distinction `patrol-summary` draws for
+`burst`), 1 on `query_error` or any other value, the record emitted
+first. The pure record builder and table rows live in
+`scripts/lib/alert-canary.mjs` (`buildCanarySummaryRecord` /
+`CANARY_SUMMARY_ROWS`), the event is registered in
+`render-ci-step-summary.mjs`'s `KNOWN_EVENTS`, and the coverage is
+in-process
 (`scripts/__tests__/workflow-failure-notify-canary-summary-main.test.mjs`,
 per the CLI entry coverage floor) plus the lib suite
 (`scripts/__tests__/alert-canary.test.mjs`). The unwired state is
@@ -1209,6 +1210,20 @@ pinned in both directions by
 `scripts/__tests__/canary-summary-wiring-doc-drift.test.mjs` (the
 homebrew-tap `test_canary_summary_wiring_doc_drift.py` shape, its
 #901 family).
+
+The record's `patrol_liveness` leg (the homebrew-tap #978 shape)
+carries the canary's SECOND detector window: one canary run measures
+both the alert workflow's liveness (the `status`/`run_count` legs)
+and the patrol's (spec 10's step), and a record that describes only
+the first makes a detected patrol window read as a clean canary in
+the one grep-able line. The leg is optional env `PATROL_LIVENESS`
+(the patrol-liveness step's outcome), defaults to the literal
+`unknown` - never `success`, so an unbound leg cannot read as a
+measured-clean window - validates its vocabulary
+(`success|failure|skipped|cancelled|unknown`) with a fail-fast exit
+before any emission, and keeps a detected patrol window (`failure`)
+at info level and exit 0: that step files its own alarm, the same
+polarity the record's own `stale` status carries.
 
 Why the step is owed: the canary is the alerting layer's own
 watchdog, and its job log today carries only the two run-count echo
@@ -1235,6 +1250,7 @@ summary step takes):
           REPOSITORY: ${{ github.repository }}
           CANARY_STATUS: ${{ (steps.alert.outcome == 'success' || steps.patrol.outcome == 'success') && 'pass' || 'query_error' }}
           RUN_COUNT: ${{ env.CANARY_RUN_COUNT || 'unknown' }}
+          PATROL_LIVENESS: ${{ steps.patrol-liveness.outcome || 'unknown' }}
           CANARY_ACTION: ${{ env.CANARY_ACTION || 'unknown' }}
         run: node scripts/workflow-failure-notify.mjs canary-summary
 ```
@@ -1244,7 +1260,11 @@ output wiring are the applying lane's mechanical details: derive
 `CANARY_STATUS` from each liveness step's outcome the same way the
 patrol's summary step derives `PATROL_STATUS` from the list step's
 outcome, and keep the count steps' `run_count=<N>` outputs reachable
-to the record step's env. A `stale` window - the canary's alarm
+to the record step's env. The `PATROL_LIVENESS` binding above
+requires the patrol-liveness step to carry `id: patrol-liveness` -
+the spec 10 step - and its `|| 'unknown'` default is the
+absent-measurement polarity: a measured `skipped` is an outcome, an
+absent binding is not. A `stale` window - the canary's alarm
 condition - keeps exit 0 here; the alarm branch's issue/comment steps
 are what act on it.)
 
@@ -1252,5 +1272,6 @@ Until the step lands, the by-hand form works from any checkout:
 
 ```sh
 REPOSITORY=kubestellar/console-kb CANARY_STATUS=pass RUN_COUNT=100 \
+  PATROL_LIVENESS=success \
   node scripts/workflow-failure-notify.mjs canary-summary
 ```

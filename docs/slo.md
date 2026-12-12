@@ -617,27 +617,38 @@ patrol (the alarm branch files an issue and exits 1), and a dead
 query are indistinguishable from the log alone. The tested script
 half has landed: `scripts/workflow-failure-notify.mjs` gained the
 `canary-summary` mode (one bounded `alert-canary-summary` record
-line - status, run_count, window_hours, action - keyed on
-`CANARY_STATUS`, never the count alone, with `run_count` carrying the
-literal `unknown` after a failed query so the record can never read
-as a clean zero; exit 0 on `pass` and `stale` - a stale window is the
-canary detecting its class - and 1 on `query_error` after emitting,
-the `patrol-summary` contract), with the pure record builder in
-`scripts/lib/alert-canary.mjs`, coverage in
+line - status, run_count, patrol_liveness, window_hours, action -
+keyed on `CANARY_STATUS`, never the count alone, with `run_count`
+carrying the literal `unknown` after a failed query so the record can
+never read as a clean zero; exit 0 on `pass` and `stale` - a stale
+window is the canary detecting its class - and 1 on `query_error`
+after emitting, the `patrol-summary` contract), with the pure record
+builder in `scripts/lib/alert-canary.mjs`, coverage in
 `scripts/__tests__/workflow-failure-notify-canary-summary-main.test.mjs`
 (in-process, per the CLI entry coverage floor) and
 `scripts/__tests__/alert-canary.test.mjs`, and the record registered
-in `render-ci-step-summary.mjs`'s `KNOWN_EVENTS`. The workflow half -
-an `if: always()` step in `alert-canary.yml` invoking the mode, the
-same final-record shape `startup-failure-patrol.yml`'s summary step
-takes - is pending: no workflow step invokes `canary-summary` today
-(a `.github/workflows/` edit, outside this pushable half's reach
-until a lane with workflow-file write access or a maintainer applies
-it), and the unwired state is pinned in both directions by
+in `render-ci-step-summary.mjs`'s `KNOWN_EVENTS`. The record also
+carries the canary's SECOND detector window (the patrol-liveness
+step's outcome, a `patrol_liveness` leg in the homebrew-tap #978
+shape): the leg is optional env `PATROL_LIVENESS`, defaults to the
+literal `unknown` - never `success`, so an absent measurement cannot
+read as a measured-clean patrol window - validates its vocabulary
+(`success|failure|skipped|cancelled|unknown`) with a fail-fast exit
+before any emission, and keeps a detected patrol window (`failure`,
+the alarm that step filed) at info level and exit 0, the same
+polarity the record's own `stale` status carries. The workflow half -
+an `if: always()` step in `alert-canary.yml` invoking the mode with
+`PATROL_LIVENESS: ${{ steps.patrol-liveness.outcome || 'unknown' }}`
+among its env bindings, the same final-record shape
+`startup-failure-patrol.yml`'s summary step takes - is pending: no workflow step invokes `canary-summary` today (a
+`.github/workflows/` edit, outside this pushable half's reach until
+a lane with workflow-file write access or a maintainer applies it),
+and the unwired state is pinned in both directions by
 `scripts/__tests__/canary-summary-wiring-doc-drift.test.mjs` (the
 tap's `test_canary_summary_wiring_doc_drift.py` shape, its #901
 family). Until it lands, the by-hand form works from any checkout:
 `REPOSITORY=kubestellar/console-kb CANARY_STATUS=pass RUN_COUNT=<n>
+PATROL_LIVENESS=success
 node scripts/workflow-failure-notify.mjs canary-summary`.
 
 A fifth blind spot of the same shape exists one workflow short: the

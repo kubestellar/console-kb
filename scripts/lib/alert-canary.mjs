@@ -189,6 +189,53 @@ export function renderCanaryBody({
 }
 
 /**
+ * The step-outcome vocabulary the record's `patrol_liveness` leg
+ * accepts: the four conclusions an Actions step's `outcome` context
+ * can carry, plus the literal `unknown` for an unbound leg.
+ *
+ * `PATROL_LIVENESS` is the canary's SECOND detector window - the
+ * patrol-liveness step's outcome (the patrol is the only detector for
+ * the `pull_request_target` startup_failure burst class, and the kb
+ * canary is the only detector for the patrol's own never-runs mode;
+ * spec 10). The record's `status`/`run_count` legs describe only the
+ * FIRST window (the alert workflow's liveness), so without a
+ * `patrol_liveness` leg a canary run whose patrol-liveness step
+ * detected a dead patrol (that step files its tracker and exits 1)
+ * still emits `{"status":"pass",...}` - a detected window reading as
+ * a clean canary in the one grep-able line, the exact shape the
+ * tap's issue #978 filed for its four-window record and the console
+ * #25736 class closed for the stuck legs.
+ *
+ * `failure` is the patrol-liveness step's DETECTED state (the alarm
+ * it filed), not a canary-record error - the same distinction the
+ * record's own `stale` status carries; the leg's vocabulary never
+ * theless names it plainly because a reader must be able to tell a
+ * detected patrol window from a skipped or dead one.
+ */
+export const PATROL_LIVENESS_VOCABULARY = [
+  'success',
+  'failure',
+  'skipped',
+  'cancelled',
+  'unknown',
+]
+
+/**
+ * Validates the `patrol_liveness` leg's value against
+ * {@link PATROL_LIVENESS_VOCABULARY}. An out-of-vocabulary value is a
+ * caller bug (a mis-bound env var), and the record must not silently
+ * carry it as though it were measured - the same fail-fast contract
+ * the CLI's `CANARY_STATUS` handling carries for unexpected values.
+ *
+ * @param {string} value - the raw `PATROL_LIVENESS` env value, or
+ *        "unknown" when unbound
+ * @returns {boolean} true when the value is in the vocabulary
+ */
+export function isPatrolLivenessValue(value) {
+  return PATROL_LIVENESS_VOCABULARY.includes(value)
+}
+
+/**
  * The canary run's bounded outcome record, the shape the CLI's
  * `canary-summary` mode emits through `log.summary` and the
  * `$GITHUB_STEP_SUMMARY` table.
@@ -207,6 +254,13 @@ export function renderCanaryBody({
  * through `String(...)` rather than `Number(...)` - the same rule
  * `buildPatrolSummaryRecord`'s `run_count` carries.
  *
+ * `patrol_liveness` (the second detector window's leg, the tap #978
+ * shape) defaults to the literal "unknown" when not given - never
+ * "success" - so an absent measurement reads as unmeasured, never as
+ * measured-clean (a future workflow edit that drops the binding must
+ * surface as `unknown`, not silently convert every canary run into
+ * an all-clear for the patrol window).
+ *
  * @param {object} options
  * @param {'pass'|'stale'|'query_error'} options.status - from
  *        {@link canaryStatus} (the record's caller derives it from the
@@ -221,6 +275,10 @@ export function renderCanaryBody({
  *        alarm branch filed or commented, "skipped" when the alarm
  *        steps were skipped after a query error); defaults to
  *        "unknown"
+ * @param {string} [options.patrolLiveness] - the patrol-liveness
+ *        step's outcome ("success"/"failure"/"skipped"/"cancelled"),
+ *        or the literal "unknown" when the step did not run or the
+ *        caller bound nothing; defaults to "unknown"
  * @returns {Record<string, string|number>} the bounded record
  */
 export function buildCanarySummaryRecord({
@@ -228,11 +286,13 @@ export function buildCanarySummaryRecord({
   runCount,
   windowHours = DEFAULT_WINDOW_HOURS,
   action = 'unknown',
+  patrolLiveness = 'unknown',
 } = {}) {
   return {
     level: status === 'query_error' ? 'error' : 'info',
     status,
     run_count: String(runCount),
+    patrol_liveness: String(patrolLiveness),
     window_hours: windowHours,
     action,
   }
@@ -250,6 +310,7 @@ export function buildCanarySummaryRecord({
 export const CANARY_SUMMARY_ROWS = [
   ['status', 'Status'],
   ['run_count', 'Runs in window'],
+  ['patrol_liveness', 'Patrol liveness'],
   ['window_hours', 'Window (h)'],
   ['action', 'Action'],
 ]
