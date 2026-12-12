@@ -244,6 +244,28 @@ One further class sits outside that alert's reach:
   step was skipped or its query died before publishing still records
   `unknown`/`unknown` - the correct absent-measurement encoding.
 
+  The stuck arm's *action* rides the record beside its measurements
+  (issue #4197, the console #25766 class): the burst arm's `action`
+  leg names only the burst steps' filings, so the stuck arm's filing
+  has its own leg, `stuck_action`, from the closed vocabulary
+  `none|issue|comment|cancel_clean|unknown` - `none` is a MEASURED
+  clean window (the stuck arm ran, found zero zombies, did nothing),
+  `issue`/`comment` name the alarm branch's filing, `cancel_clean`
+  is reserved for a self-heal sweep that clears every zombie it
+  measured (none is wired here yet), and `unknown` means no stuck
+  action was bound in that run's wiring - never `none`, the same
+  absent-measurement polarity the measurement legs carry. The script
+  half is landed (the record leg, the vocabulary validation, the
+  `Stuck arm action` summary row); the workflow half - the stuck
+  step's `stuck_action` output writes on each of its exit paths and
+  the summary step's `STUCK_ACTION` binding - is specced in
+  Prevention spec 8's update for a workflows-capable lane, and the
+  `SUMMARY_STEP_BINDS_STUCK_ACTION` recorded-state pin in
+  `scripts/__tests__/stuck-queued-wiring-doc-drift.test.mjs` holds
+  both halves to the same change (the #25697 convention). Until it
+  lands, every record carries `stuck_action: "unknown"` - the honest
+  unmeasured word, never a false `none`.
+
   The wiring-state drift pins in
   `scripts/__tests__/stuck-queued-wiring-doc-drift.test.mjs` hold this
   section and the `docs/slo.md` entry to the wired state in both

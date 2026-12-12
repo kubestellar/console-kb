@@ -44,6 +44,7 @@ import {
   buildPatrolSummaryRecord,
   patrolStatus,
   PATROL_SUMMARY_ROWS,
+  STUCK_ACTION_VOCABULARY,
   hasMorePages,
   pageRunCount,
   stuckQueuedStatus,
@@ -644,12 +645,14 @@ describe('CLI patrol-summary', () => {
       RUN_COUNT: '0',
       PATROL_ACTION: 'none',
     })
-    // The two-leg record (issue #4188): the stuck legs default to the
-    // literal unknown - never clean - when the caller binds no stuck
-    // env, the absent-measurement polarity the record contract
-    // requires (the console #25737 landed shape).
+    // The three-legged record (issue #4188 then #4197): the stuck
+    // legs default to the literal unknown - never clean - when the
+    // caller binds no stuck env, and the stuck arm's action defaults
+    // to unknown too - never none, the measured did-nothing word -
+    // the absent-measurement polarity the record contract requires
+    // (the console #25737/#25768 landed shapes).
     expect(out).toBe(
-      '{"event":"startup-failure-patrol-summary","level":"info","status":"pass","run_count":"0","stuck_status":"unknown","stuck_run_count":"unknown","lookback_hours":26,"action":"none"}\n',
+      '{"event":"startup-failure-patrol-summary","level":"info","status":"pass","run_count":"0","stuck_status":"unknown","stuck_run_count":"unknown","stuck_action":"unknown","lookback_hours":26,"action":"none"}\n',
     )
   })
 
@@ -843,6 +846,69 @@ describe('CLI patrol-summary', () => {
     expect(result.stdout).toContain('"stuck_status":"stuck"')
   })
 
+  // ── the stuck arm's action leg (issue #4197, the console #25766
+  // class): the burst arm's `action` names only the burst steps'
+  // filings, so without `stuck_action` a run whose stuck arm filed
+  // or commented on the stuck tracker records action "none" - a
+  // filing reads as an idle run in the one grep-able line ──────────
+  it('STUCK_ACTION rides the record when set, beside the stuck measurements', () => {
+    // The filing run: a clean burst window whose stuck arm filed the
+    // stuck tracker. Without the leg this record reads action
+    // "none" on the run that opened a tracker (the exact shape the
+    // console sibling's run 48952130560 caught).
+    const out = run(['patrol-summary'], {
+      REPOSITORY: 'kubestellar/console-kb',
+      PATROL_STATUS: 'pass',
+      RUN_COUNT: '0',
+      PATROL_ACTION: 'none',
+      STUCK_STATUS: 'stuck',
+      STUCK_RUN_COUNT: '2',
+      STUCK_ACTION: 'issue',
+    })
+    expect(out).toContain('"stuck_action":"issue"')
+    // the burst legs stay unchanged: the leg is additive, not a rename
+    expect(out).toContain('"action":"none"')
+    expect(out).toContain('"stuck_status":"stuck"')
+  })
+
+  it('an unbound STUCK_ACTION reads unknown, never the measured did-nothing none', () => {
+    // The absent-measurement polarity the measurement legs carry,
+    // applied to the action: "none" is a MEASURED clean window (the
+    // stuck arm ran, found nothing, did nothing); a caller that binds
+    // no STUCK_ACTION (a by-hand run, the workflow before its binding
+    // half lands) must not read as that measured word.
+    const out = run(['patrol-summary'], {
+      REPOSITORY: 'kubestellar/console-kb',
+      PATROL_STATUS: 'pass',
+      RUN_COUNT: '0',
+      STUCK_STATUS: 'stuck',
+      STUCK_RUN_COUNT: '2',
+    })
+    expect(out).toContain('"stuck_action":"unknown"')
+  })
+
+  it('an invalid STUCK_ACTION is rejected before any emission', () => {
+    const result = spawnSync(process.execPath, [CLI, 'patrol-summary'], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        REPOSITORY: 'kubestellar/console-kb',
+        PATROL_STATUS: 'pass',
+        RUN_COUNT: '0',
+        STUCK_STATUS: 'stuck',
+        STUCK_RUN_COUNT: '2',
+        STUCK_ACTION: 'filed',
+      },
+    })
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain(
+      "invalid STUCK_ACTION 'filed' (expected none|issue|comment|cancel_clean|unknown)",
+    )
+    // fail-fast before any emission: a partial record is worse than
+    // none - it reads as a run that happened
+    expect(result.stdout || '').not.toContain('startup-failure-patrol-summary')
+  })
+
   it('fails fast on each missing required env var', () => {
     const base = {
       REPOSITORY: 'kubestellar/console-kb',
@@ -887,6 +953,7 @@ describe('buildPatrolSummaryRecord', () => {
       run_count: '81',
       stuck_status: 'unknown',
       stuck_run_count: 'unknown',
+      stuck_action: 'unknown',
       lookback_hours: 26,
       action: 'issue',
     })
@@ -979,6 +1046,68 @@ describe('buildPatrolSummaryRecord', () => {
     // order: the stuck legs follow the burst legs they shadow
     expect(keys.indexOf('stuck_status')).toBeGreaterThan(keys.indexOf('run_count'))
     expect(keys.indexOf('stuck_run_count')).toBeGreaterThan(keys.indexOf('run_count'))
+  })
+
+  // ── the stuck arm's action leg (issue #4197, the console #25766
+  // class) ─────────────────────────────────────────────────────────
+  it('carries the stuck arm action in the record, defaulting to unknown never none', () => {
+    const record = buildPatrolSummaryRecord({
+      status: 'pass',
+      runCount: '0',
+      lookbackHours: 26,
+      action: 'none',
+      stuckStatus: 'stuck',
+      stuckRunCount: '2',
+      stuckAction: 'issue',
+    })
+    expect(record.stuck_action).toBe('issue')
+    // the burst arm's own action stays the burst word it was
+    expect(record.action).toBe('none')
+    // and an omitted stuck action defaults to the literal unknown -
+    // never "none", the measured clean window's word
+    const absent = buildPatrolSummaryRecord({ status: 'pass', runCount: '0' })
+    expect(absent.stuck_action).toBe('unknown')
+  })
+
+  it('a stuck action is descriptive, not a health signal: every word keeps the level rule', () => {
+    // A filing run (stuck_action "issue" or "comment") is the patrol
+    // DETECTING its class - the alarm exit belongs to the stuck step
+    // that filed the tracker, so the record stays info-level exactly
+    // like a detected burst; only the stuck measurement's own
+    // query_error raises the level, and the action leg never does.
+    const filing = buildPatrolSummaryRecord({
+      status: 'pass',
+      runCount: '0',
+      stuckStatus: 'stuck',
+      stuckRunCount: '2',
+      stuckAction: 'issue',
+    })
+    expect(filing.level).toBe('info')
+    const clean = buildPatrolSummaryRecord({
+      status: 'pass',
+      runCount: '0',
+      stuckStatus: 'clean',
+      stuckRunCount: '0',
+      stuckAction: 'none',
+    })
+    expect(clean.level).toBe('info')
+  })
+
+  it('STUCK_ACTION_VOCABULARY is the closed five-word set the validation reads', () => {
+    // The constant is the one source both the CLI validation and
+    // these assertions read, so a word added to one without the other
+    // fails here (the same drift guard the stuck status vocabulary
+    // carries through stuckQueuedStatus).
+    expect(STUCK_ACTION_VOCABULARY).toEqual(['none', 'issue', 'comment', 'cancel_clean', 'unknown'])
+  })
+
+  it('PATROL_SUMMARY_ROWS renders the stuck arm action beside the stuck measurements', () => {
+    const keys = PATROL_SUMMARY_ROWS.map(([key]) => key)
+    expect(keys).toContain('stuck_action')
+    // the action row sits with the stuck legs it names, after the
+    // measurements and before the trailer rows
+    expect(keys.indexOf('stuck_action')).toBeGreaterThan(keys.indexOf('stuck_run_count'))
+    expect(keys.indexOf('lookback_hours')).toBeGreaterThan(keys.indexOf('stuck_action'))
   })
 })
 

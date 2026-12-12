@@ -106,6 +106,16 @@
  *                     STUCK_STATUS (0 pairs with clean, a positive
  *                     integer with stuck, "unknown" with
  *                     query_error); a disagreeing pair exits 1.
+ *   STUCK_ACTION    - patrol-summary only: what the stuck arm's
+ *                     alarm branch did about the window the stuck
+ *                     legs measured ("none" a MEASURED clean window,
+ *                     "issue"/"comment" the alarm branch's filing,
+ *                     "cancel_clean" reserved for a self-heal sweep,
+ *                     "unknown" no stuck action bound - never
+ *                     "none" - in this run's wiring; issue #4197).
+ *                     A set value outside the vocabulary exits 1
+ *                     before any emission, the same fail-fast
+ *                     contract STUCK_STATUS carries.
  *   STUCK_THRESHOLD_HOURS - stuck-queued-count only: how old a run
  *                     still in `queued` must be before it counts as
  *                     stuck (default 6; this repository's queue
@@ -156,6 +166,7 @@ import {
   renderCleanWindowBody,
   buildPatrolSummaryRecord,
   PATROL_SUMMARY_ROWS,
+  STUCK_ACTION_VOCABULARY,
   hasMorePages,
   pageRunCount,
   stuckQueuedStatus,
@@ -453,6 +464,23 @@ export function main(mode, env = process.env, stdout = process.stdout) {
           process.exit(1)
         }
       }
+      // The stuck arm's action leg (issue #4197, the console #25766
+      // class): what the stuck step's alarm branch did about the
+      // window the stuck legs measured. Optional like they are - unset
+      // means no stuck action was bound, and the record carries
+      // "unknown", never "none" (an absent binding must not read as a
+      // measured did-nothing; "none" is the measured clean window's
+      // word). A bound value is validated against the
+      // STUCK_ACTION_VOCABULARY for the same reason PATROL_STATUS and
+      // STUCK_STATUS are: a typo in the workflow's env wiring fails
+      // the step instead of emitting a record nothing can interpret.
+      const stuckAction = env.STUCK_ACTION === undefined || env.STUCK_ACTION === '' ? 'unknown' : env.STUCK_ACTION
+      if (!STUCK_ACTION_VOCABULARY.includes(stuckAction)) {
+        process.stderr.write(
+          `startup-failure-patrol.mjs: invalid STUCK_ACTION '${stuckAction}' (expected ${STUCK_ACTION_VOCABULARY.join('|')})\n`,
+        )
+        process.exit(1)
+      }
       const record = buildPatrolSummaryRecord({
         status,
         runCount,
@@ -460,6 +488,7 @@ export function main(mode, env = process.env, stdout = process.stdout) {
         action: env.PATROL_ACTION || 'unknown',
         stuckStatus,
         stuckRunCount,
+        stuckAction,
       })
       // The event name stays a literal so the registry-drift scanner
       // (__tests__/render-ci-step-summary-registry-drift.test.mjs)
@@ -471,6 +500,7 @@ export function main(mode, env = process.env, stdout = process.stdout) {
         run_count: record.run_count,
         stuck_status: record.stuck_status,
         stuck_run_count: record.stuck_run_count,
+        stuck_action: record.stuck_action,
         lookback_hours: record.lookback_hours,
         action: record.action,
       })
