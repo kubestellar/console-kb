@@ -14,7 +14,7 @@ short index page pointing here.
 | [`scope-and-incident-classes.md`](./scope-and-incident-classes.md) | Scope; Event-triggered reusable-workflow callers (same gap, different trigger); Incident class: correlated `startup_failure` bursts across all four `pull_request_target` workflows |
 | [`push-triggered-incident-class.md`](./push-triggered-incident-class.md) | Incident class: push-triggered `Fuzzing`/`Scripts Tests` failures raise no alert (three causes: the merge-race red flash, the coverage-threshold dip, and the exec-site ledger line drift) |
 | [`detection-and-response.md`](./detection-and-response.md) | Symptoms; Detection; Immediate mitigation; Root-cause follow-up; Prevention (fixed for every workflow in the table above; one workflow outside it remains tracked separately) |
-| [`prevention-specs.md`](./prevention-specs.md) | Prevention (specs tracked, not implemented by this runbook), specs 1-11 |
+| [`prevention-specs.md`](./prevention-specs.md) | Prevention (specs tracked, not implemented by this runbook), specs 1-12 |
 
 Split rules honoured (#4145): four content files (plus this index), each
 at least 150 lines; no behaviour change — no code, workflow, or test
