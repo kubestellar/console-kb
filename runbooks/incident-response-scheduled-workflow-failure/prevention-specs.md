@@ -783,7 +783,19 @@ Second, the outcome-record step, placed last in the job with
 `if: always()` so it fires on every exit path. `PATROL_STATUS` keys
 on the list step's *outcome*, not its count: the count output alone
 cannot distinguish a clean window from a dead query, and keying on
-the count is exactly how a failed query reads as clean.
+the count is exactly how a failed query reads as clean. The record
+carries both windows' legs (#4188, the console #25736 class): the
+burst window through `PATROL_STATUS`/`RUN_COUNT` and the stuck
+window through `STUCK_STATUS`/`STUCK_RUN_COUNT`, bound from the
+stuck step's outputs with the literal-`unknown` fallback so an
+absent measurement can never read as `clean`/`0`. The two stuck
+bindings below are the workflow half of #4188 (this lane's token
+cannot push workflow files): they require the stuck step to have
+run BEFORE this step and to publish `count=`/`status=` to
+`$GITHUB_OUTPUT` under `id: stuck`, which spec 13's update carries;
+until that half lands, the workflow runs without the two lines and
+the record keeps its safe `unknown`/`unknown` default for the stuck
+window (never clean - the fail-safe direction).
 
 ```yaml
       - name: Write patrol outcome record
@@ -792,6 +804,8 @@ the count is exactly how a failed query reads as clean.
           REPOSITORY: ${{ github.repository }}
           PATROL_STATUS: ${{ steps.list.outcome == 'success' && (steps.list.outputs.run_count == '0' && 'pass' || 'burst') || 'query_error' }}
           RUN_COUNT: ${{ steps.list.outputs.run_count || 'unknown' }}
+          STUCK_STATUS: ${{ steps.stuck.outputs.status || 'unknown' }}
+          STUCK_RUN_COUNT: ${{ steps.stuck.outputs.count || 'unknown' }}
           PATROL_ACTION: ${{ env.PATROL_ACTION || 'unknown' }}
         run: node scripts/startup-failure-patrol.mjs patrol-summary
 ```
@@ -816,6 +830,22 @@ Notes for the applier:
   record (the mode's own contract), so a dead query reds the job
   through this `if: always()` step even though the list step already
   red it - belt and braces, matching the canary's exit discipline.
+  The stuck window's `query_error` takes the same path (#4188): the
+  mode exits 1 after emitting when `STUCK_STATUS=query_error`, so a
+  dead stuck query also reds the job through this step, while a
+  detected `stuck` window stays an info-level incident marker with
+  exit 0 (the stuck step's own `exit 1` already reddened the job when
+  it filed the tracker).
+- The two stuck bindings are inert until the stuck step publishes
+  its outputs (`steps.stuck.outputs.*` stay empty and the `||` arms
+  hold `unknown`), so landing them before or after spec 13's update
+  is safe in the fail-safe direction: the record never claims a
+  stuck window it did not measure. The `SUMMARY_STEP_BINDS_STUCK_LEGS`
+  constant in
+  `scripts/__tests__/stuck-queued-wiring-doc-drift.test.mjs` records
+  which state the workflow is in (`false` until the step move +
+  outputs land, flipped to `true` in the same change that lands
+  them), so neither half can drift silently.
 - When this lands, the doc-drift suite added with the script half
   flips in the same change: its wiring assertions detect the
   `clean-window-body` and `patrol-summary` invocations in any
@@ -1320,6 +1350,50 @@ unparsable query or a malformed threshold. The workflow half is
 landed too (the banner above); the wired state is pinned in both
 directions by
 `scripts/__tests__/stuck-queued-wiring-doc-drift.test.mjs`.
+
+**Spec 13 update (the #4188 workflow remainder, pending a
+workflows-capable lane)**: the landed step still measures after the
+record and publishes nothing, so a detected zombie reds the job while
+the record says `pass`. The remainder is one unit - a step move plus
+outputs plus the record step's two env bindings (spec 8's YAML above
+already carries the bindings):
+
+1. Move the `Check for stuck queued runs` step to before the
+   `Write patrol outcome record` step (anywhere after the list step;
+   the audit step's position is unaffected). The record step is
+   `if: always()` and reads `steps.*.outputs`, so the stuck step must
+   have completed - succeeded, failed or skipped - before the record
+   step runs, or its outputs cannot be read.
+2. Give the stuck step `id: stuck`, and publish the measurement
+   before any alarm branch, reading both of the mode's output lines
+   in one invocation (a second invocation would re-query the Actions
+   API and could disagree with the first). Exact replacement for the
+   current `COUNT=$(... | sed -n 's/^run_count=//p')` capture and the
+   echo that follows:
+
+```yaml
+          STUCK_OUT="$(node scripts/startup-failure-patrol.mjs stuck-queued-count)"
+          COUNT="$(printf '%s\n' "$STUCK_OUT" | sed -n 's/^run_count=//p')"
+          STUCK_ST="$(printf '%s\n' "$STUCK_OUT" | sed -n 's/^status=//p')"
+          echo "Runs stuck queued older than the threshold: $COUNT"
+          {
+            echo "count=$COUNT"
+            echo "status=$STUCK_ST"
+          } >> "$GITHUB_OUTPUT"
+```
+
+   (the rest of the step - the `[ "$COUNT" -eq 0 ] && exit 0` guard,
+   the dedup through `select-tracker`, the comment-or-file, the final
+   `exit 1` - is unchanged). The status comes from the mode's own
+   vocabulary line rather than a local re-derivation, and under the
+   step's `set -euo pipefail` a dead query exits 1 inside the mode
+   before any output, so both legs keep their safe `unknown` default
+   (never clean) in the record.
+3. The `STUCK_STATUS` / `STUCK_RUN_COUNT` bindings in spec 8's record
+   step (already in its YAML above) go live in the same change, and
+   the `SUMMARY_STEP_BINDS_STUCK_LEGS` pin in
+   `scripts/__tests__/stuck-queued-wiring-doc-drift.test.mjs` flips
+   from `false` to `true` with them.
 
 Why the step is owed: a run that enters `queued` and never starts has
 no conclusion, no jobs and no events, so every other detector this

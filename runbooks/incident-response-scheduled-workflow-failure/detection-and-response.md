@@ -207,8 +207,28 @@ One further class sits outside that alert's reach:
   through the tested `select-tracker` mode, and the alarm branch's
   `exit 1`) runs on every patrol whose list step succeeded, so a
   detected zombie reds the patrol job and files or comments on the
-  deduplicated tracker. Between patrol runs, the manual backstop is
-  the by-hand count:
+  deduplicated tracker. **The outcome record carries both legs** (#4188,
+  the console #25736 class): the patrol's single grep-able
+  `startup-failure-patrol-summary` line gained `stuck_status` and
+  `stuck_run_count` (burst window first, stuck window second), an
+  unbound stuck leg reads the literal `unknown` - never `clean`/`0`,
+  so an absent measurement can never read as an all-clear (a bound
+  `unknown`/`unknown` pair, which the workflow binding's own
+  `|| 'unknown'` fallback arms deliver when the stuck step is
+  skipped or its query dies before publishing, reads as that same
+  absent measurement, not as an invalid value: the record keeps its
+  legs rather than the summary step failing with no line emitted) - a bound
+  `stuck_status` of `query_error` makes the record level `error` and
+  exits 1, and a detected `stuck` window is an info-level incident
+  marker that still exits 0 (the alarm exit belongs to the stuck
+  step that filed the tracker). Until the workflow half lands (the
+  stuck step moves before the record step and publishes
+  `count=`/`status=` to its outputs; Prevention spec 13's update), a
+  by-hand record with both windows bound is
+  `REPOSITORY=kubestellar/console-kb PATROL_STATUS=pass RUN_COUNT=0
+  STUCK_STATUS=clean STUCK_RUN_COUNT=0 node
+  scripts/startup-failure-patrol.mjs patrol-summary`. Between patrol
+  runs, the manual backstop is the by-hand count:
 
   ```bash
   REPOSITORY=kubestellar/console-kb node scripts/startup-failure-patrol.mjs stuck-queued-count

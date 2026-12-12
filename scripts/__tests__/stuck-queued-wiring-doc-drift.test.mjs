@@ -70,6 +70,21 @@ const SLO = join(REPO_ROOT, 'docs', 'slo.md')
 const SCRIPT = join(REPO_ROOT, 'scripts', 'startup-failure-patrol.mjs')
 
 /**
+ * Whether the patrol's record step binds the stuck legs from the
+ * stuck step's outputs (issue #4188, the console #25736 class), in
+ * the #25697 recorded-state-pin convention: `false` while the
+ * workflow remainder (the step move plus the `id: stuck` outputs
+ * capture plus the two record-step env bindings, specced on
+ * Prevention spec 13's update) is unlanded, recording that state;
+ * the same PR that lands the workflow half flips this to `true` and
+ * the pins below then fail if either half drifts alone. The record
+ * legs themselves are additive and landed: an unbound stuck leg
+ * reads the literal `unknown`, never `clean`/`0`, so the unlanded
+ * binding state is fail-safe, not a false all-clear.
+ */
+const SUMMARY_STEP_BINDS_STUCK_LEGS = false
+
+/**
  * This half's own slice of docs/slo.md: from the entry's opening
  * anchor to the "Separately" paragraph that follows it. The flip
  * assertions read only this slice so that another entry's paragraph
@@ -187,5 +202,76 @@ describe('stuck-queued-count wiring doc drift', () => {
     // And the landed state is claimed present-tense, anchored to the
     // mode name.
     expect(entry).toContain('stuck-queued-count')
+  })
+
+  // ── the record's stuck legs (issue #4188, the console #25736
+  // class): the script half is landed (the record carries
+  // stuck_status/stuck_run_count with the literal-unknown default),
+  // and these pins hold the docs to whichever state the workflow
+  // bindings are in, per SUMMARY_STEP_BINDS_STUCK_LEGS above.
+  const patrolWorkflow = readFileSync(
+    join(WORKFLOWS_DIR, 'startup-failure-patrol.yml'),
+    'utf8',
+  )
+
+  it('the docs claim the record carries the stuck legs, both halves named', () => {
+    // The how-to-read text must name both legs and the two polarity
+    // rules a responder greps the record for: the absent-measurement
+    // default (unknown, never clean) and the query_error exit.
+    expect(detection).toContain('The outcome record carries both legs')
+    expect(detection).toContain('`stuck_status`')
+    expect(detection).toContain('`stuck_run_count`')
+    expect(detection).toMatch(/literal `unknown` - never `clean`\/`0`/)
+    expect(entry).toContain('`stuck_status`')
+    expect(entry).toContain('`stuck_run_count`')
+  })
+
+  it('the mode the docs cite still reads STUCK_STATUS/STUCK_RUN_COUNT (the citation cannot rot)', () => {
+    // The record legs are only as good as the mode reading them; the
+    // CLI must keep reading the two env vars for the docs' claim to
+    // stay true (a dropped reader silently reverts every run to the
+    // unknown default).
+    expect(script).toContain('STUCK_STATUS')
+    expect(script).toContain('STUCK_RUN_COUNT')
+  })
+
+  it('while the record step binds no stuck legs, the docs must say the bindings are the workflow remainder', () => {
+    // The recorded-broken state, pinned in the #25697 convention:
+    // the workflow half (the step move plus outputs plus bindings)
+    // is pending, and the docs must not claim a wired record feed
+    // while no binding exists - the same both-direction rule the
+    // step pins above carry.
+    const binds =
+      /STUCK_STATUS: \$\{\{ steps\.stuck\.outputs\.status \|\| 'unknown' \}\}/.test(
+        patrolWorkflow,
+      ) &&
+      /STUCK_RUN_COUNT: \$\{\{ steps\.stuck\.outputs\.count \|\| 'unknown' \}\}/.test(
+        patrolWorkflow,
+      )
+    expect(
+      binds,
+      'the patrol workflow binds the stuck legs but SUMMARY_STEP_BINDS_STUCK_LEGS is false; flip the constant in the same change (issue #4188)',
+    ).toBe(SUMMARY_STEP_BINDS_STUCK_LEGS)
+    if (SUMMARY_STEP_BINDS_STUCK_LEGS) return
+    expect(detection).toMatch(/Until the workflow half lands/)
+    expect(entry).toMatch(/The record-step bindings that feed the two legs[\s\S]*?are the workflow remainder/)
+  })
+
+  it('the workflow half spec is complete in the runbook (the applier can apply it mechanically)', () => {
+    // Spec 13's update must carry the three pieces of the remainder
+    // so a workflows-capable lane applies it without re-deriving:
+    // the step move, the outputs capture (both of the mode's lines,
+    // published before any alarm branch), and the record-step
+    // bindings.
+    expect(runbook).toContain('Spec 13 update (the #4188 workflow remainder')
+    expect(runbook).toContain('id: stuck')
+    expect(runbook).toMatch(/echo "count=\$COUNT"/)
+    expect(runbook).toMatch(/echo "status=\$STUCK_ST"/)
+    expect(runbook).toContain(
+      "STUCK_STATUS: ${{ steps.stuck.outputs.status || 'unknown' }}",
+    )
+    expect(runbook).toContain(
+      "STUCK_RUN_COUNT: ${{ steps.stuck.outputs.count || 'unknown' }}",
+    )
   })
 })

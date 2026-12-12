@@ -31,13 +31,22 @@
  *   node scripts/startup-failure-patrol.mjs patrol-summary
  *     Emits the single-line structured outcome record
  *     `startup-failure-patrol-summary` (status, run_count,
- *     lookback_hours, action) via lib/logger.mjs's summary() helper,
- *     plus the $GITHUB_STEP_SUMMARY table when that variable is set.
+ *     stuck_status, stuck_run_count, lookback_hours, action) via
+ *     lib/logger.mjs's summary() helper, plus the
+ *     $GITHUB_STEP_SUMMARY table when that variable is set.
  *     Meant for the workflow's final `if: always()` step so the
  *     record appears on every exit path: the patrol is the only
  *     detector for its class, so its own outcome record is the one
  *     place a silently skipped or failing patrol would otherwise
- *     leave nothing grep-able behind.
+ *     leave nothing grep-able behind. One patrol run measures two
+ *     windows - the burst window (status/run_count, from the list
+ *     step) and the run-that-never-starts window (stuck_status/
+ *     stuck_run_count, from the stuck step's outputs; the #25736
+ *     class: a detected zombie must not read as a passing patrol in
+ *     the one grep-able line). An unbound STUCK_STATUS/
+ *     STUCK_RUN_COUNT carries the literal `unknown`, never
+ *     `clean`/`0`, so an absent stuck measurement can never read as
+ *     an all-clear for the stuck class.
  *   node scripts/startup-failure-patrol.mjs stuck-queued-count
  *     The stuck-run observer (the run-that-never-starts class, the
  *     port of kubestellar-mcp's stuck-queued-count #1552; console
@@ -90,6 +99,27 @@
  *                     about the window ("none", "issue", "comment",
  *                     "clean_window", "skipped"); defaults to
  *                     "unknown"
+ *   STUCK_STATUS    - patrol-summary only: the stuck step's status
+ *                     output ("clean", "stuck" or "query_error",
+ *                     the stuck-queued-count mode's own vocabulary);
+ *                     absent or empty leaves the record's
+ *                     stuck_status at the literal "unknown", never
+ *                     "clean", so a missing measurement can never
+ *                     read as an all-clear. A bound "unknown" pair
+ *                     (with STUCK_RUN_COUNT "unknown" - the
+ *                     workflow binding's own fallback arms, when the
+ *                     stuck step is skipped or its query dies
+ *                     before publishing) reads as that same absent
+ *                     measurement, never as an all-clear and never
+ *                     as an error. Any other bound value outside
+ *                     the vocabulary exits 1 before any emission.
+ *                     A bound status requires a matching count:
+ *                     "clean" pairs with "0", "stuck" with a
+ *                     positive integer, "query_error" and the
+ *                     fallback pair with the literal "unknown".
+ *   STUCK_RUN_COUNT - patrol-summary only: the stuck step's count
+ *                     output, or the literal "unknown" after a
+ *                     failed stuck query or an absent measurement
  *   STUCK_THRESHOLD_HOURS - stuck-queued-count only: how old a run
  *                     still in `queued` must be before it counts as
  *                     stuck (default 6; this repository's queue
@@ -107,11 +137,19 @@
  * patrol-summary 0 when PATROL_STATUS is "pass" or "burst" and 1 on
  * "query_error" or any other value, so a step wired with
  * `if: always()` still surfaces the query failure through the job
- * conclusion; stuck-queued-count 0 on a successful query whether the
- * count is zero or non-zero (a non-zero count is the detected state,
- * the alarm branch is the caller's) and 1 on a failed or unparsable
- * query or a malformed STUCK_THRESHOLD_HOURS, so a dead query can
- * never read as a clean window.
+ * conclusion; a bound STUCK_STATUS of "query_error" also exits 1
+ * after emitting (the stuck window's dead query must not be washed
+ * out by the summary step's own `if: always()`), while a bound
+ * "stuck" is an info-level incident marker that exits 0 - the alarm
+ * exit belongs to the stuck step that filed the tracker, the same
+ * polarity a detected burst carries; a STUCK_STATUS outside the
+ * stuck vocabulary (the literal-`unknown` fallback pair excepted
+ * above), or a count that does not match its status,
+ * exits 1 before any emission; stuck-queued-count 0 on a successful
+ * query whether the count is zero or non-zero (a non-zero count is
+ * the detected state, the alarm branch is the caller's) and 1 on a
+ * failed or unparsable query or a malformed STUCK_THRESHOLD_HOURS,
+ * so a dead query can never read as a clean window.
  *
  * Stdout-only structured output: no exporter, metrics backend, or
  * off-box data flow is added. The query uses `gh api` with the
@@ -400,11 +438,70 @@ export function main(mode, env = process.env, stdout = process.stdout) {
       const repository = requireEnv('REPOSITORY', env)
       const status = requireEnv('PATROL_STATUS', env)
       const runCount = requireEnv('RUN_COUNT', env)
+      // The stuck window's legs (#4188, the console #25736 class):
+      // absent or empty STUCK_STATUS/STUCK_RUN_COUNT stays the
+      // builder's literal-unknown default, never clean/0, so a
+      // workflow edit that drops the stuck bindings can never turn
+      // every patrol run into an all-clear for the stuck class. The
+      // workflow half's own binding arms deliver the literal unknown
+      // on exactly that path (`steps.stuck.outputs.status ||
+      // 'unknown'` when the stuck step is skipped or its query dies
+      // before publishing), so a bound unknown must read as the same
+      // absent measurement, not as an invalid value: the mode would
+      // otherwise exit 1 with no record on the very fallback the
+      // binding exists for (the fail-safe direction Prevention
+      // spec 8's applier note promises). A bound status otherwise
+      // is vocabulary-checked against the stuck mode's own
+      // classification (fail-fast, before any emission), and the
+      // count must match its status: clean pairs with 0, stuck with a
+      // positive integer, query_error with the literal unknown.
+      const stuckStatus = env.STUCK_STATUS || undefined
+      const stuckRunCount = env.STUCK_RUN_COUNT || undefined
+      if (stuckStatus === 'unknown' && stuckRunCount === 'unknown') {
+        // The fallback arms' pair: an unmeasured window expressed
+        // through the bindings rather than by leaving them unbound.
+        // Falls through to the builder's unknown/unknown default,
+        // the same acceptance the sibling canary-summary mode gives
+        // PATROL_LIVENESS's literal unknown.
+      } else if (stuckStatus !== undefined) {
+        if (stuckStatus !== 'clean' && stuckStatus !== 'stuck' && stuckStatus !== 'query_error') {
+          process.stderr.write(
+            `startup-failure-patrol.mjs: invalid STUCK_STATUS '${stuckStatus}' (expected clean|stuck|query_error, the stuck-queued-count mode's own vocabulary)\n`,
+          )
+          process.exit(1)
+        }
+        if (stuckRunCount === undefined) {
+          process.stderr.write(
+            'startup-failure-patrol.mjs: STUCK_STATUS is bound but STUCK_RUN_COUNT is not (bind both or neither; the record would carry a status its count cannot support)\n',
+          )
+          process.exit(1)
+        }
+        if (stuckStatus === 'query_error') {
+          if (stuckRunCount !== 'unknown') {
+            process.stderr.write(
+              `startup-failure-patrol.mjs: STUCK_STATUS 'query_error' requires STUCK_RUN_COUNT 'unknown' (got '${stuckRunCount}'; a failed stuck query has no count)\n`,
+            )
+            process.exit(1)
+          }
+        } else if (!/^\d+$/.test(stuckRunCount)) {
+          process.stderr.write(
+            `startup-failure-patrol.mjs: STUCK_RUN_COUNT '${stuckRunCount}' is not a non-negative integer while STUCK_STATUS '${stuckStatus}' is bound (the stuck step's count output, or the literal 'unknown' with query_error)\n`,
+          )
+          process.exit(1)
+        } else if ((stuckStatus === 'clean') !== (stuckRunCount === '0')) {
+          process.stderr.write(
+            `startup-failure-patrol.mjs: STUCK_STATUS '${stuckStatus}' does not match STUCK_RUN_COUNT '${stuckRunCount}' (clean pairs with 0; stuck pairs with a positive integer)\n`,
+          )
+          process.exit(1)
+        }
+      }
       const record = buildPatrolSummaryRecord({
         status,
         runCount,
         lookbackHours: lookbackHours(env),
         action: env.PATROL_ACTION || 'unknown',
+        stuckStatus,
+        stuckRunCount,
       })
       // The event name stays a literal so the registry-drift scanner
       // (__tests__/render-ci-step-summary-registry-drift.test.mjs)
@@ -414,6 +511,8 @@ export function main(mode, env = process.env, stdout = process.stdout) {
         level: record.level,
         status: record.status,
         run_count: record.run_count,
+        stuck_status: record.stuck_status,
+        stuck_run_count: record.stuck_run_count,
         lookback_hours: record.lookback_hours,
         action: record.action,
       })
@@ -425,11 +524,17 @@ export function main(mode, env = process.env, stdout = process.stdout) {
       // A query_error (or an unexpected status value) must not read as
       // a passing patrol: the record is emitted first (so the failure
       // is still grep-able), then the exit status carries it to the
-      // job conclusion for an if: always() step. process.exit, not a
-      // returned code: this CLI's entrypoint calls main() without
+      // job conclusion for an if: always() step. The stuck window's
+      // query_error takes the same path - the summary step must not
+      // wash the stuck step's own red out - while a detected stuck
+      // window is an info-level incident marker that exits 0: the
+      // alarm exit belongs to the stuck step that filed the tracker,
+      // the same polarity a detected burst carries. process.exit, not
+      // a returned code: this CLI's entrypoint calls main() without
       // propagating its return value (the file's existing failure
       // paths - requireEnv, the failed query - all exit directly).
       if (record.status !== 'pass' && record.status !== 'burst') process.exit(1)
+      if (record.stuck_status === 'query_error') process.exit(1)
       return 0
     }
     case 'stuck-queued-count': {
