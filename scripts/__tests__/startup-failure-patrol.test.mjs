@@ -706,6 +706,49 @@ describe('CLI patrol-summary', () => {
     expect(result.stdout).toContain('"stuck_run_count":"unknown"')
   })
 
+  it('a bound unknown/unknown pair (the workflow fallback arms) reads as the absent measurement, not an error', () => {
+    // The workflow half's binding arms deliver the literal unknown on
+    // both legs when the stuck step is skipped or its query dies
+    // before publishing (`steps.stuck.outputs.status || 'unknown'`);
+    // the record must carry unknown/unknown and exit 0 - the same
+    // record the unbound case emits - instead of failing the summary
+    // step with no record on the very fallback the binding exists
+    // for (the fail-safe direction Prevention spec 8's applier note
+    // promises).
+    const out = run(['patrol-summary'], {
+      REPOSITORY: 'kubestellar/console-kb',
+      PATROL_STATUS: 'pass',
+      RUN_COUNT: '0',
+      STUCK_STATUS: 'unknown',
+      STUCK_RUN_COUNT: 'unknown',
+    })
+    expect(out).toContain('"level":"info"')
+    expect(out).toContain('"stuck_status":"unknown"')
+    expect(out).toContain('"stuck_run_count":"unknown"')
+    expect(out).not.toContain('"stuck_status":"clean"')
+  })
+
+  it('fails fast on an unknown status paired with a numeric count', () => {
+    // Only the fallback pair unknown/unknown is accepted; an unknown
+    // status riding a measured count is a broken capture (the stuck
+    // mode never emits unknown for a successful query), not a
+    // record to emit.
+    const result = spawnSync(process.execPath, [CLI, 'patrol-summary'], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        REPOSITORY: 'kubestellar/console-kb',
+        PATROL_STATUS: 'pass',
+        RUN_COUNT: '0',
+        STUCK_STATUS: 'unknown',
+        STUCK_RUN_COUNT: '3',
+      },
+    })
+    expect(result.status).toBe(1)
+    expect(result.stdout).not.toContain('startup-failure-patrol-summary')
+    expect(result.stderr).toContain("invalid STUCK_STATUS 'unknown'")
+  })
+
   it('fails fast on an STUCK_STATUS outside the stuck vocabulary, before any emission', () => {
     // A bound status is vocabulary-checked against the stuck mode's
     // own classification (clean|stuck|query_error) - a typo must

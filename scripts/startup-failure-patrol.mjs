@@ -105,12 +105,18 @@
  *                     absent or empty leaves the record's
  *                     stuck_status at the literal "unknown", never
  *                     "clean", so a missing measurement can never
- *                     read as an all-clear. A bound value outside
+ *                     read as an all-clear. A bound "unknown" pair
+ *                     (with STUCK_RUN_COUNT "unknown" - the
+ *                     workflow binding's own fallback arms, when the
+ *                     stuck step is skipped or its query dies
+ *                     before publishing) reads as that same absent
+ *                     measurement, never as an all-clear and never
+ *                     as an error. Any other bound value outside
  *                     the vocabulary exits 1 before any emission.
  *                     A bound status requires a matching count:
  *                     "clean" pairs with "0", "stuck" with a
- *                     positive integer, "query_error" with the
- *                     literal "unknown".
+ *                     positive integer, "query_error" and the
+ *                     fallback pair with the literal "unknown".
  *   STUCK_RUN_COUNT - patrol-summary only: the stuck step's count
  *                     output, or the literal "unknown" after a
  *                     failed stuck query or an absent measurement
@@ -137,7 +143,8 @@
  * "stuck" is an info-level incident marker that exits 0 - the alarm
  * exit belongs to the stuck step that filed the tracker, the same
  * polarity a detected burst carries; a STUCK_STATUS outside the
- * stuck vocabulary, or a count that does not match its status,
+ * stuck vocabulary (the literal-`unknown` fallback pair excepted
+ * above), or a count that does not match its status,
  * exits 1 before any emission; stuck-queued-count 0 on a successful
  * query whether the count is zero or non-zero (a non-zero count is
  * the detected state, the alarm branch is the caller's) and 1 on a
@@ -435,14 +442,28 @@ export function main(mode, env = process.env, stdout = process.stdout) {
       // absent or empty STUCK_STATUS/STUCK_RUN_COUNT stays the
       // builder's literal-unknown default, never clean/0, so a
       // workflow edit that drops the stuck bindings can never turn
-      // every patrol run into an all-clear for the stuck class. A
-      // BOUND status is vocabulary-checked against the stuck mode's
-      // own classification (fail-fast, before any emission), and the
+      // every patrol run into an all-clear for the stuck class. The
+      // workflow half's own binding arms deliver the literal unknown
+      // on exactly that path (`steps.stuck.outputs.status ||
+      // 'unknown'` when the stuck step is skipped or its query dies
+      // before publishing), so a bound unknown must read as the same
+      // absent measurement, not as an invalid value: the mode would
+      // otherwise exit 1 with no record on the very fallback the
+      // binding exists for (the fail-safe direction Prevention
+      // spec 8's applier note promises). A bound status otherwise
+      // is vocabulary-checked against the stuck mode's own
+      // classification (fail-fast, before any emission), and the
       // count must match its status: clean pairs with 0, stuck with a
       // positive integer, query_error with the literal unknown.
       const stuckStatus = env.STUCK_STATUS || undefined
       const stuckRunCount = env.STUCK_RUN_COUNT || undefined
-      if (stuckStatus !== undefined) {
+      if (stuckStatus === 'unknown' && stuckRunCount === 'unknown') {
+        // The fallback arms' pair: an unmeasured window expressed
+        // through the bindings rather than by leaving them unbound.
+        // Falls through to the builder's unknown/unknown default,
+        // the same acceptance the sibling canary-summary mode gives
+        // PATROL_LIVENESS's literal unknown.
+      } else if (stuckStatus !== undefined) {
         if (stuckStatus !== 'clean' && stuckStatus !== 'stuck' && stuckStatus !== 'query_error') {
           process.stderr.write(
             `startup-failure-patrol.mjs: invalid STUCK_STATUS '${stuckStatus}' (expected clean|stuck|query_error, the stuck-queued-count mode's own vocabulary)\n`,
