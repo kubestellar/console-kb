@@ -6,8 +6,18 @@ This runbook covers incidents caused by the `Build Mission Index` workflow
 (`.github/workflows/build-index.yml`), which regenerates `fixes/index.json`
 and pushes the result **directly to `master`** on every merge that touches
 `fixes/**` or `runbooks/**` — with no pull request, no required review, and
-no gate from `mission-safety-scan.yml` or the PR path of
-`validate-schema.yml` (both of which only run `on: pull_request`).
+no gate from `mission-safety-scan.yml` (which only runs `on: pull_request`).
+`validate-schema.yml`'s PR path is not the merge blocker here either, but it
+is not PR-only: the workflow also runs on qualifying `push`es to `master`
+(paths `fixes/**` minus `fixes/index.json`, plus `runbooks/**`), weekly on
+schedule (Monday 05:30 UTC), and on `workflow_dispatch`. Its push run is the
+post-merge backstop for the source-mission half of this incident class: a
+bad publish whose origin is a schema-invalid mission file trips the full-tree
+`node scripts/validate-schema.mjs --all` sweep that follows the merge, so the
+detection step below includes that sweep as its third check. It cannot catch
+the scorer half (a valid-schema mission that produces bad output — see
+Root-cause follow-up), and it never validates `fixes/index.json` itself (the
+push paths exclude it).
 
 `fixes/index.json` is not just repository content: it is fetched by the
 KubeStellar Console frontend on every KB page load (see the companion note
@@ -37,11 +47,17 @@ node -e "JSON.parse(require('fs').readFileSync('fixes/index.json','utf8')); cons
 cd scripts && npm ci && cd ..
 node scripts/build-index.mjs
 git diff --stat fixes/index.json
+
+# 3. Re-run the schema gate's own full sweep (the same command its push
+#    and weekly scheduled runs execute), to check the source-mission half
+node scripts/validate-schema.mjs --all
 ```
 
-If step 1 fails, or step 2 shows a large unexpected diff (missions
-disappearing, `qualityScore` values collapsing to the same number, etc.),
-treat this as a confirmed bad publish.
+If step 1 fails, step 3 exits non-zero, or step 2 shows a large unexpected
+diff (missions disappearing, `qualityScore` values collapsing to the same
+number, etc.), treat this as a confirmed bad publish. A clean step 3 with a
+bad step 2 points at the scorer/index half rather than a bad source mission
+(see Root-cause follow-up).
 
 ## Immediate mitigation
 

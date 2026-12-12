@@ -115,27 +115,30 @@ of Detection below remains useful as defense-in-depth.
 A fourth instance of the same false-green class affects
 `Mission Content Validation` (`.github/workflows/mission-content-validation.yml`).
 Its `on.pull_request.paths` trigger includes `runbooks/**/*.json`,
-`runbooks/**/*.yaml`, and `runbooks/**/*.yml`, but neither of its two
-validation steps ever selects a `runbooks/**` file: the "Validate mission
-quality" step's `git diff` pathspec is scoped to
-`fixes/cncf-install/install-*.{json,yaml,yml}` only, and the "Validate
-mission content" step's `git diff` pathspec is
+`runbooks/**/*.yaml`, and `runbooks/**/*.yml`, but its single "Validate
+mission content" step (PR [#3658](https://github.com/kubestellar/console-kb/pull/3658)
+consolidated the former separate quality/content steps into one) never
+selects a `runbooks/**` file: the step's `git diff` pathspec is
 `'fixes/**/*.json' 'fixes/**/*.yaml' 'fixes/**/*.yml'` only. For a
-`runbooks/**`-only PR, both steps resolve to an empty file list, print
-"No install missions changed" / "No solution files changed", and `exit 0`
-— the job reports green having validated nothing. Confirmed via direct
-inspection of `.github/workflows/mission-content-validation.yml` (both
-`git diff` pathspecs omit `runbooks/**` despite the trigger watching it).
+`runbooks/**`-only PR, `FILES` resolves to an empty list, the step runs
+`node scripts/mission-content-validation.mjs ""` , the script prints its
+`mission-content-validation-summary` JSON line with `filesValidated: 0`,
+`Errors: 0` / `Content validation passed`, and exits 0 — the job reports
+green having validated nothing. Confirmed via direct inspection of
+`.github/workflows/mission-content-validation.yml` (the `git diff`
+pathspec omits `runbooks/**` despite the trigger watching it; the log
+vocabulary is the script's summary block, which a responder can find in
+the raw step log).
 Tracked separately as a `[operations]` issue (#3292, closed not-planned —
 same `workflows`-permission constraint as the other three gaps above) since
 fixing it requires editing `.github/workflows/mission-content-validation.yml`
-to add matching `runbooks/**/*.json`/`*.yaml`/`*.yml` globs to both
-`git diff` pathspecs. There is no manual-equivalent check script for this
-workflow's quality/reachability heuristics (URL/Helm-repo/container-image
-extraction and skeleton-step/placeholder detection are inline in the
-workflow, not in `scripts/`), so review any merged `runbooks/**` file by
-hand against the checks listed in the "Validate mission quality" and
-"Validate mission content" step names in that workflow file.
+to add matching `runbooks/**/*.json`/`*.yaml`/`*.yml` globs to the step's
+`git diff` pathspec. A manual-equivalent check script exists since the
+#3658 consolidation: `node scripts/mission-content-validation.mjs
+<files...>` carries the URL/Helm-repo/container-image checks and the
+skeleton-step/placeholder detection (all injectable for offline runs), so
+a merged `runbooks/**` file can be re-checked by hand with exactly the
+command the workflow runs, passing the file paths explicitly.
 
 ## Symptoms
 
@@ -177,9 +180,12 @@ hand against the checks listed in the "Validate mission quality" and
   that did touch `runbooks/**/*.json`, that indicates a regression of the
   fixed gap and should be treated as a new incident.
 - A merged PR touched only `runbooks/**` files and `Mission Content
-  Validation` shows green, but the job's log shows "No install missions
-  changed" and "No solution files changed" on both validation steps — this
-  is the `Mission Content Validation` false-green gap described above.
+  Validation` shows green, but the job's log shows the step ran
+  `node scripts/mission-content-validation.mjs ""` with a summary line
+  reading `"filesValidated":0` and "Content validation passed" — this
+  is the `Mission Content Validation` false-green gap described above
+  (the step validated nothing; the trigger watched the files but the
+  `git diff` pathspec never selected them).
 
 ## Detection
 
@@ -280,9 +286,9 @@ tracked in `[operations]` issue #3203, closed as a docs-only duplicate in
 
 Closing the `Mission Content Validation` gap (never validating
 `runbooks/**` on PRs, despite triggering on it) requires extending the
-`git diff` pathspecs in both the "Validate mission quality" and "Validate
-mission content" steps of
-`.github/workflows/mission-content-validation.yml` to also include
+`git diff` pathspec in the "Validate mission content" step of
+`.github/workflows/mission-content-validation.yml` (the workflow's only
+validation step since the #3658 consolidation) to also include
 `'runbooks/**/*.json' 'runbooks/**/*.yaml' 'runbooks/**/*.yml'`. Requires
 `workflows` permission this contribution's credentials do not have —
 tracked in a separate `[operations]` issue on this repo (#3292, closed

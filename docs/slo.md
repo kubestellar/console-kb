@@ -77,7 +77,10 @@ ingest therefore no longer reddens master on a number no PR carried
   `Mission Safety Scan` (`.github/workflows/mission-safety-scan.yml`) and
   `Validate Mission Schema` (`.github/workflows/validate-schema.yml`) on their
   introducing pull request.
-- **SLO**: 100% — these checks run `on: pull_request` only, and nothing merged by a
+- **SLO**: 100% — `Mission Safety Scan` runs `on: pull_request` only, while
+  `Validate Mission Schema` also runs on qualifying `push`es to `master`, weekly
+  on schedule, and on dispatch (a post-merge full-tree backstop, not a merge
+  gate); nothing merged by a
   human reviewer should bypass both (see `docs/BRANCH_PROTECTION.md`). **Formerly
   known exception, now fixed**: the `CNCF Mission Generation` workflow's
   `auto-merge` job (`.github/workflows/cncf-mission-gen.yml`) used to merge
