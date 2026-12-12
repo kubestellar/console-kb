@@ -1252,20 +1252,28 @@ final-record position the patrol's summary step takes):
         if: always()
         env:
           REPOSITORY: ${{ github.repository }}
-          CANARY_STATUS: ${{ (steps.alert.outcome == 'success' || steps.patrol-liveness.outcome == 'success') && 'pass' || 'query_error' }}
-          RUN_COUNT: ${{ steps.alert.outputs.run_count || 'unknown' }}
+          CANARY_STATUS: ${{ steps.alert-liveness.outcome == 'success' && 'pass' || (steps.alert-liveness.outputs.run_count == '0' && 'stale' || 'query_error') }}
+          RUN_COUNT: ${{ steps.alert-liveness.outputs.run_count || 'unknown' }}
           PATROL_LIVENESS: ${{ steps.patrol-liveness.outcome || 'unknown' }}
           CANARY_ACTION: ${{ env.CANARY_ACTION || 'unknown' }}
         run: node scripts/workflow-failure-notify.mjs canary-summary
 ```
 
-(As applied, the two liveness steps carry `id: alert` and
+(As applied, the two liveness steps carry `id: alert-liveness` and
 `id: patrol-liveness`, and both write `run_count=<N>` to
 `$GITHUB_OUTPUT`, so the record step's env reads
-`steps.alert.outputs.run_count` and
-`steps.patrol-liveness.outcome` directly - `CANARY_STATUS` derives
-from each liveness step's outcome the same way the patrol's summary
-step derives `PATROL_STATUS` from the list step's outcome. The
+`steps.alert-liveness.outputs.run_count` and
+`steps.patrol-liveness.outcome` directly. `CANARY_STATUS` derives
+from the alert-liveness step's outcome plus its published count the
+same way the patrol's summary step derives `PATROL_STATUS` from the
+list step's outcome: outcome `success` is a pass, outcome `failure`
+with a published `run_count` of `0` is the stale window the alarm
+branch just filed (info level, exit 0 in the mode), and outcome
+`failure` with no published count is a dead query (the count step
+exits under `bash -e` before writing its output, so the leg falls to
+`query_error`, never a fake zero) - keying on either window's
+success alone would make a detected-stale or dead-query alert window
+read as `pass` whenever the patrol window is green. The
 `PATROL_LIVENESS` binding requires the patrol-liveness step to carry
 `id: patrol-liveness` - the spec 10 step - and its `|| 'unknown'`
 default is the absent-measurement polarity: a measured `skipped` is

@@ -50,7 +50,7 @@ jobs:
           persist-credentials: false
 
       - name: Check alert workflow ran in last 24h
-        id: alert
+        id: alert-liveness
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPOSITORY: ${{ github.repository }}
@@ -91,12 +91,14 @@ jobs:
           BODY=$(node scripts/workflow-failure-notify.mjs canary-body)
           if [ -n "$EXISTING" ]; then
             gh issue comment "$EXISTING" --repo "$REPOSITORY" --body "$BODY"
+            echo "CANARY_ACTION=comment" >> "$GITHUB_ENV"
           else
             gh label create workflow-failure --repo "$REPOSITORY" \
               --description "Automated: scheduled workflow failed" \
               --color d93f0b 2>/dev/null || true
             gh issue create --repo "$REPOSITORY" --title "$TITLE" \
               --label "workflow-failure,kind/bug,lifecycle/frozen" --body "$BODY"
+            echo "CANARY_ACTION=issue" >> "$GITHUB_ENV"
           fi
           exit 1
 
@@ -152,9 +154,11 @@ jobs:
           BODY=$(node scripts/workflow-failure-notify.mjs patrol-canary-body)
           if [ -n "$EXISTING" ]; then
             gh issue comment "$EXISTING" --repo "$REPOSITORY" --body "$BODY"
+            echo "CANARY_ACTION=comment" >> "$GITHUB_ENV"
           else
             gh issue create --repo "$REPOSITORY" --title "$TITLE" \
               --label "workflow-failure,kind/bug,lifecycle/frozen" --body "$BODY"
+            echo "CANARY_ACTION=issue" >> "$GITHUB_ENV"
           fi
           exit 1
 
@@ -164,12 +168,31 @@ jobs:
         # watchdog, so its run must leave a grep-able record on every
         # exit path - a green window, a detected dead alert or patrol,
         # and a dead query are indistinguishable from the job log
-        # alone without it.
+        # alone without it. CANARY_STATUS keys on the alert-liveness
+        # step's *outcome* plus its count output, the same derivation
+        # the patrol's summary step applies to PATROL_STATUS: outcome
+        # success is a pass, outcome failure with a published
+        # run_count of 0 is the stale window the alarm branch just
+        # filed (the canary DETECTING its class - info level, exit 0
+        # in the mode), and outcome failure with no published count is
+        # a dead query (the count step exits before writing its output
+        # under bash -e, so the leg falls to query_error, never a
+        # fake zero). Keying on either window's success alone would
+        # make a detected-stale or dead-query alert window read as
+        # pass whenever the patrol window is green - the false
+        # all-clear class this record exists to close. RUN_COUNT is
+        # the alert window's leg alone: it reads the alert-liveness
+        # step's published count and falls back to the literal
+        # unknown - the patrol window's count is not this leg's
+        # measurement (the patrol window rides the PATROL_LIVENESS
+        # leg, bound from the patrol-liveness step's outcome with the
+        # absent-measurement default: a measured skipped is an
+        # outcome, an absent binding is not).
         if: always()
         env:
           REPOSITORY: ${{ github.repository }}
-          CANARY_STATUS: ${{ (steps.alert.outcome == 'success' || steps.patrol-liveness.outcome == 'success') && 'pass' || 'query_error' }}
-          RUN_COUNT: ${{ steps.alert.outputs.run_count || 'unknown' }}
+          CANARY_STATUS: ${{ steps.alert-liveness.outcome == 'success' && 'pass' || (steps.alert-liveness.outputs.run_count == '0' && 'stale' || 'query_error') }}
+          RUN_COUNT: ${{ steps.alert-liveness.outputs.run_count || 'unknown' }}
           PATROL_LIVENESS: ${{ steps.patrol-liveness.outcome || 'unknown' }}
           CANARY_ACTION: ${{ env.CANARY_ACTION || 'unknown' }}
         run: node scripts/workflow-failure-notify.mjs canary-summary
