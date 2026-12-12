@@ -32,6 +32,8 @@ import {
   CANARY_SUMMARY_ROWS,
   canaryStatus,
   countJq,
+  isPatrolLivenessValue,
+  PATROL_LIVENESS_VOCABULARY,
   renderCanaryBody,
   windowCutoffIso,
 } from '../lib/alert-canary.mjs'
@@ -218,6 +220,63 @@ describe('buildCanarySummaryRecord', () => {
     expect(record.window_hours).toBe(12)
     expect(record.action).toBe('issue')
   })
+
+  it('defaults the patrol_liveness leg to the literal unknown, never success', () => {
+    // The absent-measurement polarity (the tap #978 shape): the
+    // patrol-liveness window is the canary's SECOND detector window,
+    // and an unbound leg must read as unmeasured, never as
+    // measured-clean - a future workflow edit that drops the binding
+    // surfaces as "unknown" in the record instead of silently
+    // converting every canary run into an all-clear for the patrol
+    // window.
+    const record = buildCanarySummaryRecord({ status: 'pass', runCount: '100' })
+    expect(record.patrol_liveness).toBe('unknown')
+    // And it stays a string: "unknown" must never parse as a number.
+    expect(typeof record.patrol_liveness).toBe('string')
+  })
+
+  it('carries a measured patrol_liveness outcome through to the record', () => {
+    const record = buildCanarySummaryRecord({
+      status: 'pass',
+      runCount: '100',
+      patrolLiveness: 'success',
+    })
+    expect(record.patrol_liveness).toBe('success')
+    // A detected patrol window (the patrol-liveness step's failure:
+    // that step filed its tracker and exited 1) stays info level -
+    // the alarm belongs to the step that filed it, the same
+    // distinction the record's own "stale" status carries.
+    const detected = buildCanarySummaryRecord({
+      status: 'pass',
+      runCount: '100',
+      patrolLiveness: 'failure',
+    })
+    expect(detected.level).toBe('info')
+    expect(detected.patrol_liveness).toBe('failure')
+  })
+})
+
+describe('isPatrolLivenessValue', () => {
+  it('accepts every step-outcome word plus unknown, and nothing else', () => {
+    // The vocabulary guard's contract: the four conclusions an
+    // Actions step outcome context can carry, plus the unbound leg's
+    // literal - a mis-bound env var must fail the mode rather than
+    // ride the record as though it were measured.
+    for (const value of PATROL_LIVENESS_VOCABULARY) {
+      expect(isPatrolLivenessValue(value), `value ${value}`).toBe(true)
+    }
+    expect(PATROL_LIVENESS_VOCABULARY).toEqual([
+      'success',
+      'failure',
+      'skipped',
+      'cancelled',
+      'unknown',
+    ])
+    expect(isPatrolLivenessValue('pass')).toBe(false)
+    expect(isPatrolLivenessValue('')).toBe(false)
+    expect(isPatrolLivenessValue('SUCCESS')).toBe(false)
+    expect(isPatrolLivenessValue(undefined)).toBe(false)
+  })
 })
 
 describe('CANARY_SUMMARY_ROWS', () => {
@@ -230,6 +289,7 @@ describe('CANARY_SUMMARY_ROWS', () => {
     expect(CANARY_SUMMARY_ROWS).toEqual([
       ['status', 'Status'],
       ['run_count', 'Runs in window'],
+      ['patrol_liveness', 'Patrol liveness'],
       ['window_hours', 'Window (h)'],
       ['action', 'Action'],
     ])

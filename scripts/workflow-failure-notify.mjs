@@ -91,11 +91,27 @@
  *                     branch filed or commented, "skipped" when the
  *                     alarm steps were skipped after a query error);
  *                     defaults to "unknown"
+ *   PATROL_LIVENESS - the patrol-liveness step's outcome
+ *                     ("success"/"failure"/"skipped"/"cancelled"),
+ *                     carrying the SECOND detector window a canary run
+ *                     measures (the patrol is the only detector for
+ *                     the pull_request_target startup_failure burst
+ *                     class, and the canary is the only detector for
+ *                     the patrol's own never-runs mode, spec 10). An
+ *                     unbound leg defaults to the literal "unknown",
+ *                     never "success" (an absent measurement must not
+ *                     read as a measured-clean window); an
+ *                     out-of-vocabulary value exits 1 before any
+ *                     emission. A "failure" is that step's DETECTED
+ *                     state (the alarm it filed), not a canary-record
+ *                     error, so the leg carries no exit-1 arm of its
+ *                     own.
  * canary-summary prints one `alert-canary-summary` JSON line on stdout
- * (`{event, level, status, run_count, window_hours, action}` via the
- * shared logger's summary()) plus the $GITHUB_STEP_SUMMARY table when
- * that variable is set - the every-scheduled-detector-emits-one
- * convention startup-failure-patrol.mjs's patrol-summary (spec 8) and
+ * (`{event, level, status, run_count, patrol_liveness, window_hours,
+ * action}` via the shared logger's summary()) plus the
+ * $GITHUB_STEP_SUMMARY table when that variable is set - the
+ * every-scheduled-detector-emits-one convention
+ * startup-failure-patrol.mjs's patrol-summary (spec 8) and
  * check-burst-tracker-closes.mjs's audit record (spec 9) established.
  * It exits 0 on "pass" and "stale" (a stale window is the canary
  * detecting its class - the alarm branch belongs to the workflow's
@@ -158,6 +174,7 @@ import {
   DEFAULT_WINDOW_HOURS,
   buildCanarySummaryRecord,
   CANARY_SUMMARY_ROWS,
+  isPatrolLivenessValue,
 } from './lib/alert-canary.mjs'
 import {
   buildPatrolRunsUrl,
@@ -478,11 +495,26 @@ export function main(mode, env = process.env) {
       const repository = requireEnv('REPOSITORY', env)
       const status = requireEnv('CANARY_STATUS', env)
       const runCount = requireEnv('RUN_COUNT', env)
+      // The patrol-liveness leg (the SECOND detector window a canary
+      // run measures, the tap #978 shape): PATROL_LIVENESS carries
+      // the patrol-liveness step's outcome, unbound legs default to
+      // the literal "unknown" - never "success" - so an absent
+      // measurement cannot read as a measured-clean window, and an
+      // out-of-vocabulary value fails fast rather than riding the
+      // record as though it were measured.
+      const patrolLiveness = env.PATROL_LIVENESS || 'unknown'
+      if (!isPatrolLivenessValue(patrolLiveness)) {
+        process.stderr.write(
+          `workflow-failure-notify.mjs: canary-summary: PATROL_LIVENESS '${patrolLiveness}' is not in the step-outcome vocabulary (success|failure|skipped|cancelled) or 'unknown'\n`,
+        )
+        process.exit(1)
+      }
       const record = buildCanarySummaryRecord({
         status,
         runCount,
         windowHours: canaryWindowHours(env),
         action: env.CANARY_ACTION || 'unknown',
+        patrolLiveness,
       })
       // The event name stays a literal so the registry-drift scanner
       // (render-ci-step-summary-registry-drift.test.mjs) keeps
@@ -492,6 +524,7 @@ export function main(mode, env = process.env) {
         level: record.level,
         status: record.status,
         run_count: record.run_count,
+        patrol_liveness: record.patrol_liveness,
         window_hours: record.window_hours,
         action: record.action,
       })
@@ -504,9 +537,12 @@ export function main(mode, env = process.env) {
       // as a passing canary: exit 1 after the record. "stale" is the
       // canary DETECTING its class (the alarm branch belongs to the
       // workflow's issue/comment steps), the same distinction
-      // patrol-summary draws for "burst". process.exit, not a
-      // returned code: this CLI's entrypoint calls main() without
-      // propagating its return value.
+      // patrol-summary draws for "burst". A "failure" on the patrol
+      // liveness leg is that step's DETECTED state, not a canary
+      // record error - its alarm branch belongs to the step that
+      // filed it, so the leg does not add an exit-1 arm here.
+      // process.exit, not a returned code: this CLI's entrypoint
+      // calls main() without propagating its return value.
       if (record.status !== 'pass' && record.status !== 'stale') process.exit(1)
       return 0
     }
