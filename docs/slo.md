@@ -732,6 +732,22 @@ outputs, so every patrol run whose list step succeeded carries a
 measured stuck verdict in the one grep-able record line.
 The wired state is pinned in both
 directions by `scripts/__tests__/stuck-queued-wiring-doc-drift.test.mjs`.
+The stuck arm's action rides the record beside its measurements
+(issue #4197, the console #25766 class, the layer above #4188): the
+record's `action` leg names only the burst arm's filings, so the
+stuck arm's filing has its own `stuck_action` leg from the closed
+vocabulary `none|issue|comment|cancel_clean|unknown` - `none` a
+MEASURED clean window, `issue`/`comment` the alarm branch's filing,
+`cancel_clean` reserved for a self-heal sweep, `unknown` an unbound
+action (never the measured did-nothing `none`). The script half is
+landed (the record leg, the vocabulary-validated `STUCK_ACTION` env,
+the `Stuck arm action` summary row); the workflow half - the stuck
+step's three `stuck_action` output writes and the summary step's
+`STUCK_ACTION` binding - is specced on Prevention spec 8's update
+for a workflows-capable lane, held by the
+`SUMMARY_STEP_BINDS_STUCK_ACTION` recorded-state pin so neither half
+can drift alone, and until it lands every record carries the honest
+`stuck_action: "unknown"`.
 The by-hand form still works from any checkout between patrol runs:
 `REPOSITORY=kubestellar/console-kb node
 scripts/startup-failure-patrol.mjs stuck-queued-count`.

@@ -823,6 +823,74 @@ the correct absent-measurement encoding:
           STUCK_RUN_COUNT: ${{ steps.stuck.outputs.count || 'unknown' }}
 ```
 
+The stuck arm's *action* has its own leg beside its measurements
+(issue #4197, the console #25766 class): the record's `action` leg
+names only the burst arm's filings (`PATROL_ACTION` is written by the
+burst steps alone), so a run whose stuck arm filed or commented on
+the stuck tracker would record `action: "none"` - a filing reads as
+an idle run in the one grep-able line. The script half is landed
+(`stuck_action` in the record with the closed vocabulary
+`none|issue|comment|cancel_clean|unknown`, vocabulary-validated env
+`STUCK_ACTION`, and the `Stuck arm action` summary row); `none` is a
+MEASURED clean window, `issue`/`comment` name the alarm branch's
+filing, `cancel_clean` is reserved for a self-heal sweep (none is
+wired here yet), and `unknown` - never `none` - is the
+absent-measurement default. The workflow half is specced here for a
+workflows-capable lane, two edits:
+
+First, in the stuck step (spec 13's step, which already carries
+`id: stuck` and publishes `count=`/`status=` before its alarm
+branch), add `stuck_action` writes on every non-error exit path,
+each BEFORE the exit it follows so the output survives into
+`steps.stuck.outputs`. On the measured-clean branch:
+
+```yaml
+          if [ "$COUNT" -eq 0 ]; then
+            # A MEASURED clean window: the stuck arm did nothing
+            # because there was nothing to do (never the absent
+            # measurement, which stays 'unknown').
+            echo "stuck_action=none" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+```
+
+and on the alarm branch's two filings:
+
+```yaml
+          if [ -n "$EXISTING" ]; then
+            echo "stuck_action=comment" >> "$GITHUB_OUTPUT"
+            gh issue comment "$EXISTING" --repo "$REPOSITORY" --body "$BODY"
+          else
+            echo "stuck_action=issue" >> "$GITHUB_OUTPUT"
+            gh label create "workflow-failure" --repo "$REPOSITORY" \
+              --description "Automated: a workflow-failure class the alert gates cannot see" \
+              --color "d93f0b" 2>/dev/null || true
+            gh issue create --repo "$REPOSITORY" --title "$SEARCH_TITLE" \
+              --label "workflow-failure,kind/bug,lifecycle/frozen" --body "$BODY"
+          fi
+          exit 1
+```
+
+Second, in this step's `env:` map, beside the two stuck-leg
+bindings:
+
+```yaml
+          # the stuck arm's action leg (#4197's workflow half): reads
+          # the stuck step's stuck_action output when it wrote one,
+          # 'unknown' when it did not - the absent-measurement
+          # default, never the measured did-nothing 'none'.
+          STUCK_ACTION: ${{ steps.stuck.outputs.stuck_action || 'unknown' }}
+```
+
+A dead stuck query exits the step before any output, which is the
+correct not-measurement encoding - the leg keeps its `unknown`
+default. The same change that lands these two edits must flip
+`SUMMARY_STEP_BINDS_STUCK_ACTION` from `false` to `true` in
+`scripts/__tests__/stuck-queued-wiring-doc-drift.test.mjs` (the
+#25697 recorded-broken-state convention; the pin fails in both
+directions - a landing without the flip, or a flip without the
+binding).
+
 Notes for the applier:
 
 - The `PATROL_STATUS` expression must not be simplified to read the
