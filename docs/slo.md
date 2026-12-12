@@ -685,6 +685,43 @@ zero-run window, so the patrol's liveness is watched by the same
 canary that watches the alert's (the by-hand form in spec 10 still
 works between canary runs).
 
+A sixth blind spot of a different shape exists on the run side: the
+run-that-never-starts class (a workflow run that enters `queued` and
+never starts has no conclusion, no jobs and no events, so no
+`workflow_run`-triggered arm can ever fire for it and no conclusion
+reading can ever see it). The worst case is a PR-gating workflow
+stuck this way: the check sits `queued` on the PR forever with no
+failure to alert on, silently blocking the merge. The sibling
+evidence shows the class is real and recurring - console 35 live
+instances (oldest 2026-03-05), docs 27 (oldest 2026-05-12),
+kubestellar-mcp 1 (queued since 2026-12-07), every one found by an
+agent querying the Actions API by hand - and this repository holds
+zero today, which is when the detector should land. **The tested
+script half has landed**: `scripts/startup-failure-patrol.mjs` gained
+the `stuck-queued-count` mode (one `run_count=<N>` line from the
+Actions API's own server-computed `total_count` over a server-side
+`created=*..<before>` window bounded by `STUCK_THRESHOLD_HOURS`,
+default 6h - far above this repository's ~0s queue latency - plus
+the status vocabulary line `clean` / `stuck` / `query_error`; exit 0
+whether the count is zero or non-zero, since a non-zero count is the
+detected state and the alarm branch belongs to the caller; exit 1 on
+a failed or unparsable query or a malformed threshold, so a dead
+query can never read as a clean window), with the pure helpers in
+`scripts/lib/startup-failure-patrol.mjs` and coverage in
+`scripts/__tests__/startup-failure-patrol.test.mjs` and the
+in-process `scripts/__tests__/startup-failure-patrol-main.test.mjs`.
+The workflow half has landed: the `Check for stuck queued runs`
+step in `startup-failure-patrol.yml` (Prevention spec 13, applied)
+invokes the mode on every patrol run whose list step succeeded,
+dedupes its alarm onto the stable `Workflow failure: run stuck in
+queued and never started` title through the tested
+`select-tracker` mode, and exits 1 on a non-zero count so a detected
+zombie reds the patrol job. The wired state is pinned in both
+directions by `scripts/__tests__/stuck-queued-wiring-doc-drift.test.mjs`.
+The by-hand form still works from any checkout between patrol runs:
+`REPOSITORY=kubestellar/console-kb node
+scripts/startup-failure-patrol.mjs stuck-queued-count`.
+
 Separately, the section 2 "known exception" above (`cncf-mission-gen.yml`'s
 `--admin` auto-merge bypassing `Mission Safety Scan` and `Validate Mission Schema`)
 is now resolved: PR [#3418](https://github.com/kubestellar/console-kb/pull/3418)

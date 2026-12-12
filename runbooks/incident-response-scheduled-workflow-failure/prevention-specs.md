@@ -1180,9 +1180,10 @@ shape: the three divergent pairs it reports on today's tree (the
 cncf-install-gen label-create pair and cncf-mission-gen's two
 report-counter pairs, unrelated to the dedup class) print as
 `::warning::` and the gate exits 0; the enforcement flip waits for a
-green release window. The suite's landing census pins all five sites
-invoking the mode and no workflow carrying either filter variant of
-the inline jq shape anymore.
+green release window. The suite's landing census pins the sites
+invoking the mode (five at the rewiring, six since spec 13's
+stuck-queued step added the patrol's third) and no workflow carrying
+either filter variant of the inline jq shape anymore.
 
 ### Spec 12: `alert-canary.yml` canary outcome-record step (the canary's own silent modes)
 
@@ -1287,4 +1288,138 @@ The by-hand form still works from any checkout:
 REPOSITORY=kubestellar/console-kb CANARY_STATUS=pass RUN_COUNT=100 \
   PATROL_LIVENESS=success \
   node scripts/workflow-failure-notify.mjs canary-summary
+```
+
+### Spec 13: `startup-failure-patrol.yml` stuck-queued step (the run-that-never-starts class)
+
+**Landed 2026-12-11** (the workflow-file half of #4181's script half,
+applied by a workflows-capable lane):
+`.github/workflows/startup-failure-patrol.yml` carries the
+`Check for stuck queued runs` step after the close-audit step exactly
+as the spec's shape prescribes - the count read through the mode's
+`run_count=` line, the stable tracker title, dedup through the tested
+`select-tracker` mode, and the alarm branch's `exit 1`. The prose and
+YAML that follow describe the pre-landing spec and are kept as the
+record of what this spec closed and why the step is shaped the way it
+is; the applier notes remain the triage guidance for a firing.
+
+**Both halves landed.** The `stuck-queued-count`
+mode of `scripts/startup-failure-patrol.mjs` (pure helpers
+`buildStuckQueuedUrl` / `stuckQueuedStatus` /
+`DEFAULT_STUCK_THRESHOLD_HOURS` in
+`scripts/lib/startup-failure-patrol.mjs`, pinned by
+`scripts/__tests__/startup-failure-patrol.test.mjs` and the in-process
+`scripts/__tests__/startup-failure-patrol-main.test.mjs`) counts the
+repository's runs still `queued` older than `STUCK_THRESHOLD_HOURS`
+(default 6h) over a server-side `created=*..<before>` window, reading
+the Actions API's server-computed `total_count` so a fetched-page cap
+can never undercount it, printing one `run_count=<N>` line plus the
+status vocabulary line, exiting 0 whether the count is zero or
+non-zero (a non-zero count is the detected state) and 1 on a failed or
+unparsable query or a malformed threshold. The workflow half is
+landed too (the banner above); the wired state is pinned in both
+directions by
+`scripts/__tests__/stuck-queued-wiring-doc-drift.test.mjs`.
+
+Why the step is owed: a run that enters `queued` and never starts has
+no conclusion, no jobs and no events, so every other detector this
+runbook names is blind to it (the detection section's "A run that
+never starts" bullet records the full blindness proof and the sibling
+evidence: console 35 live instances, docs 27, mcp 1, all found by
+hand). The worst case is a PR-gating workflow stuck this way: the
+check sits `queued` on the PR forever with no failure to alert on,
+silently blocking the merge. Console landed this exact step as its
+PR #25734 (in the patrol workflow, not the canary - either home
+satisfies the binding requirements, and the patrol is the landed
+sibling precedent); this spec is this repository's mechanical apply
+sheet for the same step.
+
+One edit to `.github/workflows/startup-failure-patrol.yml`: a step
+after the "Audit closed burst trackers" step (the last step today),
+so the stuck check runs on every patrol regardless of what the burst
+window held:
+
+```yaml
+      - name: Check for stuck queued runs
+        # The run-that-never-starts leg (this spec's script half): a
+        # run that enters `queued` and never starts has no
+        # conclusion, no jobs and no events, so every other detector
+        # is blind to it - list-runs queries runs that CONCLUDED
+        # startup_failure, and a zombie queued run never concludes.
+        # The count comes from the regression-tested
+        # stuck-queued-count mode of
+        # scripts/startup-failure-patrol.mjs: the server-side
+        # created=*.. window (STUCK_THRESHOLD_HOURS, default 6)
+        # excludes legitimately-queued young runs, and the exit
+        # contract mirrors list-runs - 0 on a successful query
+        # whether the count is zero or non-zero (the alarm branch
+        # belongs to this step), 1 on a failed or unparsable query or
+        # a malformed threshold, which reds the patrol job instead of
+        # reading as a clean window. The sed pipe reads the count
+        # line only (the mode also prints a `status=` line; a plain
+        # $(...) capture would carry both lines into the -gt guard
+        # and break it).
+        if: always() && steps.list.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          # select-tracker reads SEARCH_TITLE through requireEnv:
+          # the value must sit in this step's env: map, never only in
+          # an inline export the run block could drop. This step's
+          # stable title is the stuck-queued tracker's own, not the
+          # burst tracker's - a different class, a different issue.
+          SEARCH_TITLE: "Workflow failure: run stuck in queued and never started"
+        run: |
+          set -euo pipefail
+          COUNT=$(node scripts/startup-failure-patrol.mjs stuck-queued-count | sed -n 's/^run_count=//p')
+          echo "Runs stuck queued older than the threshold: $COUNT"
+          if [ "$COUNT" -eq 0 ]; then
+            exit 0
+          fi
+          # Dedup onto one stable title so a multi-day zombie comments
+          # one issue instead of filing one per day. The selection
+          # uses the tested select-tracker mode with the default
+          # workflow-failure label, the same label the else-branch
+          # below creates.
+          EXISTING=$(node scripts/workflow-failure-notify.mjs select-tracker)
+          BODY="A workflow run has been \`queued\` with zero jobs for longer than the stuck threshold (${COUNT} run(s) currently match). A run that never starts has no conclusion, so no failure-based alert can see it; on a PR-gating workflow this silently blocks the merge. Find and cancel the run(s): \`gh api \"repos/$REPOSITORY/actions/runs?status=queued&per_page=100\" --jq '.workflow_runs[] | [.id, .name, .created_at] | @tsv'\`, then \`gh api -X POST repos/$REPOSITORY/actions/runs/RUN-ID/cancel\` (a maintainer step; agents' tokens are denied the Actions write endpoints). See runbooks/incident-response-scheduled-workflow-failure/detection-and-response.md, 'A run that never starts (stuck queued)'. Patrol run: ${PATROL_RUN_URL}."
+          if [ -n "$EXISTING" ]; then
+            gh issue comment "$EXISTING" --repo "$REPOSITORY" --body "$BODY"
+          else
+            gh label create "workflow-failure" --repo "$REPOSITORY" \
+              --description "Automated: a workflow-failure class the alert gates cannot see" \
+              --color "d93f0b" 2>/dev/null || true
+            gh issue create --repo "$REPOSITORY" --title "$SEARCH_TITLE" \
+              --label "workflow-failure,kind/bug,lifecycle/frozen" --body "$BODY"
+          fi
+          exit 1
+```
+
+Notes for the applier:
+
+- The step needs `actions: read` (already granted to the job) for the
+  runs query and `issues: write` (already granted) for the
+  comment/create; nothing beyond the job's existing permissions.
+- `PATROL_RUN_URL` is the same env the patrol's comment steps already
+  export
+  (`${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}`);
+  carry it into this step's env the same way, or drop the sentence
+  from the body.
+- The dedup title `Workflow failure: run stuck in queued and never
+  started` is the stable cross-repo title every sibling port uses
+  (console's landed step, docs' #7910 spec, mcp's #1567 branch): keep
+  it byte-identical so a responder greps one shape org-wide.
+- The `if: always() && steps.list.outcome == 'success'` gate keeps
+  the stuck check running on every patrol exit path except a dead
+  list query (which already reds the job); the mode's own exit 1 on a
+  dead count query reds the job through this step.
+- The docs flip in the same change that lands the step: the detection
+  section's "The mode is not yet invoked by any workflow" caveat and
+  the `docs/slo.md` entry's pending wording drop, exactly as the
+  `stuck-queued-wiring-doc-drift` suite pins in both directions.
+
+Until the step lands, the by-hand form works from any checkout:
+
+```sh
+REPOSITORY=kubestellar/console-kb node scripts/startup-failure-patrol.mjs stuck-queued-count
 ```

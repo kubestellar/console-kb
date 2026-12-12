@@ -38,6 +38,34 @@
  *     detector for its class, so its own outcome record is the one
  *     place a silently skipped or failing patrol would otherwise
  *     leave nothing grep-able behind.
+ *   node scripts/startup-failure-patrol.mjs stuck-queued-count
+ *     The stuck-run observer (the run-that-never-starts class, the
+ *     port of kubestellar-mcp's stuck-queued-count #1552; console
+ *     #25722 and docs #7905 are the Node siblings): counts the
+ *     repository's workflow runs that are STILL `queued` older than
+ *     a threshold. No existing detector can see this class - the
+ *     canary steps count the alert's and the patrol's own runs,
+ *     list-runs queries runs that CONCLUDED `startup_failure`, and
+ *     every notify-style alert fires on a failure conclusion - a run
+ *     that never starts has no conclusion, no jobs and no events, so
+ *     it sits invisible in the Actions tab forever while a
+ *     PR-gating workflow stuck this way would block its merge with a
+ *     pending check no gate can red. The sibling evidence: console
+ *     35 live instances (oldest 2026-03-05), docs 27 (oldest
+ *     2026-05-12), mcp 1; this repository 0 today, which is when the
+ *     detector should land. Queries
+ *     `repos/<repo>/actions/runs?status=queued&created=*..<before>`
+ *     (the server-side window excludes legitimately-queued young
+ *     runs: this repository's queue latency is ~0s, so
+ *     STUCK_THRESHOLD_HOURS defaults to 6, far above any legitimate
+ *     delay) and prints `run_count=<N>` where N is the API's
+ *     server-computed total_count (per_page=1, the same exact-total
+ *     mechanism the canary count modes use), plus the status
+ *     vocabulary line. A non-zero count is the DETECTED state and
+ *     still exits 0: the alarm branch (filing the stuck-run issue)
+ *     belongs to the caller. A failed or unparsable query exits 1
+ *     with no count line, so a dead query can never read as a clean
+ *     window.
  *
  * Required env vars (mirroring the alert workflow's context):
  *   REPOSITORY      - e.g. "kubestellar/console-kb"
@@ -62,6 +90,15 @@
  *                     about the window ("none", "issue", "comment",
  *                     "clean_window", "skipped"); defaults to
  *                     "unknown"
+ *   STUCK_THRESHOLD_HOURS - stuck-queued-count only: how old a run
+ *                     still in `queued` must be before it counts as
+ *                     stuck (default 6; this repository's queue
+ *                     latency is ~0s, so 6h is far above any
+ *                     legitimate delay while still catching a
+ *                     same-day zombie). A malformed value exits 1
+ *                     rather than silently widening or narrowing the
+ *                     window (the same contract LOOKBACK_HOURS
+ *                     carries)
  *   GH              - override the gh binary (used by tests)
  *
  * Exit status: list-runs 0 on a successful query (an empty window is a
@@ -70,7 +107,11 @@
  * patrol-summary 0 when PATROL_STATUS is "pass" or "burst" and 1 on
  * "query_error" or any other value, so a step wired with
  * `if: always()` still surfaces the query failure through the job
- * conclusion.
+ * conclusion; stuck-queued-count 0 on a successful query whether the
+ * count is zero or non-zero (a non-zero count is the detected state,
+ * the alarm branch is the caller's) and 1 on a failed or unparsable
+ * query or a malformed STUCK_THRESHOLD_HOURS, so a dead query can
+ * never read as a clean window.
  *
  * Stdout-only structured output: no exporter, metrics backend, or
  * off-box data flow is added. The query uses `gh api` with the
@@ -85,6 +126,7 @@ import { createLogger } from './lib/logger.mjs'
 import { appendStepSummaryTable } from './lib/step-summary-table.mjs'
 import {
   buildRunsUrl,
+  buildStuckQueuedUrl,
   lookbackCutoff,
   filterRunsToWindow,
   resolvePolicyCutoffMs,
@@ -95,10 +137,12 @@ import {
   PATROL_SUMMARY_ROWS,
   hasMorePages,
   pageRunCount,
+  stuckQueuedStatus,
   RUNS_JQ,
   MAX_BUFFER_BYTES,
   DEFAULT_LOOKBACK_HOURS,
   DEFAULT_POLICY_CUTOFF_ISO,
+  DEFAULT_STUCK_THRESHOLD_HOURS,
   MAX_PAGES,
   PATROL_EVENT,
 } from './lib/startup-failure-patrol.mjs'
@@ -128,6 +172,75 @@ function lookbackHours(env) {
     process.exit(1)
   }
   return parsed
+}
+
+/**
+ * The stuck-run threshold for `stuck-queued-count`, from
+ * STUCK_THRESHOLD_HOURS. Malformed input fails loudly rather than
+ * silently widening or narrowing the window — the same contract
+ * lookbackHours carries: a NaN threshold read as "everything" would
+ * count legitimately-queued young runs as stuck; read as "nothing",
+ * it would never fire on any zombie.
+ * @param {object} env
+ * @returns {number}
+ */
+function stuckThresholdHours(env) {
+  const raw = env.STUCK_THRESHOLD_HOURS
+  if (raw === undefined || raw === '') return DEFAULT_STUCK_THRESHOLD_HOURS
+  const parsed = Number(raw)
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    process.stderr.write(
+      `startup-failure-patrol.mjs: invalid STUCK_THRESHOLD_HOURS '${raw}' (expected a positive number)\n`,
+    )
+    process.exit(1)
+  }
+  return parsed
+}
+
+/**
+ * The count query behind `stuck-queued-count`: runs
+ * `gh api <url> --jq .total_count` and returns the server-computed
+ * integer. The count is the Actions API's own server-computed
+ * `total_count` for the window (`per_page=1` keeps one run body on
+ * the wire while the total stays exact no matter how many runs the
+ * window holds — the same exact-total mechanism the canary count
+ * modes use); the `--jq` projection keeps stdout to the single
+ * integer.
+ *
+ * A dead query must fail the mode, never read as a clean window: this
+ * helper exits 1 with a mode-scoped diagnostic and no count line is
+ * printed by the caller (a false all-clear AND a false alarm are both
+ * failures of the one detector the class has). An unparsable response
+ * takes the same path — `total_count` is a JSON number, so anything
+ * non-numeric is a corrupt or stub-drifted result, not a zero.
+ *
+ * Reuses fetchActions (the one ledgered exec site) so the argv stays
+ * behind the same named validators: the URL is env-bounded
+ * (REPOSITORY plus the lib half's builder) and the projection is a
+ * constant.
+ *
+ * @param {object} args
+ * @param {string} args.ghBin - the gh binary (env.GH override or 'gh')
+ * @param {string} args.url - the gh api path+query
+ * @param {string} args.mode - the mode name, for the diagnostic
+ * @param {string} args.context - the query's identifying context, for
+ *   the diagnostic
+ * @returns {string} the count as a string of digits
+ */
+function queryRunCount({ ghBin, url, mode, context }) {
+  let count
+  try {
+    count = fetchActions(ghBin, url, MAX_BUFFER_BYTES, '.total_count').trim()
+    if (!/^\d+$/.test(count)) {
+      throw new Error(`unexpected gh output (expected a count, got ${JSON.stringify(count)})`)
+    }
+  } catch (err) {
+    process.stderr.write(
+      `startup-failure-patrol.mjs: ${mode}: gh api failed for ${context}: ${err.message}\n`,
+    )
+    process.exit(1)
+  }
+  return count
 }
 
 /**
@@ -319,9 +432,41 @@ export function main(mode, env = process.env, stdout = process.stdout) {
       if (record.status !== 'pass' && record.status !== 'burst') process.exit(1)
       return 0
     }
+    case 'stuck-queued-count': {
+      // The stuck-run observer (the run-that-never-starts class, the
+      // port of kubestellar-mcp's stuck-queued-count #1552; console
+      // #25722 and docs #7905 are the Node siblings): counts this
+      // repository's workflow runs that are STILL `queued` older than
+      // STUCK_THRESHOLD_HOURS. A run that never starts has no
+      // conclusion, no jobs and no events, so no other mode or
+      // workflow in this repository can observe it (the canary steps
+      // count the alert's and the patrol's own runs; list-runs
+      // queries concluded startup_failure runs). The window is stated
+      // once, server-side, in the created=*..<before> parameter, so
+      // legitimately-queued young runs are excluded by the API, not
+      // by a client-side filter that could disagree with it.
+      const repository = requireEnv('REPOSITORY', env)
+      const thresholdHours = stuckThresholdHours(env)
+      const now = envNow(env)
+      const beforeIso = lookbackCutoff(thresholdHours, now)
+      const url = buildStuckQueuedUrl(repository, beforeIso)
+      const count = queryRunCount({
+        ghBin: env.GH || 'gh',
+        url,
+        mode: 'stuck-queued-count',
+        context: `repo=${repository} status=queued window=*..${beforeIso}`,
+      })
+      // A non-zero count is the DETECTED state and still exits 0: the
+      // alarm branch (filing the stuck-run issue, exiting 1 to red the
+      // caller) belongs to the caller, not this mode - the same
+      // polarity list-runs carries for its burst window.
+      stdout.write(`run_count=${count}\n`)
+      stdout.write(`status=${stuckQueuedStatus(count)}\n`)
+      return 0
+    }
     default:
       process.stderr.write(
-        `startup-failure-patrol.mjs: unknown mode '${mode}' (expected list-runs|patrol-body|clean-window-body|patrol-summary)\n`,
+        `startup-failure-patrol.mjs: unknown mode '${mode}' (expected list-runs|patrol-body|clean-window-body|patrol-summary|stuck-queued-count)\n`,
       )
       process.exit(1)
   }
