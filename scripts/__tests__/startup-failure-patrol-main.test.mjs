@@ -530,6 +530,10 @@ describe('startup-failure-patrol.mjs main() — patrol-summary', () => {
       level: 'info',
       status: 'pass',
       run_count: '0',
+      // the absent-measurement defaults (issue #4188): unbound stuck
+      // legs read unknown, never clean
+      stuck_status: 'unknown',
+      stuck_run_count: 'unknown',
       lookback_hours: 26,
       action: 'clean_window',
     })
@@ -569,6 +573,203 @@ describe('startup-failure-patrol.mjs main() — patrol-summary', () => {
     )
 
     expect(exitSpy).toHaveBeenCalledWith(1)
+  })
+
+  // ── the stuck legs, in-process (issue #4188; the spawn suite above
+  // holds the same contracts through a real child process - these
+  // are the lines the per-file coverage floor measures) ─────────────
+  it('carries bound STUCK_STATUS/STUCK_RUN_COUNT legs in the record', async () => {
+    const cap = capturedStdout()
+    const { main } = await loadModule()
+    const code = main(
+      'patrol-summary',
+      {
+        ...BASE_ENV,
+        PATROL_STATUS: 'pass',
+        RUN_COUNT: '0',
+        STUCK_STATUS: 'stuck',
+        STUCK_RUN_COUNT: '3',
+      },
+      cap.stdout,
+    )
+
+    // a detection is an incident marker, not a patrol failure: exit 0
+    expect(code).toBe(0)
+    const stdoutCalls = process.stdout.write.mock.calls.map(([chunk]) => String(chunk))
+    const recordLine = stdoutCalls.find((l) => l.includes('startup-failure-patrol-summary'))
+    const record = JSON.parse(recordLine)
+    expect(record).toMatchObject({
+      stuck_status: 'stuck',
+      stuck_run_count: '3',
+      level: 'info',
+    })
+  })
+
+  it('exits 1 for a stuck query_error leg even on a healthy burst window', async () => {
+    // The summary step runs if: always(), so it is the step that can
+    // wash the stuck step's own red out; the exit must not let it.
+    const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => undefined)
+    const { main } = await loadModule()
+    main(
+      'patrol-summary',
+      {
+        ...BASE_ENV,
+        PATROL_STATUS: 'pass',
+        RUN_COUNT: '0',
+        STUCK_STATUS: 'query_error',
+        STUCK_RUN_COUNT: 'unknown',
+      },
+      capturedStdout().stdout,
+    )
+
+    const stdoutCalls = process.stdout.write.mock.calls.map(([chunk]) => String(chunk))
+    const recordLine = stdoutCalls.find((l) => l.includes('startup-failure-patrol-summary'))
+    const record = JSON.parse(recordLine)
+    expect(record).toMatchObject({
+      stuck_status: 'query_error',
+      level: 'error',
+    })
+    expect(exitSpy).toHaveBeenCalledWith(1)
+  })
+
+  it('exits 1 on an invalid STUCK_STATUS before any emission', async () => {
+    const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => undefined)
+    const { main } = await loadModule()
+    main(
+      'patrol-summary',
+      {
+        ...BASE_ENV,
+        PATROL_STATUS: 'pass',
+        RUN_COUNT: '0',
+        STUCK_STATUS: 'green',
+        STUCK_RUN_COUNT: '3',
+      },
+      capturedStdout().stdout,
+    )
+
+    expect(exitSpy).toHaveBeenCalledWith(1)
+    const errText = stderrSpy.mock.calls.map(([chunk]) => String(chunk)).join('')
+    expect(errText).toContain("invalid STUCK_STATUS 'green'")
+  })
+
+  it('exits 1 on a STUCK_RUN_COUNT that disagrees with STUCK_STATUS', async () => {
+    const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => undefined)
+    const { main } = await loadModule()
+    main(
+      'patrol-summary',
+      {
+        ...BASE_ENV,
+        PATROL_STATUS: 'pass',
+        RUN_COUNT: '0',
+        STUCK_STATUS: 'clean',
+        STUCK_RUN_COUNT: '7',
+      },
+      capturedStdout().stdout,
+    )
+
+    expect(exitSpy).toHaveBeenCalledWith(1)
+    const errText = stderrSpy.mock.calls.map(([chunk]) => String(chunk)).join('')
+    expect(errText).toContain("STUCK_RUN_COUNT '7' does not match STUCK_STATUS 'clean'")
+  })
+
+  it('exits 1 on an unknown STUCK_STATUS riding a numeric STUCK_RUN_COUNT', async () => {
+    // The one pair the mode itself can never produce (a successful
+    // stuck query prints status=clean|stuck, a dead query exits before
+    // any output), so its only source is a broken binding - the same
+    // class the fail-fast rule exists for. Only the fallback pair
+    // unknown/unknown reads as the absent measurement.
+    const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => undefined)
+    const { main } = await loadModule()
+    main(
+      'patrol-summary',
+      {
+        ...BASE_ENV,
+        PATROL_STATUS: 'pass',
+        RUN_COUNT: '0',
+        STUCK_STATUS: 'unknown',
+        STUCK_RUN_COUNT: '3',
+      },
+      capturedStdout().stdout,
+    )
+
+    expect(exitSpy).toHaveBeenCalledWith(1)
+    const errText = stderrSpy.mock.calls.map(([chunk]) => String(chunk)).join('')
+    expect(errText).toContain("STUCK_RUN_COUNT '3' does not match STUCK_STATUS 'unknown' (expected unknown)")
+    // (the spawn suite's twin arm proves the fail-fast is BEFORE any
+    // emission; the mocked process.exit here returns, so this suite
+    // cannot observe the stop itself)
+  })
+
+  it('exits 1 on a numeric STUCK_RUN_COUNT with no STUCK_STATUS bound', async () => {
+    // The same broken binding through the absent arm: half-bound
+    // legs are not a measurement either.
+    const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => undefined)
+    const { main } = await loadModule()
+    main(
+      'patrol-summary',
+      {
+        ...BASE_ENV,
+        PATROL_STATUS: 'pass',
+        RUN_COUNT: '0',
+        STUCK_RUN_COUNT: '3',
+      },
+      capturedStdout().stdout,
+    )
+
+    expect(exitSpy).toHaveBeenCalledWith(1)
+    const errText = stderrSpy.mock.calls.map(([chunk]) => String(chunk)).join('')
+    expect(errText).toContain("STUCK_RUN_COUNT '3' does not match STUCK_STATUS 'unknown' (expected unknown)")
+  })
+
+  it('records the unknown/unknown fallback pair as the absent measurement', async () => {
+    // The workflow binding's own fallback arms (`|| 'unknown'` on
+    // both legs when the stuck step was skipped or died before
+    // publishing) must read exactly like leaving both unbound.
+    const cap = capturedStdout()
+    const { main } = await loadModule()
+    const code = main(
+      'patrol-summary',
+      {
+        ...BASE_ENV,
+        PATROL_STATUS: 'pass',
+        RUN_COUNT: '0',
+        STUCK_STATUS: 'unknown',
+        STUCK_RUN_COUNT: 'unknown',
+      },
+      cap.stdout,
+    )
+
+    expect(code).toBe(0)
+    const stdoutCalls = process.stdout.write.mock.calls.map(([chunk]) => String(chunk))
+    const recordLine = stdoutCalls.find((l) => l.includes('startup-failure-patrol-summary'))
+    const record = JSON.parse(recordLine)
+    expect(record).toMatchObject({
+      stuck_status: 'unknown',
+      stuck_run_count: 'unknown',
+      level: 'info',
+    })
+  })
+
+  it('exits 1 on a fractional STUCK_RUN_COUNT under a stuck status', async () => {
+    // queryRunCount only ever emits digit-only counts; the
+    // diagnostic's "positive integer" must be enforced, not stated.
+    const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => undefined)
+    const { main } = await loadModule()
+    main(
+      'patrol-summary',
+      {
+        ...BASE_ENV,
+        PATROL_STATUS: 'pass',
+        RUN_COUNT: '0',
+        STUCK_STATUS: 'stuck',
+        STUCK_RUN_COUNT: '1.5',
+      },
+      capturedStdout().stdout,
+    )
+
+    expect(exitSpy).toHaveBeenCalledWith(1)
+    const errText = stderrSpy.mock.calls.map(([chunk]) => String(chunk)).join('')
+    expect(errText).toContain("STUCK_RUN_COUNT '1.5' does not match STUCK_STATUS 'stuck' (expected a positive integer)")
   })
 
   it('exits 1 on a missing PATROL_STATUS', async () => {

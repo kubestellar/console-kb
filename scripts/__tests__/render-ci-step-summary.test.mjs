@@ -436,4 +436,81 @@ describe('render-ci-step-summary.mjs renderSummary', () => {
     expect(out).toContain('| Stale entries | 2 |')
     expect(out).toContain('| Result | ❌ drift |')
   })
+
+  // The patrol record's verdict keys on BOTH windows (#4189's review
+  // finding): a stuck query_error riding a passing burst window is an
+  // error-level record whose CLI exits 1, and must never render the
+  // clean "✅ pass" the burst window alone would give it.
+  it('renders a stuck query_error patrol record as a failure even on a passing burst window', () => {
+    const input = JSON.stringify({
+      event: 'startup-failure-patrol-summary',
+      level: 'error',
+      status: 'pass',
+      run_count: '0',
+      stuck_status: 'query_error',
+      stuck_run_count: 'unknown',
+      lookback_hours: 26,
+      action: 'none',
+    })
+
+    const out = renderSummary(input)
+
+    expect(out).toContain('| Stuck-queued status | query_error |')
+    expect(out).toContain('| Runs stuck queued | unknown |')
+    expect(out).toContain('| Result | ❌ stuck query_error |')
+    expect(out).not.toContain('| Result | ✅ pass |')
+  })
+
+  it('renders a burst-window query_error patrol record with the query_error icon', () => {
+    const input = JSON.stringify({
+      event: 'startup-failure-patrol-summary',
+      level: 'error',
+      status: 'query_error',
+      run_count: 'unknown',
+      stuck_status: 'unknown',
+      stuck_run_count: 'unknown',
+      lookback_hours: 26,
+      action: 'none',
+    })
+
+    const out = renderSummary(input)
+
+    expect(out).toContain('| Result | ❌ query_error |')
+  })
+
+  it('renders a detected stuck patrol record as a stuck incident, not a failure', () => {
+    const input = JSON.stringify({
+      event: 'startup-failure-patrol-summary',
+      level: 'info',
+      status: 'pass',
+      run_count: '0',
+      stuck_status: 'stuck',
+      stuck_run_count: '3',
+      lookback_hours: 26,
+      action: 'issue',
+    })
+
+    const out = renderSummary(input)
+
+    expect(out).toContain('| Result | 🚨 stuck |')
+    expect(out).not.toContain('| Result | ✅ pass |')
+  })
+
+  it('renders a clean two-window patrol record as a pass', () => {
+    const input = JSON.stringify({
+      event: 'startup-failure-patrol-summary',
+      level: 'info',
+      status: 'pass',
+      run_count: '0',
+      stuck_status: 'clean',
+      stuck_run_count: '0',
+      lookback_hours: 26,
+      action: 'none',
+    })
+
+    const out = renderSummary(input)
+
+    expect(out).toContain('| Stuck-queued status | clean |')
+    expect(out).toContain('| Result | ✅ pass |')
+  })
 })

@@ -188,4 +188,55 @@ describe('stuck-queued-count wiring doc drift', () => {
     // mode name.
     expect(entry).toContain('stuck-queued-count')
   })
+
+  // The summary step's stuck-leg bindings (issue #4188, the console
+  // #25697/#25736 pin convention): the patrol workflow's "Write patrol
+  // outcome record" step must read STUCK_STATUS/STUCK_RUN_COUNT from
+  // the stuck step's outputs once the stuck step moves before it and
+  // publishes them. Both halves have landed: the script half carried
+  // the record's stuck legs, and the workflows lane landed the step
+  // move (the stuck step now sits before the record step), the
+  // id: stuck outputs capture and the two env lines, flipping this
+  // constant to true in the same change - exactly as the console
+  // sibling's pin did. The pin now fails in both directions: dropping
+  // either env line, or flipping the constant back on a head that
+  // still carries them.
+  it('records whether the summary step binds the stuck legs, matching the workflow state', () => {
+    const SUMMARY_STEP_BINDS_STUCK_LEGS = true
+    const wf = readFileSync(join(WORKFLOWS_DIR, 'startup-failure-patrol.yml'), 'utf8')
+    // walk the workflow's steps the way the engine does: split on the
+    // step bullet at 6-space indent
+    const steps = wf.split(/^ {6}- /m).slice(1)
+    const summaryStep = steps.find((s) => /Write patrol outcome record/.test(s.split('\n')[0]))
+    expect(summaryStep, 'the patrol workflow has a summary step').toBeDefined()
+    const envHeader = /\n {8}env:\n/.exec(summaryStep)
+    // Both legs tracked independently: a single surviving line must
+    // NOT satisfy the pin. The precise silent-degradation case this
+    // pin exists to catch is a workflow edit dropping exactly one
+    // binding - a dropped STUCK_STATUS line leaves the record falling
+    // back to stuck_status=unknown while stuck_run_count still
+    // carries the measurement, a mixed verdict the record's polarity
+    // rules cannot express - so a first-match break (the pin's earlier
+    // shape) let the one-line drop pass that the both-directions
+    // comment below already claimed the pin caught.
+    let bindsStatus = false
+    let bindsCount = false
+    if (envHeader !== null) {
+      const envLines = summaryStep.slice(envHeader.index + envHeader[0].length).split('\n')
+      for (const line of envLines) {
+        if (line.trim() === '') continue
+        const indent = line.length - line.trimStart().length
+        if (indent <= 8) break
+        if (/^ {10}STUCK_STATUS:/.test(line)) bindsStatus = true
+        if (/^ {10}STUCK_RUN_COUNT:/.test(line)) bindsCount = true
+      }
+    }
+    const binds = bindsStatus && bindsCount
+    expect(binds).toBe(
+      SUMMARY_STEP_BINDS_STUCK_LEGS,
+      binds
+        ? 'the summary step binds the stuck legs as the constant expects: if this fails, SUMMARY_STEP_BINDS_STUCK_LEGS was flipped to true on a head that still carries the env lines - restore the constant to the recorded state or land the env lines with it'
+        : 'the summary step does not yet bind both STUCK_STATUS and STUCK_RUN_COUNT (the stuck-legs record PR left the workflow half to a workflows-capable lane): when that lane lands the two env lines, it must flip SUMMARY_STEP_BINDS_STUCK_LEGS to true in the same change - and a head that carries only ONE of the two lines is the silent-degradation drop this pin fails on',
+    )
+  })
 })

@@ -445,6 +445,20 @@ export function patrolStatus(runCount) {
  * step-summary table renders. `run_count` stays a string so the
  * literal `unknown` (a failed query) can never be parsed as a clean
  * `0` by anything reading the record numerically.
+ *
+ * A patrol run measures TWO windows (issue #4188, the console #25737
+ * landed shape): the `pull_request_target` `startup_failure` burst
+ * window (`list-runs`, the `status`/`run_count` legs) and the
+ * run-that-never-starts window (`stuck-queued-count`, the
+ * `stuck_status`/`stuck_run_count` legs). The stuck legs default to
+ * the literal `"unknown"` - never `"clean"`/`"0"` - so an absent
+ * measurement reads as unmeasured, never as measured-clean (a future
+ * workflow edit that drops the stuck env bindings must surface as
+ * `unknown`, not silently convert every patrol run into an all-clear
+ * for the stuck class). The record's level goes `error` when EITHER
+ * window's status is `query_error`: a dead query on one window must
+ * not ride a record the other window's health renders `info`.
+ *
  * @param {object} options
  * @param {'pass'|'burst'|'query_error'} options.status - from
  *        {@link patrolStatus}
@@ -454,6 +468,13 @@ export function patrolStatus(runCount) {
  * @param {string} [options.action] - what the workflow did about the
  *        window ("none", "issue", "comment", "clean_window",
  *        "skipped"); defaults to "unknown"
+ * @param {'clean'|'stuck'|'query_error'|'unknown'} [options.stuckStatus] -
+ *        from {@link stuckQueuedStatus} (the stuck step's own
+ *        vocabulary) or the literal "unknown" when the stuck window
+ *        was not measured in this run's wiring; defaults to "unknown"
+ * @param {string} [options.stuckRunCount] - the stuck window's
+ *        `run_count` output, or the literal "unknown" after a failed
+ *        query; defaults to "unknown"
  * @returns {Record<string, string|number>} the bounded record
  */
 export function buildPatrolSummaryRecord({
@@ -461,11 +482,15 @@ export function buildPatrolSummaryRecord({
   runCount,
   lookbackHours = DEFAULT_LOOKBACK_HOURS,
   action = 'unknown',
+  stuckStatus = 'unknown',
+  stuckRunCount = 'unknown',
 } = {}) {
   return {
-    level: status === 'query_error' ? 'error' : 'info',
+    level: status === 'query_error' || stuckStatus === 'query_error' ? 'error' : 'info',
     status,
     run_count: String(runCount),
+    stuck_status: String(stuckStatus),
+    stuck_run_count: String(stuckRunCount),
     lookback_hours: lookbackHours,
     action,
   }
@@ -478,11 +503,15 @@ export function buildPatrolSummaryRecord({
  * `lib/generation-run-summary.mjs` convention) so the in-process
  * table the CLI appends and the registry-driven table
  * `render-ci-step-summary.mjs` posts from a tee'd log cannot drift
- * apart.
+ * apart. The stuck legs follow the burst legs they shadow (the burst
+ * window first, the stuck window second - the same order the
+ * workflow's steps measure them in).
  */
 export const PATROL_SUMMARY_ROWS = [
   ['status', 'Status'],
   ['run_count', 'Runs in window'],
+  ['stuck_status', 'Stuck-queued status'],
+  ['stuck_run_count', 'Runs stuck queued'],
   ['lookback_hours', 'Lookback (h)'],
   ['action', 'Action'],
 ]
