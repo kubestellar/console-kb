@@ -48,11 +48,15 @@ import {
   hasMorePages,
   pageRunCount,
   stuckQueuedStatus,
+  unvalidatedStatus,
+  buildUnvalidatedCandidatesUrl,
+  buildRunJobsCountUrl,
   RUNS_JQ,
   MAX_BUFFER_BYTES,
   PER_PAGE,
   DEFAULT_LOOKBACK_HOURS,
   DEFAULT_STUCK_THRESHOLD_HOURS,
+  DEFAULT_UNVALIDATED_WINDOW_HOURS,
   PAGE_RUNS_PREFIX,
 } from '../lib/startup-failure-patrol.mjs'
 
@@ -645,14 +649,16 @@ describe('CLI patrol-summary', () => {
       RUN_COUNT: '0',
       PATROL_ACTION: 'none',
     })
-    // The three-legged record (issue #4188 then #4197): the stuck
-    // legs default to the literal unknown - never clean - when the
-    // caller binds no stuck env, and the stuck arm's action defaults
-    // to unknown too - never none, the measured did-nothing word -
-    // the absent-measurement polarity the record contract requires
-    // (the console #25737/#25768 landed shapes).
+    // The three-legged record (issue #4188 then #4197) plus the
+    // unvalidated legs (the docs #7929 port): the stuck legs default
+    // to the literal unknown - never clean - when the caller binds no
+    // stuck env, the stuck arm's action defaults to unknown too -
+    // never none, the measured did-nothing word - and the
+    // unvalidated legs carry the same absent-measurement polarity
+    // (the console #25737/#25768 landed shapes, the docs #7930
+    // shape).
     expect(out).toBe(
-      '{"event":"startup-failure-patrol-summary","level":"info","status":"pass","run_count":"0","stuck_status":"unknown","stuck_run_count":"unknown","stuck_action":"unknown","lookback_hours":26,"action":"none"}\n',
+      '{"event":"startup-failure-patrol-summary","level":"info","status":"pass","run_count":"0","stuck_status":"unknown","stuck_run_count":"unknown","stuck_action":"unknown","unvalidated_status":"unknown","unvalidated_run_count":"unknown","lookback_hours":26,"action":"none"}\n',
     )
   })
 
@@ -1035,6 +1041,8 @@ describe('buildPatrolSummaryRecord', () => {
       stuck_status: 'unknown',
       stuck_run_count: 'unknown',
       stuck_action: 'unknown',
+      unvalidated_status: 'unknown',
+      unvalidated_run_count: 'unknown',
       lookback_hours: 26,
       action: 'issue',
     })
@@ -1050,9 +1058,12 @@ describe('buildPatrolSummaryRecord', () => {
     expect(record.level).toBe('error')
     expect(record.run_count).toBe('unknown')
     expect(record.action).toBe('skipped')
-    // the stuck legs carry the same absent-measurement polarity
+    // the stuck and unvalidated legs carry the same
+    // absent-measurement polarity
     expect(record.stuck_status).toBe('unknown')
     expect(record.stuck_run_count).toBe('unknown')
+    expect(record.unvalidated_status).toBe('unknown')
+    expect(record.unvalidated_run_count).toBe('unknown')
   })
 
   it('defaults lookback to the patrol default and action to unknown', () => {
@@ -1189,6 +1200,75 @@ describe('buildPatrolSummaryRecord', () => {
     // measurements and before the trailer rows
     expect(keys.indexOf('stuck_action')).toBeGreaterThan(keys.indexOf('stuck_run_count'))
     expect(keys.indexOf('lookback_hours')).toBeGreaterThan(keys.indexOf('stuck_action'))
+  })
+
+  // ── the unvalidated legs of the record (the port of docs' #7929:
+  // a patrol run measures THREE windows, and the record must carry
+  // the third or a detected unvalidated window reads as a passing
+  // patrol in the one grep-able line) ─────────────────────────────
+  it('carries the unvalidated window as part of the record, not a separate one', () => {
+    const record = buildPatrolSummaryRecord({
+      status: 'pass',
+      runCount: '0',
+      lookbackHours: 26,
+      action: 'clean_window',
+      unvalidatedStatus: 'detected',
+      unvalidatedRunCount: '12',
+    })
+    expect(record.unvalidated_status).toBe('detected')
+    expect(record.unvalidated_run_count).toBe('12')
+    // the burst and stuck legs stay unchanged (additive, not a rename)
+    expect(record.status).toBe('pass')
+    expect(record.run_count).toBe('0')
+    expect(record.stuck_status).toBe('unknown')
+  })
+
+  it('omitted unvalidated legs default to unknown, never clean', () => {
+    // The polarity rule every count in this record carries: an absent
+    // measurement is "unknown", never a zero. A workflow edit that
+    // drops the unvalidated env bindings must produce a record that
+    // cannot be read as a clean unvalidated window.
+    const record = buildPatrolSummaryRecord({ status: 'pass', runCount: '0' })
+    expect(record.unvalidated_status).toBe('unknown')
+    expect(record.unvalidated_run_count).toBe('unknown')
+  })
+
+  it('a query_error unvalidated leg raises the record level; a detection stays info', () => {
+    // The unvalidated step reds the job on a dead query (exit 1 under
+    // its set -euo pipefail), but the record is emitted by the
+    // summary step with if: always() - the record's own level line is
+    // where a grep-able "error" appears for the dead unvalidated
+    // query, the same encoding the stuck and burst legs carry.
+    const record = buildPatrolSummaryRecord({
+      status: 'pass',
+      runCount: '0',
+      unvalidatedStatus: 'query_error',
+      unvalidatedRunCount: 'unknown',
+    })
+    expect(record.level).toBe('error')
+    // and an unvalidated detection is an incident marker, not a
+    // patrol failure (the same level rule the burst and stuck legs
+    // carry)
+    const detection = buildPatrolSummaryRecord({
+      status: 'pass',
+      runCount: '0',
+      unvalidatedStatus: 'detected',
+      unvalidatedRunCount: '12',
+    })
+    expect(detection.level).toBe('info')
+  })
+
+  it('PATROL_SUMMARY_ROWS renders the unvalidated legs after the stuck legs', () => {
+    // The rows list is what the $GITHUB_STEP_SUMMARY table renders; a
+    // record field without a row is invisible in the summary tab (the
+    // one surface a green run leaves behind).
+    const keys = PATROL_SUMMARY_ROWS.map(([key]) => key)
+    expect(keys).toContain('unvalidated_status')
+    expect(keys).toContain('unvalidated_run_count')
+    // order: the unvalidated legs follow the stuck legs they shadow
+    expect(keys.indexOf('unvalidated_status')).toBeGreaterThan(keys.indexOf('stuck_action'))
+    expect(keys.indexOf('unvalidated_run_count')).toBeGreaterThan(keys.indexOf('unvalidated_status'))
+    expect(keys.indexOf('lookback_hours')).toBeGreaterThan(keys.indexOf('unvalidated_run_count'))
   })
 })
 
@@ -1494,5 +1574,344 @@ describe('stuck-queued-count lib helpers', () => {
     expect(stuckQueuedStatus(undefined)).toBe('query_error')
     expect(stuckQueuedStatus('NaN')).toBe('query_error')
     expect(stuckQueuedStatus(-1)).toBe('query_error')
+  })
+})
+
+// The merged-without-validation observer (the port of docs' #7929:
+// fork PRs merge with zero validation - tide merges while
+// needs-ok-to-test is attached, Actions records it as
+// failure-with-zero-jobs no detector sees; this repository's live
+// instances are PR #4161/#4167, 12 zero-job red runs on 2026-12-11).
+//
+// The mode counts `pull_request` runs concluded `failure` whose jobs
+// endpoint reports zero jobs - the signature a fork PR's never-approved
+// workflows leave when tide merges the PR anyway (created at push
+// time, flipped to failure at merge time, zero jobs, 404 logs). What
+// a regression here would hide: the two-stage query shape (candidates
+// page + per-run jobs count), the clean/detected/query_error polarity
+// (a dead query at either stage must never read as a clean window),
+// and the page-cap refusal (never silently truncate).
+describe('merged-fork-unvalidated-count (stubbed gh)', () => {
+  const stubDir = mkdtempSync(join(tmpdir(), 'patrol-unvalidated-stub-'))
+  afterAll(() => rmSync(stubDir, { recursive: true, force: true }))
+
+  // A stub gh for the two-stage mode: the candidates query returns a
+  // page with the given runs (id, head_branch, html_url TSV lines plus
+  // the marker lines), and each run's jobs query returns the jobs
+  // count mapped from its id. jobsById keys are ids, values the
+  // printed total_count. exitCode applies to the candidates query
+  // only (the dead-first-stage path); jobsFailFor applies to the jobs
+  // query of the listed ids (the dead-second-stage path). The stub
+  // distinguishes the two stages by the URL: any argv with a /jobs
+  // segment is stage two.
+  function makeFakeUnvalidatedGh(dir, runs, jobsById, exitCode = 0) {
+    const ghPath = join(dir, 'patrol-unvalidated-gh.tmp.mjs')
+    const candidatesArgvPath = join(dir, 'gh.candidates-argv')
+    const jobsArgvPath = join(dir, 'gh.jobs-argv')
+    // The candidates page and the per-run jobs fixtures are written
+    // as files and read by the stub (a bash printf '%s' cannot carry
+    // real newlines through JSON.stringify, and the file-per-fixture
+    // shape has no quoting hazards): one per-run fixture file per
+    // candidate id, whose body is the printed total_count (a missing
+    // file is the dead-jobs path; a non-numeric body the unparsable
+    // one).
+    const page = [
+      `# window_total ${runs.length}`,
+      `# page_runs ${runs.length}`,
+      ...runs.map((r) => [r.id, r.head_branch || '', r.html_url || ''].join('\t')),
+      '',
+    ].join('\n')
+    require('node:fs').writeFileSync(join(dir, 'candidates-page'), page)
+    const jobsDir = join(dir, 'jobs')
+    require('node:fs').mkdirSync(jobsDir, { recursive: true })
+    for (const [id, count] of Object.entries(jobsById)) {
+      require('node:fs').writeFileSync(join(jobsDir, id), String(count))
+    }
+    require('node:fs').writeFileSync(
+      ghPath,
+      `#!/usr/bin/env node
+import { appendFileSync, readFileSync, existsSync } from 'node:fs'
+const candidatesArgvPath = ${JSON.stringify(candidatesArgvPath)}
+const jobsArgvPath = ${JSON.stringify(jobsArgvPath)}
+const pagePath = ${JSON.stringify(join(dir, 'candidates-page'))}
+const jobsDir = ${JSON.stringify(jobsDir)}
+const url = process.argv[3] || ''
+if (process.argv[2] !== 'api') {
+  process.stderr.write('unexpected gh invocation')
+  process.exit(99)
+}
+if (url.includes('/jobs')) {
+  appendFileSync(jobsArgvPath, process.argv.slice(2).join(' ') + '\\n')
+  const runId = url.split('/runs/')[1]?.split('/jobs')[0] || ''
+  const fixture = jobsDir + '/' + runId
+  if (!existsSync(fixture)) {
+    process.stderr.write('no jobs fixture for ' + runId)
+    process.exit(3)
+  }
+  process.stdout.write(readFileSync(fixture, 'utf8'))
+  process.exit(0)
+}
+appendFileSync(candidatesArgvPath, process.argv.slice(2).join(' ') + '\\n')
+process.stdout.write(readFileSync(pagePath, 'utf8'))
+process.exit(${exitCode})
+`,
+    )
+    const wrapperPath = join(dir, 'patrol-unvalidated-gh-wrapper.tmp.sh')
+    require('node:fs').writeFileSync(
+      wrapperPath,
+      `#!/usr/bin/env bash\nexec ${process.execPath} '${ghPath}' "$@"\n`,
+      { mode: 0o755 },
+    )
+    return wrapperPath
+  }
+
+  // The spawn shape: separated stdout/stderr so the
+  // no-count-line-on-a-dead-query contract is under assertion.
+  function runUnvalidatedCli(gh, env) {
+    return spawnSync(process.execPath, [CLI, 'merged-fork-unvalidated-count'], {
+      encoding: 'utf8',
+      env: { ...process.env, GH: gh, ...env },
+    })
+  }
+
+  it('a detected window counts only zero-job runs and exits 0 (the alarm branch is the caller\'s)', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'patrol-unvalidated-detected-'))
+    try {
+      // three candidates in the window: two zero-job (the class) and
+      // one ordinary failing PR run with jobs (discarded)
+      const gh = makeFakeUnvalidatedGh(
+        dir,
+        [
+          { id: '48713608112', head_branch: 'fix/patrol-policy-cutoff', html_url: 'https://example/run1' },
+          { id: '48713608180', head_branch: 'fix/patrol-policy-cutoff', html_url: 'https://example/run2' },
+          { id: '48370402988', head_branch: 'scanner/fix-4123-coverage-ceiling', html_url: 'https://example/run3' },
+        ],
+        { '48713608112': 0, '48713608180': 0, '48370402988': 1 },
+      )
+      const res = runUnvalidatedCli(gh, { REPOSITORY: 'kubestellar/console-kb' })
+      expect(res.status).toBe(0)
+      expect((res.stdout || '').trim().split('\n')).toEqual([
+        'run_count=2',
+        'status=detected',
+      ])
+      // the candidates query shape: repository-wide runs endpoint,
+      // status=failure, event=pull_request, the server-side
+      // lower-bound window, page-sized fetch
+      const argv = readFileSync(join(dir, 'gh.candidates-argv'), 'utf8')
+      expect(argv).toContain('api')
+      expect(argv).toContain('repos/kubestellar/console-kb/actions/runs')
+      expect(argv).toMatch(/status=failure/)
+      expect(argv).toMatch(/event=pull_request/)
+      expect(argv).toMatch(/created=\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\.\.\*/)
+      expect(argv).toContain('per_page=100')
+      // the second-stage query shape: one jobs call per candidate, the
+      // .total_count projection (the argv file holds the last call,
+      // which is one of the three candidates' jobs URLs)
+      const jobsArgv = readFileSync(join(dir, 'gh.jobs-argv'), 'utf8')
+      expect(jobsArgv).toMatch(
+        /repos\/kubestellar\/console-kb\/actions\/runs\/\d+\/jobs\?per_page=1/,
+      )
+      expect(jobsArgv).toContain('--jq .total_count')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('a clean window prints run_count=0, status=clean, exits 0, whether the candidates are all-with-jobs or empty', () => {
+    // two clean shapes, one assertion block: an ordinary failing PR
+    // (candidates exist, every one carries jobs) and a window with no
+    // failing pull_request runs at all (no candidates). Both must read
+    // clean - the class is zero-job failures only.
+    const cases = [
+      {
+        label: 'candidates all carry jobs',
+        dir: mkdtempSync(join(tmpdir(), 'patrol-unvalidated-clean-')),
+        runs: [{ id: '48370402988', head_branch: 'scanner/fix-4123-coverage-ceiling', html_url: '' }],
+        jobsById: { '48370402988': 3 },
+      },
+      {
+        label: 'no candidates at all',
+        dir: mkdtempSync(join(tmpdir(), 'patrol-unvalidated-empty-')),
+        runs: [],
+        jobsById: {},
+      },
+    ]
+    try {
+      for (const c of cases) {
+        const gh = makeFakeUnvalidatedGh(c.dir, c.runs, c.jobsById)
+        const res = runUnvalidatedCli(gh, { REPOSITORY: 'kubestellar/console-kb' })
+        expect(res.status, c.label).toBe(0)
+        expect((res.stdout || '').trim(), c.label).toBe(
+          'run_count=0\nstatus=clean',
+        )
+      }
+    } finally {
+      for (const c of cases) rmSync(c.dir, { recursive: true, force: true })
+    }
+  })
+
+  it('a dead candidates query exits 1 with NO count line on stdout', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'patrol-unvalidated-dead-'))
+    try {
+      const gh = makeFakeUnvalidatedGh(dir, [], {}, 1)
+      const res = runUnvalidatedCli(gh, { REPOSITORY: 'kubestellar/console-kb' })
+      expect(res.status).toBe(1)
+      // no count line: a caller parsing run_count must break on a dead
+      // query, never read a partial or stale value as a window
+      expect(res.stdout || '').not.toMatch(/run_count=/)
+      expect(res.stderr || '').toMatch(
+        /merged-fork-unvalidated-count: gh api failed for repo=kubestellar\/console-kb status=failure event=pull_request/,
+      )
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('a dead jobs query on one candidate exits 1 with NO count line (one corrupt row must not undercount)', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'patrol-unvalidated-jobs-dead-'))
+    try {
+      // the jobs fixture omits run 48713608112: the stub exits 3 (no
+      // fixture file), which the mode reads as a dead jobs query
+      const gh = makeFakeUnvalidatedGh(
+        dir,
+        [{ id: '48713608112', head_branch: 'fix/patrol-policy-cutoff', html_url: '' }],
+        { 'some-other-run': 0 },
+      )
+      const res = runUnvalidatedCli(gh, { REPOSITORY: 'kubestellar/console-kb' })
+      expect(res.status).toBe(1)
+      expect(res.stdout || '').not.toMatch(/run_count=/)
+      expect(res.stderr || '').toMatch(
+        /merged-fork-unvalidated-count: gh api failed for repo=kubestellar\/console-kb run=48713608112 jobs count/,
+      )
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('an unparsable jobs count (non-numeric) exits 1 rather than counting', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'patrol-unvalidated-jobs-bad-'))
+    try {
+      // same shape as the dead-jobs case, one fixture line apart: the
+      // file exists but its body is not a count, so the mode's own
+      // unparsable-output branch (not the stub's exit code) reds it
+      const gh = makeFakeUnvalidatedGh(
+        dir,
+        [{ id: '48713608112', head_branch: 'fix/patrol-policy-cutoff', html_url: '' }],
+        { '48713608112': 'not-a-number' },
+      )
+      const res = runUnvalidatedCli(gh, { REPOSITORY: 'kubestellar/console-kb' })
+      expect(res.status).toBe(1)
+      expect(res.stdout || '').not.toMatch(/run_count=/)
+      expect(res.stderr || '').toMatch(
+        /merged-fork-unvalidated-count: gh api failed for repo=kubestellar\/console-kb run=48713608112 jobs count: unexpected gh output/,
+      )
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('a missing REPOSITORY env var exits 1 with the requireEnv diagnostic', () => {
+    const res = runUnvalidatedCli('gh', {})
+    expect(res.status).toBe(1)
+    expect(res.stderr || '').toMatch(/missing required env var REPOSITORY/)
+  })
+
+  it('invalid UNVALIDATED_WINDOW_HOURS exits 1 rather than widening or narrowing the window', () => {
+    const res = runUnvalidatedCli('gh', {
+      REPOSITORY: 'kubestellar/console-kb',
+      UNVALIDATED_WINDOW_HOURS: 'not-a-number',
+    })
+    expect(res.status).toBe(1)
+    expect(res.stderr || '').toMatch(/invalid UNVALIDATED_WINDOW_HOURS 'not-a-number'/)
+  })
+
+  it('UNVALIDATED_WINDOW_HOURS is honored (the window rides the created= bound)', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'patrol-unvalidated-window-'))
+    try {
+      const gh = makeFakeUnvalidatedGh(dir, [], {})
+      const res = runUnvalidatedCli(gh, {
+        REPOSITORY: 'kubestellar/console-kb',
+        UNVALIDATED_WINDOW_HOURS: '5',
+        NOW: NOW.toISOString(),
+      })
+      expect(res.status).toBe(0)
+      const argv = readFileSync(join(dir, 'gh.candidates-argv'), 'utf8')
+      // 5h before the pinned clock (2026-12-06T12:00:00Z)
+      expect(argv).toContain('created=2026-12-06T07:00:00Z..*')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('a missing gh binary exits 1 (the dead-query path a missing binary takes)', () => {
+    const res = runUnvalidatedCli('/nonexistent/gh', {
+      REPOSITORY: 'kubestellar/console-kb',
+    })
+    expect(res.status).toBe(1)
+    expect(res.stderr || '').toMatch(
+      /merged-fork-unvalidated-count: gh api failed/,
+    )
+  })
+
+  it('the unknown-mode message lists merged-fork-unvalidated-count', () => {
+    const res = spawnSync(process.execPath, [CLI, 'no-such-mode'], {
+      encoding: 'utf8',
+      env: { ...process.env },
+    })
+    expect(res.status).toBe(1)
+    expect(res.stderr || '').toContain('merged-fork-unvalidated-count')
+  })
+})
+
+describe('merged-fork-unvalidated-count lib helpers', () => {
+  it('buildUnvalidatedCandidatesUrl targets the repository runs endpoint, status=failure, event=pull_request, server-side window, page-sized', () => {
+    expect(
+      buildUnvalidatedCandidatesUrl('kubestellar/console-kb', '2026-12-11T12:00:00Z'),
+    ).toBe(
+      'repos/kubestellar/console-kb/actions/runs?status=failure&event=pull_request&created=2026-12-11T12:00:00Z..*&per_page=100',
+    )
+  })
+
+  it('page 2+ carries the page parameter (the candidates walk is paginated, not single-page)', () => {
+    expect(
+      buildUnvalidatedCandidatesUrl('kubestellar/console-kb', '2026-12-11T12:00:00Z', 2),
+    ).toBe(
+      'repos/kubestellar/console-kb/actions/runs?status=failure&event=pull_request&created=2026-12-11T12:00:00Z..*&per_page=100&page=2',
+    )
+  })
+
+  it('no conclusion-neutral form: the URL pins status=failure (the class concludes failure, unlike startup_failure or queued)', () => {
+    const url = buildUnvalidatedCandidatesUrl('kubestellar/console-kb', '2026-12-11T12:00:00Z')
+    expect(url).toContain('status=failure')
+    expect(url).not.toContain('status=startup_failure')
+    expect(url).not.toContain('status=queued')
+  })
+
+  it('buildRunJobsCountUrl targets the per-run jobs endpoint with the total_count projection\'s page shape', () => {
+    expect(buildRunJobsCountUrl('kubestellar/console-kb', 48713608112)).toBe(
+      'repos/kubestellar/console-kb/actions/runs/48713608112/jobs?per_page=1',
+    )
+  })
+
+  it('the default window is 26h, independent of the stuck threshold', () => {
+    expect(DEFAULT_UNVALIDATED_WINDOW_HOURS).toBe(26)
+    expect(DEFAULT_UNVALIDATED_WINDOW_HOURS).not.toBe(DEFAULT_STUCK_THRESHOLD_HOURS)
+    // the burst lookback shares the 26h value by design (one patrol
+    // slot plus schedule-jitter slack): what must stay independent
+    // is the STUCK threshold, a different window's bound - and the
+    // unvalidated window must not drift onto the 6h stuck shape
+    expect(DEFAULT_UNVALIDATED_WINDOW_HOURS).not.toBe(6)
+  })
+
+  it('unvalidatedStatus: only a well-formed 0 reads as clean; unknown never reads as a window', () => {
+    expect(unvalidatedStatus(0)).toBe('clean')
+    expect(unvalidatedStatus('0')).toBe('clean')
+    expect(unvalidatedStatus(1)).toBe('detected')
+    expect(unvalidatedStatus('7')).toBe('detected')
+    expect(unvalidatedStatus('unknown')).toBe('query_error')
+    expect(unvalidatedStatus('')).toBe('query_error')
+    expect(unvalidatedStatus(undefined)).toBe('query_error')
+    expect(unvalidatedStatus('NaN')).toBe('query_error')
+    expect(unvalidatedStatus(-1)).toBe('query_error')
   })
 })

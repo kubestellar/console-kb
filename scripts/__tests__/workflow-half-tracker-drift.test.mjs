@@ -158,6 +158,16 @@ const SPLIT_HALVES = [
     // part the script must keep defining is the mode's case arm.
     scriptNeedle: "case 'stuck-queued-count'",
   },
+  {
+    name: 'merged-without-validation patrol step',
+    modeString: 'startup-failure-patrol.mjs merged-fork-unvalidated-count',
+    specHeading:
+      '### Spec 14: `startup-failure-patrol.yml` merged-without-validation step (the zero-validation merge class)',
+    script: 'scripts/startup-failure-patrol.mjs',
+    // The invocation names the script's own file; the load-bearing
+    // part the script must keep defining is the mode's case arm.
+    scriptNeedle: "case 'merged-fork-unvalidated-count'",
+  },
 ]
 
 describe('workflow-half tracker drift guards', () => {
