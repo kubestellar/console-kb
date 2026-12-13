@@ -141,26 +141,28 @@ ingest therefore no longer reddens master on a number no PR carried
   class remains in
   [`runbooks/incident-response-unsafe-mission-merge.md`](../runbooks/incident-response-unsafe-mission-merge.md).
   **Fifth known exception**: `Mission Content Validation`
-  (`.github/workflows/mission-content-validation.yml`) has the same
+  (`.github/workflows/mission-content-validation.yml`) had the same
   false-green gap for a fourth workflow — its `on.pull_request.paths`
   trigger includes `runbooks/**/*.json`/`*.yaml`/`*.yml`, but its single
   "Validate mission content" step's `git diff` pathspec (`fixes/**/
-  *.{json,yaml,yml}`) never selects a `runbooks/**` file. **Partially
-  updated 2026-10-03**: PR
-  [#3658](https://github.com/kubestellar/console-kb/pull/3658) removed the
-  separate "Validate mission quality" step (previously scoped to
-  `fixes/cncf-install/install-*.{json,yaml,yml}`) and consolidated both
-  checks into the single `node scripts/mission-content-validation.mjs
-  "$FILES"` call, but left that step's `git diff` pathspec unchanged — it
-  still omits `runbooks/**`. A `runbooks/**`-only PR resolves `FILES` to
-  an empty list, the script prints its "no files" message, and `exit 0` —
-  the job reports green having validated nothing. Confirmed via direct
-  inspection of current `master`'s
-  `.github/workflows/mission-content-validation.yml` (one step, pathspec
-  omits `runbooks/**` despite the trigger watching it; closed not-planned
-  as #3292, same `workflows`-permission constraint as the other
-  exceptions above). Also tracked as a follow-up (see below); recovery
-  guidance is in the same
+  *.{json,yaml,yml}`) never selected a `runbooks/**` file. **Now fixed**:
+  PR [#3658](https://github.com/kubestellar/console-kb/pull/3658)
+  consolidated the former separate quality/content steps into the single
+  `node scripts/mission-content-validation.mjs "$FILES"` call but left
+  that step's `git diff` pathspec unchanged — a `runbooks/**`-only PR
+  resolved `FILES` to an empty list, the script printed its "no files"
+  message, and `exit 0`, so the job reported green having validated
+  nothing. The gap itself (originally tracked as #3292, closed not-planned
+  on the same `workflows`-permission constraint as the other exceptions
+  above, then tracked as #4210) was closed by extending the
+  "Validate mission content" step's `git diff` pathspec to also match
+  `'runbooks/**/*.json' 'runbooks/**/*.yaml' 'runbooks/**/*.yml'`,
+  matching the trigger's own `on.pull_request.paths`; the drift suite
+  `scripts/__tests__/mission-content-validation-pathspec-drift.test.mjs`
+  (landed via #4211) pins both directions. Verified on current `master`:
+  the step's `FILES=` line now selects both trees, so a `runbooks/**`-only
+  PR resolves to its real changed files. Recovery guidance for the
+  historical incident class remains in the same
   [`runbooks/incident-response-unsafe-mission-merge.md`](../runbooks/incident-response-unsafe-mission-merge.md).
 
 ### 3. Time-to-detect a bad publish
@@ -947,16 +949,17 @@ incident-response runbook's Prevention section spec 8 carried; the
 spec home stays as the record of what landed.
 
 The section 2 "fifth known exception" above (`mission-content-validation.yml`
-never validating `runbooks/**` on PRs, despite triggering on it) also
-requires editing that workflow's `git diff` pathspec to include
-`runbooks/**/*.json`/`*.yaml`/`*.yml`. PR
-[#3658](https://github.com/kubestellar/console-kb/pull/3658) (merged
-2026-10-03) consolidated the workflow's two validation steps into one
-but did not touch the pathspec, so the gap itself is unchanged. Filed
-separately as a `[operations]` issue (#3292, closed not-planned — same
-`workflows`-permission constraint as the other exceptions above);
-recovery guidance in the same incident-response runbook stands until
-code changes.
+never validating `runbooks/**` on PRs, despite triggering on it) is
+**now closed**: the workflow's `git diff` pathspec was extended to
+include `runbooks/**/*.json`/`*.yaml`/`*.yml` (PR [#3658](https://github.com/kubestellar/console-kb/pull/3658)
+had consolidated the workflow's two validation steps into one but did
+not touch the pathspec, so the gap survived it; tracked as #3292,
+closed not-planned on the same `workflows`-permission constraint as the
+other exceptions above, then as #4210). The drift suite
+`scripts/__tests__/mission-content-validation-pathspec-drift.test.mjs`
+(landed via #4211) enforces the fixed state in both directions: if the
+pathspec ever narrows back to `fixes/**`-only, the suite reds until
+this wording returns.
 
 Separately, the section 5 gap above (`scripts-tests.yml`'s `Run tests` step
 carrying `continue-on-error: true`) is now resolved: PR
