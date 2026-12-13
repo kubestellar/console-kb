@@ -440,6 +440,21 @@ export function patrolStatus(runCount) {
 }
 
 /**
+ * The closed vocabulary of the record's `stuck_action` leg (issue
+ * #4197): what the stuck arm did about the window it measured.
+ * Mirrors the burst arm's action semantics word for word where the
+ * arms behave identically (`none` is a MEASURED clean window, never
+ * an absent measurement - that is `unknown`), and adds the one
+ * outcome the stuck arm alone can produce once a self-heal sweep
+ * ever lands here (`cancel_clean`: a sweep cleared every zombie it
+ * measured, so the alarm branch never ran - reserved vocabulary, the
+ * console sibling's #25765/#25768 shape). Kept as a constant so the
+ * CLI's validation and the tests' vocabulary assertions cannot drift
+ * apart.
+ */
+export const STUCK_ACTION_VOCABULARY = ['none', 'issue', 'comment', 'cancel_clean', 'unknown']
+
+/**
  * The `patrol-summary` mode's structured outcome record: the bounded
  * field set the CLI emits via `lib/logger.mjs`'s `summary()` and the
  * step-summary table renders. `run_count` stays a string so the
@@ -459,6 +474,16 @@ export function patrolStatus(runCount) {
  * window's status is `query_error`: a dead query on one window must
  * not ride a record the other window's health renders `info`.
  *
+ * The stuck arm's ACTION has its own leg beside its measurements
+ * (issue #4197, the console #25766 class): the burst arm's `action`
+ * leg names only what the burst steps did, so without `stuck_action`
+ * a run whose stuck arm filed or commented on the stuck tracker
+ * records `action: "none"` - a filing reads as an idle run in the one
+ * grep-able line. The leg defaults to the literal `"unknown"` -
+ * never `"none"` - so an absent binding reads as unmeasured, not as
+ * the measured did-nothing (the same absent-measurement polarity the
+ * measurement legs carry).
+ *
  * @param {object} options
  * @param {'pass'|'burst'|'query_error'} options.status - from
  *        {@link patrolStatus}
@@ -475,6 +500,11 @@ export function patrolStatus(runCount) {
  * @param {string} [options.stuckRunCount] - the stuck window's
  *        `run_count` output, or the literal "unknown" after a failed
  *        query; defaults to "unknown"
+ * @param {'none'|'issue'|'comment'|'cancel_clean'|'unknown'} [options.stuckAction] -
+ *        what the stuck arm's alarm branch did about the window it
+ *        measured, from {@link STUCK_ACTION_VOCABULARY}; defaults to
+ *        "unknown" (an absent binding must not read as the measured
+ *        did-nothing "none", issue #4197)
  * @returns {Record<string, string|number>} the bounded record
  */
 export function buildPatrolSummaryRecord({
@@ -484,6 +514,7 @@ export function buildPatrolSummaryRecord({
   action = 'unknown',
   stuckStatus = 'unknown',
   stuckRunCount = 'unknown',
+  stuckAction = 'unknown',
 } = {}) {
   return {
     level: status === 'query_error' || stuckStatus === 'query_error' ? 'error' : 'info',
@@ -491,6 +522,7 @@ export function buildPatrolSummaryRecord({
     run_count: String(runCount),
     stuck_status: String(stuckStatus),
     stuck_run_count: String(stuckRunCount),
+    stuck_action: String(stuckAction),
     lookback_hours: lookbackHours,
     action,
   }
@@ -505,13 +537,17 @@ export function buildPatrolSummaryRecord({
  * `render-ci-step-summary.mjs` posts from a tee'd log cannot drift
  * apart. The stuck legs follow the burst legs they shadow (the burst
  * window first, the stuck window second - the same order the
- * workflow's steps measure them in).
+ * workflow's steps measure them in). The stuck action row sits beside
+ * the stuck measurements it names (issue #4197): a record field
+ * without a row is invisible in the one surface a green run leaves
+ * behind.
  */
 export const PATROL_SUMMARY_ROWS = [
   ['status', 'Status'],
   ['run_count', 'Runs in window'],
   ['stuck_status', 'Stuck-queued status'],
   ['stuck_run_count', 'Runs stuck queued'],
+  ['stuck_action', 'Stuck arm action'],
   ['lookback_hours', 'Lookback (h)'],
   ['action', 'Action'],
 ]

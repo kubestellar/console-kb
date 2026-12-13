@@ -244,6 +244,28 @@ One further class sits outside that alert's reach:
   step was skipped or its query died before publishing still records
   `unknown`/`unknown` - the correct absent-measurement encoding.
 
+  The stuck arm's *action* rides the record beside its measurements
+  (issue #4197, the console #25766 class): the burst arm's `action`
+  leg names only the burst steps' filings, so the stuck arm's filing
+  has its own leg, `stuck_action`, from the closed vocabulary
+  `none|issue|comment|cancel_clean|unknown` - `none` is a MEASURED
+  clean window (the stuck arm ran, found zero zombies, did nothing),
+  `issue`/`comment` name the alarm branch's filing, `cancel_clean`
+  is reserved for a self-heal sweep that clears every zombie it
+  measured (none is wired here yet), and `unknown` means no stuck
+  action was bound in that run's wiring - never `none`, the same
+  absent-measurement polarity the measurement legs carry. Both
+  halves have landed: the stuck step writes `stuck_action` to its
+  outputs on every non-error exit path and the summary step binds
+  `STUCK_ACTION` from them, so a run whose stuck arm filed or
+  commented records that filing, and a run whose stuck step was
+  skipped or died before publishing still records the honest
+  `stuck_action: "unknown"` - never a false `none`. The
+  `SUMMARY_STEP_BINDS_STUCK_ACTION` recorded-state pin in
+  `scripts/__tests__/stuck-queued-wiring-doc-drift.test.mjs` holds
+  the wiring to the record shape in both directions (the #25697
+  convention).
+
   The wiring-state drift pins in
   `scripts/__tests__/stuck-queued-wiring-doc-drift.test.mjs` hold this
   section and the `docs/slo.md` entry to the wired state in both

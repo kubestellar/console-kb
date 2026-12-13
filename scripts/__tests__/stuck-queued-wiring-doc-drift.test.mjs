@@ -239,4 +239,74 @@ describe('stuck-queued-count wiring doc drift', () => {
         : 'the summary step does not yet bind both STUCK_STATUS and STUCK_RUN_COUNT (the stuck-legs record PR left the workflow half to a workflows-capable lane): when that lane lands the two env lines, it must flip SUMMARY_STEP_BINDS_STUCK_LEGS to true in the same change - and a head that carries only ONE of the two lines is the silent-degradation drop this pin fails on',
     )
   })
+
+  // The summary step's STUCK_ACTION binding and the stuck step's
+  // action writes (issue #4197, the console #25766 pin convention):
+  // the record's `action` leg names only the burst arm's filings, so
+  // the stuck arm's filing needs its own leg AND its own wiring - the
+  // stuck step must write `stuck_action` to $GITHUB_OUTPUT on every
+  // non-error exit path (none on the measured-clean branch,
+  // comment/issue on the alarm branch's two filings, each before the
+  // exit it follows), and the summary step must bind STUCK_ACTION
+  // from it. Both halves have landed: the script half carried the
+  // record leg, the vocabulary and the validation, and the
+  // workflows-capable lane landed the stuck step's three writes and
+  // the env line, flipping this constant to true in the same change
+  // (the #25697 recorded-broken-state convention the stuck-legs pin
+  // above follows). The pin now fails in both directions: dropping
+  // the env line, or flipping the constant back on a head that still
+  // carries it.
+  it('records whether the summary step binds STUCK_ACTION, matching the workflow state', () => {
+    const SUMMARY_STEP_BINDS_STUCK_ACTION = true
+    const wf = readFileSync(join(WORKFLOWS_DIR, 'startup-failure-patrol.yml'), 'utf8')
+    const steps = wf.split(/^ {6}- /m).slice(1)
+    const summaryStep = steps.find((s) => /Write patrol outcome record/.test(s.split('\n')[0]))
+    expect(summaryStep, 'the patrol workflow has a summary step').toBeDefined()
+    const envHeader = /\n {8}env:\n/.exec(summaryStep)
+    let binds = false
+    if (envHeader !== null) {
+      const envLines = summaryStep.slice(envHeader.index + envHeader[0].length).split('\n')
+      for (const line of envLines) {
+        if (line.trim() === '') continue
+        const indent = line.length - line.trimStart().length
+        if (indent <= 8) break
+        if (/^ {10}STUCK_ACTION:/.test(line)) { binds = true; break }
+      }
+    }
+    expect(binds).toBe(
+      SUMMARY_STEP_BINDS_STUCK_ACTION,
+      binds
+        ? 'the patrol workflow binds STUCK_ACTION but SUMMARY_STEP_BINDS_STUCK_ACTION is false; flip the constant in the same change (issue #4197)'
+        : 'the summary step does not yet bind STUCK_ACTION (the stuck-action record PR left the workflow half to a workflows-capable lane): when that lane lands the stuck step\'s stuck_action writes and the env line, it must flip SUMMARY_STEP_BINDS_STUCK_ACTION to true in the same change (issue #4197)',
+    )
+  })
+
+  // The binding above is only half the wiring: the stuck step must
+  // actually WRITE the output the summary step will bind, on each of
+  // its non-error exit paths - none on the measured-clean branch,
+  // comment/issue on the alarm branch's two filings, each BEFORE the
+  // exit it follows so the output survives into steps.stuck.outputs
+  // (the exact way count=/status= are written). Landed with the env
+  // line in the same workflows-capable change: this pin holds the
+  // three writes in place and fails if any one is dropped again.
+  it('the stuck step writes stuck_action on every non-error exit path once the workflow half lands (issue #4197)', () => {
+    const SUMMARY_STEP_BINDS_STUCK_ACTION = true
+    const wf = readFileSync(join(WORKFLOWS_DIR, 'startup-failure-patrol.yml'), 'utf8')
+    const steps = wf.split(/^ {6}- /m).slice(1)
+    const stuckStep = steps.find((s) => /Check for stuck queued runs/.test(s.split('\n')[0]))
+    expect(stuckStep, 'the patrol workflow has a stuck step').toBeDefined()
+    const writes = [...stuckStep.matchAll(/^ {10,}echo "stuck_action=([a-z_]+)" >> "\$GITHUB_OUTPUT"$/gm)].map((m) => m[1])
+    // none (measured clean window), comment and issue (the alarm
+    // branch's two filings) - the three vocabulary words the wired
+    // arms produce; cancel_clean joins only if a self-heal sweep
+    // ever lands here (reserved vocabulary, the console #25765
+    // shape).
+    const wired = writes.includes('none') && writes.includes('comment') && writes.includes('issue')
+    expect(wired).toBe(
+      SUMMARY_STEP_BINDS_STUCK_ACTION,
+      wired
+        ? 'the stuck step writes stuck_action but SUMMARY_STEP_BINDS_STUCK_ACTION is false; flip the constant in the same change (issue #4197)'
+        : 'the stuck step does not yet write stuck_action on its exit paths (the stuck-action record PR left the workflow half to a workflows-capable lane): when that lane lands the three writes and the env line, it must flip SUMMARY_STEP_BINDS_STUCK_ACTION to true in the same change (issue #4197)',
+    )
+  })
 })

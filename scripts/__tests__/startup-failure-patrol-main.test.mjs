@@ -534,6 +534,9 @@ describe('startup-failure-patrol.mjs main() — patrol-summary', () => {
       // legs read unknown, never clean
       stuck_status: 'unknown',
       stuck_run_count: 'unknown',
+      // and the stuck arm's action (issue #4197): unbound reads
+      // unknown, never the measured did-nothing "none"
+      stuck_action: 'unknown',
       lookback_hours: 26,
       action: 'clean_window',
     })
@@ -780,6 +783,65 @@ describe('startup-failure-patrol.mjs main() — patrol-summary', () => {
     expect(exitSpy).toHaveBeenCalledWith(1)
     const errText = stderrSpy.mock.calls.map(([chunk]) => String(chunk)).join('')
     expect(errText).toContain('missing required env var PATROL_STATUS')
+  })
+
+  // ── the stuck arm's action leg, in-process (issue #4197; the spawn
+  // suite holds the same contracts through a real child process -
+  // these are the lines the per-file coverage floor measures) ───────
+  it('carries a bound STUCK_ACTION in the record beside the stuck measurements', async () => {
+    const cap = capturedStdout()
+    const { main } = await loadModule()
+    const code = main(
+      'patrol-summary',
+      {
+        ...BASE_ENV,
+        PATROL_STATUS: 'pass',
+        RUN_COUNT: '0',
+        PATROL_ACTION: 'none',
+        STUCK_STATUS: 'stuck',
+        STUCK_RUN_COUNT: '2',
+        STUCK_ACTION: 'issue',
+      },
+      cap.stdout,
+    )
+
+    // a filing run stays exit 0 (the alarm exit belongs to the stuck
+    // step that filed the tracker); the record names the filing
+    expect(code).toBe(0)
+    const stdoutCalls = process.stdout.write.mock.calls.map(([chunk]) => String(chunk))
+    const recordLine = stdoutCalls.find((l) => l.includes('startup-failure-patrol-summary'))
+    const record = JSON.parse(recordLine)
+    expect(record).toMatchObject({
+      stuck_action: 'issue',
+      stuck_status: 'stuck',
+      stuck_run_count: '2',
+      // the burst arm's own action stays the burst word it was
+      action: 'none',
+      level: 'info',
+    })
+  })
+
+  it('exits 1 on an invalid STUCK_ACTION before any emission', async () => {
+    const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => undefined)
+    const { main } = await loadModule()
+    main(
+      'patrol-summary',
+      {
+        ...BASE_ENV,
+        PATROL_STATUS: 'pass',
+        RUN_COUNT: '0',
+        STUCK_STATUS: 'stuck',
+        STUCK_RUN_COUNT: '2',
+        STUCK_ACTION: 'filed',
+      },
+      capturedStdout().stdout,
+    )
+
+    expect(exitSpy).toHaveBeenCalledWith(1)
+    const errText = stderrSpy.mock.calls.map(([chunk]) => String(chunk)).join('')
+    expect(errText).toContain(
+      "invalid STUCK_ACTION 'filed' (expected none|issue|comment|cancel_clean|unknown)",
+    )
   })
 })
 
