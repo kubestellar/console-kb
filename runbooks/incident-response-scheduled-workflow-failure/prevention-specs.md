@@ -1578,13 +1578,18 @@ same shape the stuck step carries:
         # reads still-queued, and a workflow_run arm can never observe
         # a run that never started. The count comes from the
         # regression-tested merged-fork-unvalidated-count mode of
-        # scripts/startup-failure-patrol.mjs: a two-stage query (the
+        # scripts/startup-failure-patrol.mjs: a three-stage query (the
         # status=failure&event=pull_request candidates page over the
-        # window, then one jobs total_count per candidate), and the
+        # window, then one jobs total_count per candidate, then one
+        # commits/<head_sha>/pulls head comparison per zero-job
+        # candidate, issue #4213 - a run counts only at its PR's
+        # final head, while a dead pulls lookup counts it; an empty
+        # commits-pulls answer, the fork-PR head shape, falls back to
+        # pulls?head=<owner>:<branch>&state=all), and the
         # exit contract mirrors the stuck step - 0 on a successful
         # query whether the count is zero or non-zero (the alarm
         # branch belongs to this step), 1 on a failed or unparsable
-        # query at either stage, which under set -euo pipefail reds
+        # candidates or jobs query, which under set -euo pipefail reds
         # the patrol job instead of reading as a clean window. The
         # run block captures the mode's whole two-line output in one
         # pass (a second invocation would re-query the Actions API)
@@ -1637,7 +1642,7 @@ same shape the stuck step carries:
           # the default workflow-failure label, the same label the
           # else-branch below creates.
           EXISTING="$(node scripts/workflow-failure-notify.mjs select-tracker)"
-          BODY="A fork PR merged while its workflows were never approved: ${COUNT} pull_request run(s) in the window concluded \`failure\` with zero jobs (created at push, flipped at merge, never ran). The merged content landed unvalidated. Re-run the validation the merge skipped (checkout the merge commit, run the suite) and fix forward if it broke something. See runbooks/incident-response-scheduled-workflow-failure/detection-and-response.md, 'A merge no check ever ran for'. Patrol run: ${PATROL_RUN_URL}."
+          BODY="Fork PR workflow(s) may have merged unvalidated: ${COUNT} pull_request run(s) at the PR's head in the window concluded \`failure\` with zero jobs (created at push, never ran; flipped to \`failure\` at merge for merged PRs). Where the associated PR merged, its content landed unvalidated; counted runs whose PR association could not be resolved are included by contract and need triage to confirm their PR's outcome before asserting a merge. Re-run the validation the merge skipped (checkout the merge commit, run the suite) and fix forward if it broke something. See runbooks/incident-response-scheduled-workflow-failure/detection-and-response.md, 'A merge no check ever ran for'. Patrol run: ${PATROL_RUN_URL}."
           if [ -n "$EXISTING" ]; then
             echo "unvalidated_action=comment" >> "$GITHUB_OUTPUT"
             gh issue comment "$EXISTING" --repo "$REPOSITORY" --body "$BODY"

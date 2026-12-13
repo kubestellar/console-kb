@@ -212,4 +212,42 @@ describe('merged-fork-unvalidated-count wiring doc drift', () => {
     expect(lib).toContain("['unvalidated_status', 'Unvalidated-merge status']")
     expect(lib).toContain("['unvalidated_run_count', 'Runs merged unvalidated']")
   })
+
+  it('the docs describe the final-head classifier the script implements (issue #4213, both directions)', () => {
+    // The mode's query grew a third stage (the commits/<head_sha>/pulls
+    // head comparison with its pulls?head= fork fallback), and its
+    // class narrowed to runs at the PR's final head. A doc that still
+    // says "two-stage" or "at either stage" describes a classifier
+    // the script no longer runs - the drift this pin catches in both
+    // directions: the three-stage shape and the head filter must be
+    // stated wherever the mode's query is described, and the stale
+    // two-stage wording must be gone. Wrapped phrases are joined
+    // before matching (the runbook wraps mid-sentence).
+    const joinedDetection = detection.replace(/\s+/g, ' ')
+    const joinedEntry = entry.replace(/\s+/g, ' ')
+    const joinedSpec = readFileSync(
+      join(RUNBOOK_DIR, 'prevention-specs.md'),
+      'utf8',
+    ).replace(/\s+/g, ' ')
+    // the classifier's contract words, in every doc surface that
+    // describes the mode's query
+    expect(joinedDetection).toContain('a three-stage query')
+    expect(joinedDetection).toContain('at the PR\'s final head')
+    expect(joinedDetection).toContain('never reads as excluded')
+    expect(joinedDetection).toContain('pulls?head=<owner>:<branch>&state=all')
+    expect(joinedEntry).toContain('a three-stage query')
+    expect(joinedSpec).toContain('a three-stage query')
+    // the stale wording is gone from every surface that describes
+    // this mode (the SLO entry, the detection record, and the spec)
+    expect(joinedDetection).not.toMatch(/a two-stage query/)
+    expect(joinedEntry).not.toMatch(/a two-stage query/)
+    expect(joinedSpec).not.toMatch(/a two-stage query \(the/)
+    // the script half actually implements what the docs claim: the
+    // head projection, the fork fallback and the head comparison are
+    // in the code the docs cite
+    expect(lib).toContain('.head_sha // ""')
+    expect(lib).toContain('export function buildPullsByHeadUrl')
+    expect(script).toContain('function zeroJobRunCounts')
+    expect(script).toContain('commits/${runHeadSha}/pulls')
+  })
 })

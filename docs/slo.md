@@ -772,15 +772,23 @@ week, and docs' issue
 canonical write-up. **The tested script half has landed** (this
 repository's port of docs' #7929 landed shape):
 `scripts/startup-failure-patrol.mjs` gained the
-`merged-fork-unvalidated-count` mode - a two-stage query (the
+`merged-fork-unvalidated-count` mode - a three-stage query (the
 candidates page `status=failure&event=pull_request&created=<since>..*`
 over `UNVALIDATED_WINDOW_HOURS`, default 26h, then one
-`repos/<repo>/actions/runs/<id>/jobs` total_count per candidate) that
+`repos/<repo>/actions/runs/<id>/jobs` total_count per candidate, then
+one `repos/<repo>/commits/<head_sha>/pulls` head comparison per
+zero-job candidate, issue #4213: a run counts only at its PR's final
+head, so superseded pre-approval heads and closed-unmerged PRs do not
+count, while a dead, unparsable, or ambiguous pulls lookup counts the
+run - and an empty commits-pulls answer, the fork-PR head shape,
+falls back to `repos/<repo>/pulls?head=<owner>:<branch>&state=all`)
+that
 prints `run_count=<N>` plus the status vocabulary line `clean` /
 `detected` / `query_error`; exit 0 whether the count is zero or
 non-zero, since a non-zero count is the detected state and the alarm
-branch belongs to the caller; exit 1 on a failed or unparsable query
-at either stage, a capped candidate walk, or a malformed window, so a
+branch belongs to the caller; exit 1 on a failed or unparsable
+candidates or jobs query, a capped candidate walk, or a malformed
+window, so a
 dead query can never read as a clean window - with the pure helpers
 in `scripts/lib/startup-failure-patrol.mjs` and coverage in
 `scripts/__tests__/startup-failure-patrol.test.mjs` and the

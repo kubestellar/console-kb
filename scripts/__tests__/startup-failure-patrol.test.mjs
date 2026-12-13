@@ -51,6 +51,7 @@ import {
   unvalidatedStatus,
   buildUnvalidatedCandidatesUrl,
   buildRunJobsCountUrl,
+  buildPullsByHeadUrl,
   RUNS_JQ,
   MAX_BUFFER_BYTES,
   PER_PAGE,
@@ -1584,41 +1585,55 @@ describe('stuck-queued-count lib helpers', () => {
 // instances are PR #4161/#4167, 12 zero-job red runs on 2026-12-11).
 //
 // The mode counts `pull_request` runs concluded `failure` whose jobs
-// endpoint reports zero jobs - the signature a fork PR's never-approved
-// workflows leave when tide merges the PR anyway (created at push
+// endpoint reports zero jobs at the PR's final head - the signature a
+// fork PR's never-approved workflows leave when tide merges the PR
+// anyway (created at push
 // time, flipped to failure at merge time, zero jobs, 404 logs). What
-// a regression here would hide: the two-stage query shape (candidates
-// page + per-run jobs count), the clean/detected/query_error polarity
-// (a dead query at either stage must never read as a clean window),
-// and the page-cap refusal (never silently truncate).
+// a regression here would hide: the three-stage query shape (candidates
+// page + per-run jobs count + the commits/<head_sha>/pulls
+// head-comparison), the clean/detected/query_error polarity
+// (a dead candidates or jobs query must never read as a clean window),
+// the final-head classifier's exclusion shapes and dead-lookup
+// polarity (issue #4213), and the page-cap refusal (never silently
+// truncate).
 describe('merged-fork-unvalidated-count (stubbed gh)', () => {
   const stubDir = mkdtempSync(join(tmpdir(), 'patrol-unvalidated-stub-'))
   afterAll(() => rmSync(stubDir, { recursive: true, force: true }))
 
-  // A stub gh for the two-stage mode: the candidates query returns a
-  // page with the given runs (id, head_branch, html_url TSV lines plus
-  // the marker lines), and each run's jobs query returns the jobs
-  // count mapped from its id. jobsById keys are ids, values the
-  // printed total_count. exitCode applies to the candidates query
-  // only (the dead-first-stage path); jobsFailFor applies to the jobs
-  // query of the listed ids (the dead-second-stage path). The stub
-  // distinguishes the two stages by the URL: any argv with a /jobs
-  // segment is stage two.
-  function makeFakeUnvalidatedGh(dir, runs, jobsById, exitCode = 0) {
+  // A stub gh for the three-stage mode: the candidates query returns a
+  // page with the given runs (id, head_sha, head_branch,
+  // head_repository, html_url TSV lines plus the marker lines), each
+  // run's jobs query returns the jobs count mapped from its id, and
+  // the pulls queries (commits/<sha>/pulls and its
+  // pulls?head=<owner>:<branch> fork fallback) answer from the
+  // pullsBySubstr map keyed by a URL substring. jobsById keys are
+  // ids, values the printed total_count. exitCode applies to the
+  // candidates query only (the dead-first-stage path); jobsFailFor
+  // applies to the jobs query of the listed ids (the
+  // dead-second-stage path); pullsFail exits 3 on every pulls query
+  // (the dead-third-stage path, which counts the run rather than
+  // failing the mode). The stub distinguishes the stages by the URL:
+  // any argv with a /jobs segment is stage two, any argv with a
+  // /pulls segment is stage three.
+  function makeFakeUnvalidatedGh(dir, runs, jobsById, exitCode = 0, pullsBySubstr = {}, pullsFail = false) {
     const ghPath = join(dir, 'patrol-unvalidated-gh.tmp.mjs')
     const candidatesArgvPath = join(dir, 'gh.candidates-argv')
     const jobsArgvPath = join(dir, 'gh.jobs-argv')
+    const pullsArgvPath = join(dir, 'gh.pulls-argv')
     // The candidates page and the per-run jobs fixtures are written
     // as files and read by the stub (a bash printf '%s' cannot carry
     // real newlines through JSON.stringify, and the file-per-fixture
     // shape has no quoting hazards): one per-run fixture file per
     // candidate id, whose body is the printed total_count (a missing
     // file is the dead-jobs path; a non-numeric body the unparsable
-    // one).
+    // one). The pulls fixtures are written as JSON files named by a
+    // sanitized URL substring key.
     const page = [
       `# window_total ${runs.length}`,
       `# page_runs ${runs.length}`,
-      ...runs.map((r) => [r.id, r.head_branch || '', r.html_url || ''].join('\t')),
+      ...runs.map((r) =>
+        [r.id, r.head_sha || '', r.head_branch || '', r.head_repository || '', r.html_url || ''].join('\t'),
+      ),
       '',
     ].join('\n')
     require('node:fs').writeFileSync(join(dir, 'candidates-page'), page)
@@ -1627,14 +1642,25 @@ describe('merged-fork-unvalidated-count (stubbed gh)', () => {
     for (const [id, count] of Object.entries(jobsById)) {
       require('node:fs').writeFileSync(join(jobsDir, id), String(count))
     }
+    const pullsDir = join(dir, 'pulls')
+    require('node:fs').mkdirSync(pullsDir, { recursive: true })
+    const pullKeys = Object.keys(pullsBySubstr)
+    for (const key of pullKeys) {
+      const safe = key.replace(/[^A-Za-z0-9]/g, '_')
+      require('node:fs').writeFileSync(join(pullsDir, safe), JSON.stringify(pullsBySubstr[key]))
+    }
     require('node:fs').writeFileSync(
       ghPath,
       `#!/usr/bin/env node
 import { appendFileSync, readFileSync, existsSync } from 'node:fs'
 const candidatesArgvPath = ${JSON.stringify(candidatesArgvPath)}
 const jobsArgvPath = ${JSON.stringify(jobsArgvPath)}
+const pullsArgvPath = ${JSON.stringify(pullsArgvPath)}
 const pagePath = ${JSON.stringify(join(dir, 'candidates-page'))}
 const jobsDir = ${JSON.stringify(jobsDir)}
+const pullsDir = ${JSON.stringify(pullsDir)}
+const pullKeys = ${JSON.stringify(pullKeys)}
+const pullsFail = ${JSON.stringify(pullsFail)}
 const url = process.argv[3] || ''
 if (process.argv[2] !== 'api') {
   process.stderr.write('unexpected gh invocation')
@@ -1649,6 +1675,25 @@ if (url.includes('/jobs')) {
     process.exit(3)
   }
   process.stdout.write(readFileSync(fixture, 'utf8'))
+  process.exit(0)
+}
+if (url.includes('/pulls')) {
+  appendFileSync(pullsArgvPath, process.argv.slice(2).join(' ') + '\\n')
+  if (pullsFail) {
+    process.stderr.write('dead pulls query')
+    process.exit(3)
+  }
+  for (const key of pullKeys) {
+    if (url.includes(key)) {
+      const safe = key.replace(/[^A-Za-z0-9]/g, '_')
+      const fixture = pullsDir + '/' + safe
+      if (existsSync(fixture)) {
+        process.stdout.write(readFileSync(fixture, 'utf8'))
+        process.exit(0)
+      }
+    }
+  }
+  process.stdout.write('[]')
   process.exit(0)
 }
 appendFileSync(candidatesArgvPath, process.argv.slice(2).join(' ') + '\\n')
@@ -1677,16 +1722,24 @@ process.exit(${exitCode})
   it('a detected window counts only zero-job runs and exits 0 (the alarm branch is the caller\'s)', () => {
     const dir = mkdtempSync(join(tmpdir(), 'patrol-unvalidated-detected-'))
     try {
-      // three candidates in the window: two zero-job (the class) and
-      // one ordinary failing PR run with jobs (discarded)
+      // three candidates in the window: two zero-job at their PR's
+      // final head (the class) and one ordinary failing PR run with
+      // jobs (discarded). The pulls fixtures answer the
+      // commits/<sha>/pulls stage with a single merged PR whose
+      // head.sha is each run's own head (the final-head shape).
       const gh = makeFakeUnvalidatedGh(
         dir,
         [
-          { id: '48713608112', head_branch: 'fix/patrol-policy-cutoff', html_url: 'https://example/run1' },
-          { id: '48713608180', head_branch: 'fix/patrol-policy-cutoff', html_url: 'https://example/run2' },
+          { id: '48713608112', head_sha: 'aaa1', head_branch: 'fix/patrol-policy-cutoff', html_url: 'https://example/run1' },
+          { id: '48713608180', head_sha: 'bbb2', head_branch: 'fix/patrol-policy-cutoff', html_url: 'https://example/run2' },
           { id: '48370402988', head_branch: 'scanner/fix-4123-coverage-ceiling', html_url: 'https://example/run3' },
         ],
         { '48713608112': 0, '48713608180': 0, '48370402988': 1 },
+        0,
+        {
+          'commits/aaa1/pulls': [{ number: 4161, state: 'closed', merged: true, merged_at: '2026-12-11T10:00:00Z', head: { sha: 'aaa1' } }],
+          'commits/bbb2/pulls': [{ number: 4167, state: 'closed', merged: true, merged_at: '2026-12-11T10:30:00Z', head: { sha: 'bbb2' } }],
+        },
       )
       const res = runUnvalidatedCli(gh, { REPOSITORY: 'kubestellar/console-kb' })
       expect(res.status).toBe(0)
@@ -1726,7 +1779,7 @@ process.exit(${exitCode})
       {
         label: 'candidates all carry jobs',
         dir: mkdtempSync(join(tmpdir(), 'patrol-unvalidated-clean-')),
-        runs: [{ id: '48370402988', head_branch: 'scanner/fix-4123-coverage-ceiling', html_url: '' }],
+        runs: [{ id: '48370402988', head_sha: 'ccc3', head_branch: 'scanner/fix-4123-coverage-ceiling', html_url: '' }],
         jobsById: { '48370402988': 3 },
       },
       {
@@ -1816,6 +1869,130 @@ process.exit(${exitCode})
     expect(res.stderr || '').toMatch(/missing required env var REPOSITORY/)
   })
 
+  it('a zero-job failure at a superseded pre-approval head does not count (the mid-flight-approval shape)', () => {
+    // The final-head classifier (issue #4213, the docs#7953 fix
+    // shape): a fork PR approved mid-flight leaves zero-job failure
+    // runs at its superseded pre-approval heads while its final
+    // head's runs went green and merged validated. The classifier
+    // resolves the run's PR through commits/<head_sha>/pulls and
+    // sees the PR's current head differs, so the run does not count.
+    const dir = mkdtempSync(join(tmpdir(), 'patrol-unvalidated-superseded-'))
+    try {
+      const gh = makeFakeUnvalidatedGh(
+        dir,
+        [{ id: '49000000001', head_sha: 'old1', head_branch: 'fix/mid-flight', html_url: '' }],
+        { '49000000001': 0 },
+        0,
+        {
+          'commits/old1/pulls': [{ number: 4220, state: 'open', merged: false, merged_at: null, head: { sha: 'new9' } }],
+        },
+      )
+      const res = runUnvalidatedCli(gh, { REPOSITORY: 'kubestellar/console-kb' })
+      expect(res.status).toBe(0)
+      expect((res.stdout || '').trim()).toBe('run_count=0\nstatus=clean')
+      // the third-stage query shape: the commits-association lookup
+      const pullsArgv = readFileSync(join(dir, 'gh.pulls-argv'), 'utf8')
+      expect(pullsArgv).toContain('repos/kubestellar/console-kb/commits/old1/pulls')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('a zero-job failure on a PR that closed unmerged does not count (its content never landed)', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'patrol-unvalidated-unmerged-'))
+    try {
+      const gh = makeFakeUnvalidatedGh(
+        dir,
+        [{ id: '49000000002', head_sha: 'same1', head_branch: 'fix/closed-unmerged', html_url: '' }],
+        { '49000000002': 0 },
+        0,
+        {
+          'commits/same1/pulls': [{ number: 4221, state: 'closed', merged: false, merged_at: null, head: { sha: 'same1' } }],
+        },
+      )
+      const res = runUnvalidatedCli(gh, { REPOSITORY: 'kubestellar/console-kb' })
+      expect(res.status).toBe(0)
+      expect((res.stdout || '').trim()).toBe('run_count=0\nstatus=clean')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('a fork-PR head resolves through the pulls?head= fallback when commits/<sha>/pulls answers empty', () => {
+    // Verified live on the docs sibling: commits/<sha>/pulls returns
+    // [] for a fork-PR head commit, so the classifier falls back to
+    // pulls?head=<owner>:<branch> built from the projected
+    // head_repository/head_branch. Here the fallback answers a
+    // closed-unmerged PR, so the run does not count.
+    const dir = mkdtempSync(join(tmpdir(), 'patrol-unvalidated-fork-'))
+    try {
+      const gh = makeFakeUnvalidatedGh(
+        dir,
+        [{ id: '49000000006', head_sha: 'fork1', head_branch: 'fix/fork-head', head_repository: 'someone/console-kb', html_url: '' }],
+        { '49000000006': 0 },
+        0,
+        {
+          'commits/fork1/pulls': [],
+          'pulls?head=someone:fix/fork-head&state=all': [{ number: 4225, state: 'closed', merged: false, merged_at: null, head: { sha: 'fork1' } }],
+        },
+      )
+      const res = runUnvalidatedCli(gh, { REPOSITORY: 'kubestellar/console-kb' })
+      expect(res.status).toBe(0)
+      expect((res.stdout || '').trim()).toBe('run_count=0\nstatus=clean')
+      // both pulls queries were made: the empty commits answer and
+      // the fallback built from the fork identity
+      const pullsArgv = readFileSync(join(dir, 'gh.pulls-argv'), 'utf8')
+      expect(pullsArgv).toContain('repos/kubestellar/console-kb/commits/fork1/pulls')
+      expect(pullsArgv).toContain('repos/kubestellar/console-kb/pulls?head=someone:fix/fork-head&state=all')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('a dead pulls lookup counts the run rather than failing the mode (dead lookups are never exclusions)', () => {
+    // The third stage's polarity is opposite the first two by
+    // contract: a dead or ambiguous PR association counts the run -
+    // a dead lookup never reads as excluded - so the mode prints a
+    // detected window and exits 0 (the alarm branch is the
+    // caller's), never a query_error.
+    const dir = mkdtempSync(join(tmpdir(), 'patrol-unvalidated-pulls-dead-'))
+    try {
+      const gh = makeFakeUnvalidatedGh(
+        dir,
+        [{ id: '49000000008', head_sha: 'dead1', head_branch: 'fix/dead-lookup', html_url: '' }],
+        { '49000000008': 0 },
+        0,
+        {},
+        true,
+      )
+      const res = runUnvalidatedCli(gh, { REPOSITORY: 'kubestellar/console-kb' })
+      expect(res.status).toBe(0)
+      expect((res.stdout || '').trim()).toBe('run_count=1\nstatus=detected')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('a zero-job failure at the PR head still counts when the head comparison confirms it (the true class)', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'patrol-unvalidated-trueclass-'))
+    try {
+      const gh = makeFakeUnvalidatedGh(
+        dir,
+        [{ id: '49000000009', head_sha: 'final1', head_branch: 'fix/true-class', html_url: '' }],
+        { '49000000009': 0 },
+        0,
+        {
+          'commits/final1/pulls': [{ number: 4226, state: 'closed', merged: true, merged_at: '2026-12-12T10:00:00Z', head: { sha: 'final1' } }],
+        },
+      )
+      const res = runUnvalidatedCli(gh, { REPOSITORY: 'kubestellar/console-kb' })
+      expect(res.status).toBe(0)
+      expect((res.stdout || '').trim()).toBe('run_count=1\nstatus=detected')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it('invalid UNVALIDATED_WINDOW_HOURS exits 1 rather than widening or narrowing the window', () => {
     const res = runUnvalidatedCli('gh', {
       REPOSITORY: 'kubestellar/console-kb',
@@ -1891,6 +2068,34 @@ describe('merged-fork-unvalidated-count lib helpers', () => {
     expect(buildRunJobsCountUrl('kubestellar/console-kb', 48713608112)).toBe(
       'repos/kubestellar/console-kb/actions/runs/48713608112/jobs?per_page=1',
     )
+  })
+
+  it('buildPullsByHeadUrl builds the fork fallback from the projected head identity, slashes kept literal', () => {
+    // the canonical fork-PR head shape: owner from head_repository's
+    // owner half, branch from head_branch, / separators unescaped so
+    // the head= filter stays the canonical <owner>:<branch> form
+    expect(
+      buildPullsByHeadUrl('kubestellar/console-kb', 'someone/console-kb', 'fix/fork-head'),
+    ).toBe('repos/kubestellar/console-kb/pulls?head=someone:fix/fork-head&state=all')
+    expect(
+      buildPullsByHeadUrl('kubestellar/console-kb', 'other-owner/console-kb', 'scanner/fix-4213'),
+    ).toBe('repos/kubestellar/console-kb/pulls?head=other-owner:scanner/fix-4213&state=all')
+  })
+
+  it('buildPullsByHeadUrl URI-encodes query-breaking characters while keeping slash separators', () => {
+    // a branch name carrying a space cannot corrupt the query string
+    expect(
+      buildPullsByHeadUrl('kubestellar/console-kb', 'someone/console-kb', 'fix/needs encoding'),
+    ).toBe('repos/kubestellar/console-kb/pulls?head=someone:fix/needs%20encoding&state=all')
+  })
+
+  it('buildPullsByHeadUrl returns null when the head identity is missing (no fallback is possible)', () => {
+    // the caller counts the run on a null: a missing head identity is
+    // the dead-lookup polarity, never an exclusion
+    expect(buildPullsByHeadUrl('kubestellar/console-kb', '', 'fix/some-branch')).toBeNull()
+    expect(buildPullsByHeadUrl('kubestellar/console-kb', 'someone/console-kb', '')).toBeNull()
+    expect(buildPullsByHeadUrl('kubestellar/console-kb', undefined, 'fix/some-branch')).toBeNull()
+    expect(buildPullsByHeadUrl('kubestellar/console-kb', 'someone/console-kb', undefined)).toBeNull()
   })
 
   it('the default window is 26h, independent of the stuck threshold', () => {

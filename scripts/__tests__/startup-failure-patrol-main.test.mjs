@@ -1163,7 +1163,7 @@ describe('startup-failure-patrol.mjs main() — stuck-queued-count', () => {
 
 // The merged-without-validation observer's in-process seam (the docs
 // #7929 port): the spawn suite in startup-failure-patrol.test.mjs
-// exercises the two-stage query through a real child process, and v8
+// exercises the three-stage query through a real child process, and v8
 // coverage does not attribute a spawned child to this entry module,
 // so the new case block needs this seam to hold the per-file CLI
 // entry coverage floor (the issue #4149 contract, the same reason the
@@ -1183,13 +1183,18 @@ describe('startup-failure-patrol.mjs main() — merged-fork-unvalidated-count', 
     vi.restoreAllMocks()
   })
 
-  // The gh mock answers the two stages by URL: the candidates page
+  // The gh mock answers the three stages by URL: the candidates page
   // (a status=failure&event=pull_request runs query, answering with
-  // the UNVALIDATED_CANDIDATES_JQ projection's TSV shape) and the
-  // per-run jobs total_count. jobsById keys are run ids, values the
-  // printed counts; omitting a candidate's id makes its jobs query
-  // throw (the dead-second-stage path).
-  function mockTwoStageGh(runs, jobsById) {
+  // the UNVALIDATED_CANDIDATES_JQ projection's TSV shape, five
+  // fields since issue #4213), the per-run jobs total_count, and -
+  // for zero-job candidates only - the commits/<sha>/pulls
+  // head-comparison query (plus its pulls?head= fork fallback).
+  // jobsById keys are run ids, values the printed counts; omitting a
+  // candidate's id makes its jobs query throw (the
+  // dead-second-stage path). pullArrays maps a URL substring (or the
+  // literal '*') to the parsed-JSON body a pulls query answers; a
+  // pulls URL with no entry answers `[]` (the fork-PR head shape).
+  function mockTwoStageGh(runs, jobsById, pullArrays = {}) {
     execFileSyncMock.mockImplementation((_command, args) => {
       const url = String(args[1])
       if (url.includes('/jobs')) {
@@ -1197,10 +1202,18 @@ describe('startup-failure-patrol.mjs main() — merged-fork-unvalidated-count', 
         if (!(runId in jobsById)) throw new Error('gh: no such run')
         return `${jobsById[runId]}\n`
       }
+      if (url.includes('/pulls')) {
+        const key = Object.keys(pullArrays).find((k) => (k === '*' ? true : url.includes(k)))
+        if (key === undefined) return '[]\n'
+        const body = pullArrays[key]
+        return `${typeof body === 'string' ? body : JSON.stringify(body)}\n`
+      }
       const page = [
         `# window_total ${runs.length}`,
         `# page_runs ${runs.length}`,
-        ...runs.map((r) => [r.id, r.head_branch || '', r.html_url || ''].join('\t')),
+        ...runs.map((r) =>
+          [r.id, r.head_sha || '', r.head_branch || '', r.head_repository || '', r.html_url || ''].join('\t'),
+        ),
         '',
       ].join('\n')
       return page
@@ -1210,13 +1223,22 @@ describe('startup-failure-patrol.mjs main() — merged-fork-unvalidated-count', 
   it('prints the count and status lines and returns 0 on a detected window', async () => {
     // three candidates: two zero-job (the class) and one ordinary
     // failing PR run with jobs (discarded)
+    // three candidates: two zero-job at their PR's final head (the
+    // class) and one ordinary failing PR run with jobs (discarded).
+    // The pulls mock answers the commits/<sha>/pulls stage for the
+    // two zero-job heads with a single merged PR whose head.sha is
+    // the run's own head (the final-head shape), so both count.
     mockTwoStageGh(
       [
-        { id: '48713608112', head_branch: 'fix/patrol-policy-cutoff' },
-        { id: '48713608180', head_branch: 'fix/patrol-policy-cutoff' },
+        { id: '48713608112', head_sha: 'aaa1', head_branch: 'fix/patrol-policy-cutoff' },
+        { id: '48713608180', head_sha: 'bbb2', head_branch: 'fix/patrol-policy-cutoff' },
         { id: '48370402988', head_branch: 'scanner/fix-4123-coverage-ceiling' },
       ],
       { '48713608112': 0, '48713608180': 0, '48370402988': 1 },
+      {
+        'commits/aaa1/pulls': [{ number: 4161, state: 'closed', merged: true, merged_at: '2026-12-11T10:00:00Z', head: { sha: 'aaa1' } }],
+        'commits/bbb2/pulls': [{ number: 4167, state: 'closed', merged: true, merged_at: '2026-12-11T10:30:00Z', head: { sha: 'bbb2' } }],
+      },
     )
     const cap = capturedStdout()
     const { main } = await loadModule()
@@ -1233,7 +1255,7 @@ describe('startup-failure-patrol.mjs main() — merged-fork-unvalidated-count', 
     // dead queries (one loop rather than two near-identical its
     // keeps the jscpd ratchet at its baseline).
     for (const [name, runs, jobsById] of [
-      ['every candidate has jobs', [{ id: '48370402988', head_branch: 'scanner/fix' }], { '48370402988': 2 }],
+      ['every candidate has jobs', [{ id: '48370402988', head_sha: 'ccc3', head_branch: 'scanner/fix' }], { '48370402988': 2 }],
       ['the candidates page is empty', [], {}],
     ]) {
       mockTwoStageGh(runs, jobsById)
@@ -1246,17 +1268,20 @@ describe('startup-failure-patrol.mjs main() — merged-fork-unvalidated-count', 
     }
   })
 
-  it('queries the candidates page with status=failure, event=pull_request, the server-side window, then one jobs call per candidate', async () => {
+  it('queries the candidates page with status=failure, event=pull_request, the server-side window, then one jobs call and one head-comparison call for a zero-job candidate', async () => {
     mockTwoStageGh(
-      [{ id: '48713608112', head_branch: 'fix/patrol-policy-cutoff' }],
+      [{ id: '48713608112', head_sha: 'aaa1', head_branch: 'fix/patrol-policy-cutoff' }],
       { '48713608112': 0 },
+      {
+        'commits/aaa1/pulls': [{ number: 4161, state: 'closed', merged: true, merged_at: '2026-12-11T10:00:00Z', head: { sha: 'aaa1' } }],
+      },
     )
     const { main } = await loadModule()
     main('merged-fork-unvalidated-count', { ...BASE_ENV, NOW: '2026-12-06T12:00:00Z' }, capturedStdout().stdout)
 
     // stage 1: the candidates page, at the API's page size, over the
     // default 26h window lower bound (2026-12-05T10:00:00Z)
-    expect(execFileSyncMock).toHaveBeenCalledTimes(2)
+    expect(execFileSyncMock).toHaveBeenCalledTimes(3)
     const [bin, firstArgs] = execFileSyncMock.mock.calls[0]
     expect(bin).toBe('gh')
     expect(firstArgs).toEqual(
@@ -1276,6 +1301,12 @@ describe('startup-failure-patrol.mjs main() — merged-fork-unvalidated-count', 
         '--jq',
         '.total_count',
       ]),
+    )
+    // stage 3 (zero-job candidates only, issue #4213): the
+    // commits/<head_sha>/pulls head-comparison query
+    const [, thirdArgs] = execFileSyncMock.mock.calls[2]
+    expect(thirdArgs).toEqual(
+      expect.arrayContaining(['api', 'repos/kubestellar/console-kb/commits/aaa1/pulls']),
     )
   })
 
@@ -1383,5 +1414,165 @@ describe('startup-failure-patrol.mjs main() — merged-fork-unvalidated-count', 
     const errText = stderrSpy.mock.calls.map(([chunk]) => String(chunk)).join('')
     expect(errText).toContain("invalid UNVALIDATED_WINDOW_HOURS 'soon'")
     expect(execFileSyncMock).not.toHaveBeenCalled()
+  })
+
+  // The final-head classifier (issue #4213, the docs#7953 fix shape):
+  // one loop drives the exclusion shapes so each fixture names which
+  // stage of the classifier it pins. The mid-flight-approval shape
+  // (a zero-job failure at a superseded pre-approval head plus a
+  // green run at the final head) and the closed-unmerged shape both
+  // read run_count=0: the class is defined on runs at the PR's head,
+  // and neither of those runs is at one.
+  it('does not count a zero-job failure at a superseded pre-approval head (the mid-flight-approval shape)', async () => {
+    mockTwoStageGh(
+      [{ id: '49000000001', head_sha: 'old1', head_branch: 'fix/mid-flight' }],
+      { '49000000001': 0 },
+      {
+        // the PR moved on: its current head is new9, not this run's old1
+        'commits/old1/pulls': [{ number: 4220, state: 'open', merged: false, merged_at: null, head: { sha: 'new9' } }],
+      },
+    )
+    const cap = capturedStdout()
+    const { main } = await loadModule()
+    const code = main('merged-fork-unvalidated-count', { ...BASE_ENV }, cap.stdout)
+
+    expect(code).toBe(0)
+    expect(cap.text()).toBe('run_count=0\nstatus=clean\n')
+  })
+
+  it('does not count a zero-job failure on a PR that closed unmerged', async () => {
+    mockTwoStageGh(
+      [{ id: '49000000002', head_sha: 'same1', head_branch: 'fix/closed-unmerged' }],
+      { '49000000002': 0 },
+      {
+        // closed without merging: the content never landed. Both API
+        // shapes are pinned here (the merged:false boolean) and in
+        // the loop-shaped arm below (merged_at: null alone).
+        'commits/same1/pulls': [{ number: 4221, state: 'closed', merged: false, merged_at: null, head: { sha: 'same1' } }],
+      },
+    )
+    const cap = capturedStdout()
+    const { main } = await loadModule()
+    const code = main('merged-fork-unvalidated-count', { ...BASE_ENV }, cap.stdout)
+
+    expect(code).toBe(0)
+    expect(cap.text()).toBe('run_count=0\nstatus=clean\n')
+  })
+
+  it('does not count a zero-job failure on a list-shaped closed-unmerged answer (merged_at null, no merged boolean)', async () => {
+    // The list-shaped pulls endpoints carry no `merged` boolean and
+    // report `merged_at: null` for a closed-unmerged PR (verified
+    // live on the docs sibling): the classifier must exclude on that
+    // shape alone, not only on the boolean.
+    mockTwoStageGh(
+      [{ id: '49000000003', head_sha: 'same2', head_branch: 'fix/list-shape' }],
+      { '49000000003': 0 },
+      {
+        'commits/same2/pulls': [{ number: 4222, state: 'closed', merged_at: null, head: { sha: 'same2' } }],
+      },
+    )
+    const cap = capturedStdout()
+    const { main } = await loadModule()
+    const code = main('merged-fork-unvalidated-count', { ...BASE_ENV }, cap.stdout)
+
+    expect(code).toBe(0)
+    expect(cap.text()).toBe('run_count=0\nstatus=clean\n')
+  })
+
+  it('counts a zero-job failure at the PR head whose commit maps to multiple PRs (ambiguous, never excluded)', async () => {
+    mockTwoStageGh(
+      [{ id: '49000000004', head_sha: 'amb1', head_branch: 'fix/ambiguous' }],
+      { '49000000004': 0 },
+      {
+        'commits/amb1/pulls': [
+          { number: 4223, state: 'closed', merged: false, merged_at: null, head: { sha: 'amb1' } },
+          { number: 4224, state: 'open', head: { sha: 'amb1' } },
+        ],
+      },
+    )
+    const cap = capturedStdout()
+    const { main } = await loadModule()
+    const code = main('merged-fork-unvalidated-count', { ...BASE_ENV }, cap.stdout)
+
+    // The dead-lookup polarity: an ambiguous multi-PR answer counts
+    // the run, it never reads as excluded.
+    expect(code).toBe(0)
+    expect(cap.text()).toBe('run_count=1\nstatus=detected\n')
+  })
+
+  it('counts a zero-job candidate whose head_sha is missing (no lookup is built, dead-lookup polarity)', async () => {
+    mockTwoStageGh(
+      [{ id: '49000000005', head_branch: 'fix/no-sha' }],
+      { '49000000005': 0 },
+    )
+    const cap = capturedStdout()
+    const { main } = await loadModule()
+    const code = main('merged-fork-unvalidated-count', { ...BASE_ENV }, cap.stdout)
+
+    expect(code).toBe(0)
+    // no commits//pulls URL was built for the empty sha: the only
+    // calls are the candidates page and the jobs query
+    expect(execFileSyncMock).toHaveBeenCalledTimes(2)
+    expect(cap.text()).toBe('run_count=1\nstatus=detected\n')
+  })
+
+  it('resolves a fork-PR head through the pulls?head= fallback when commits/<sha>/pulls answers empty', async () => {
+    // The fork-PR head shape (verified live on the docs sibling):
+    // commits/<sha>/pulls returns [] for a fork-PR head commit, so
+    // the classifier falls back to pulls?head=<owner>:<branch> from
+    // the candidate's projected head_repository/head_branch and
+    // applies the same single-PR classification. Here the fallback
+    // answers a closed-unmerged PR, so the run does not count.
+    mockTwoStageGh(
+      [{ id: '49000000006', head_sha: 'fork1', head_branch: 'fix/fork-head', head_repository: 'someone/console-kb' }],
+      { '49000000006': 0 },
+      {
+        // the commits-association query answers empty for the fork head
+        'commits/fork1/pulls': [],
+        'pulls?head=someone:fix/fork-head&state=all': [{ number: 4225, state: 'closed', merged: false, merged_at: null, head: { sha: 'fork1' } }],
+      },
+    )
+    const cap = capturedStdout()
+    const { main } = await loadModule()
+    const code = main('merged-fork-unvalidated-count', { ...BASE_ENV }, cap.stdout)
+
+    expect(code).toBe(0)
+    expect(cap.text()).toBe('run_count=0\nstatus=clean\n')
+    // the fallback URL was built from the projected fork identity
+    const calledUrls = execFileSyncMock.mock.calls.map(([, a]) => String(a[1]))
+    expect(calledUrls).toContain('repos/kubestellar/console-kb/pulls?head=someone:fix/fork-head&state=all')
+  })
+
+  it('counts a fork-head zero-job candidate when the fallback cannot resolve a single PR', async () => {
+    // The fork fallback answering empty (or non-single) is the
+    // dead-lookup polarity again: the run counts, never excluded.
+    mockTwoStageGh(
+      [{ id: '49000000007', head_sha: 'fork2', head_branch: 'fix/fork-unresolved', head_repository: 'someone/console-kb' }],
+      { '49000000007': 0 },
+      {
+        'commits/fork2/pulls': [],
+      },
+    )
+    const cap = capturedStdout()
+    const { main } = await loadModule()
+    const code = main('merged-fork-unvalidated-count', { ...BASE_ENV }, cap.stdout)
+
+    expect(code).toBe(0)
+    expect(cap.text()).toBe('run_count=1\nstatus=detected\n')
+  })
+
+  it('counts a zero-job candidate whose pulls query dies (dead lookup never reads as excluded)', async () => {
+    execFileSyncMock.mockImplementation((_command, args) => {
+      const url = String(args[1])
+      if (url.includes('/jobs')) return '0\n'
+      if (url.includes('/pulls')) throw new Error('gh: connection refused')
+      return '# window_total 1\n# page_runs 1\n49000000008\tdead1\tfix/dead-lookup\t\t\n'
+    })
+    const cap = capturedStdout()
+    const { main } = await loadModule()
+    const code = main('merged-fork-unvalidated-count', { ...BASE_ENV }, cap.stdout)
+
+    expect(code).toBe(0)
+    expect(cap.text()).toBe('run_count=1\nstatus=detected\n')
   })
 })
