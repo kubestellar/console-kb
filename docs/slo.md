@@ -783,13 +783,15 @@ dead query can never read as a clean window - with the pure helpers
 in `scripts/lib/startup-failure-patrol.mjs` and coverage in
 `scripts/__tests__/startup-failure-patrol.test.mjs` and the
 in-process `scripts/__tests__/startup-failure-patrol-main.test.mjs`.
-No workflow step invokes `merged-fork-unvalidated-count` yet: the
-workflow half is Prevention spec 14 of the incident-response runbook
-(a `Check for merged-without-validation runs` step in
-`startup-failure-patrol.yml`, needing a workflows-capable lane), and
-the wiring drift pins in
+The workflow half is landed: the patrol's `Check for
+merged-without-validation runs` step in `startup-failure-patrol.yml`
+(Prevention spec 14 of the incident-response runbook) invokes the
+mode on every patrol run whose list step succeeded, alarms onto the
+stable `Workflow failure: merge no check ever ran for` tracker on a
+detected window, and feeds its `count=`/`status=` legs to the
+patrol outcome record; the wiring drift pins in
 `scripts/__tests__/merged-fork-unvalidated-wiring-doc-drift.test.mjs`
-hold this entry and the runbook's detection section to that unwired
+hold this entry and the runbook's detection section to the wired
 state in both directions. The `patrol-summary` outcome record already
 carries the window (the stuck-legs shape): its
 `unvalidated_status`/`unvalidated_run_count` legs default to the

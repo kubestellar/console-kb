@@ -1529,7 +1529,7 @@ REPOSITORY=kubestellar/console-kb node scripts/startup-failure-patrol.mjs stuck-
 
 ### Spec 14: `startup-failure-patrol.yml` merged-without-validation step (the zero-validation merge class)
 
-Not yet landed. The tested script half exists on `master`: the
+Landed. The tested script half exists on `master`: the
 `merged-fork-unvalidated-count` mode of
 `scripts/startup-failure-patrol.mjs` (the port of docs' #7929, the
 same class docs wired as its alert-canary third leg), with the pure
@@ -1541,10 +1541,11 @@ helpers `buildUnvalidatedCandidatesUrl` /
 `scripts/__tests__/startup-failure-patrol-main.test.mjs`
 (in-process, per the CLI entry coverage floor), and the wiring pins
 in `scripts/__tests__/merged-fork-unvalidated-wiring-doc-drift.test.mjs`.
-No executed line of any workflow invokes the mode yet, so the
-detection section's by-hand backstop is the only detector for the
-class. This spec is the durable in-repo home for the step YAML, the
-same role spec 13 plays for the stuck-queued step.
+The step below is applied verbatim in
+`.github/workflows/startup-failure-patrol.yml` (the `Check for
+merged-without-validation runs` step, after the stuck step, with the
+record step's two `UNVALIDATED_*` env bindings); this section is
+kept as the YAML's durable home and change history.
 
 Why the step is owed: a fork PR merged by tide while its workflows
 were never approved leaves every `pull_request` run at its head
@@ -1677,7 +1678,7 @@ Notes for the applier:
   `merged-fork-unvalidated-wiring-doc-drift` suite pins in both
   directions.
 
-Until the step lands, the by-hand form works from any checkout:
+The by-hand form still works from any checkout for an ad-hoc window:
 
 ```sh
 REPOSITORY=kubestellar/console-kb node scripts/startup-failure-patrol.mjs merged-fork-unvalidated-count

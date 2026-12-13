@@ -324,13 +324,14 @@ One further class sits outside that alert's reach:
   belongs to the caller), and exits 1 on a failed or unparsable query
   at either stage, a capped candidate walk, or a malformed
   `UNVALIDATED_WINDOW_HOURS` so a dead query can never read as a
-  clean window. The
-  `merged-fork-unvalidated-count` mode is not yet invoked by any
-  workflow: the workflow half (a `Check for
-  merged-without-validation runs` step in
-  `startup-failure-patrol.yml`, Prevention spec 14) needs a
-  workflows-capable lane, so the by-hand backstop is the interim
-  detector:
+  clean window. The `merged-fork-unvalidated-count` mode is invoked
+  by the patrol's `Check for merged-without-validation runs` step in
+  `startup-failure-patrol.yml` (Prevention spec 14, landed): the
+  step runs on every patrol run whose list step succeeded, alarms
+  onto the `Workflow failure: merge no check ever ran for` tracker
+  on a detected window, and feeds its `count=`/`status=` legs to the
+  patrol outcome record. The by-hand backstop still works from any
+  checkout for an ad-hoc window:
 
   ```bash
   REPOSITORY=kubestellar/console-kb node scripts/startup-failure-patrol.mjs merged-fork-unvalidated-count
