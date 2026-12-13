@@ -98,6 +98,17 @@ describe('mission-safety-scan.mjs scanFileForSafetyIssues (CI observability)', (
     ['npm', 'npm install -g foo'],
     ['wget', 'wget https://example.com/foo.tar.gz'],
     ['go install', 'go install example.com/foo@latest'],
+    ['podman', 'podman build -t dalec .'],
+    ['rustup', 'rustup toolchain install stable'],
+    ['yarn', 'yarn global add foo'],
+    ['pnpm', 'pnpm add -g foo'],
+    ['pip3', 'pip3 install --user foo'],
+    // apt-get has no distinct row by construction: \bapt\b matches inside
+    // any "apt-get ..." string (the leading word boundary before "-"), so
+    // removing apt-get from the vocabulary is behaviorally invisible and
+    // the row could never go red. Every other token above is behaviorally
+    // distinct — the \b anchoring means \bpip\b does NOT match "pip3", so
+    // each row goes red if its word is dropped from the vocabulary.
   ])('install missions that install via %s', (word, command) => {
     it('does not flag a real install command outside the kubectl/helm set', () => {
       const content = JSON.stringify({
@@ -113,6 +124,74 @@ describe('mission-safety-scan.mjs scanFileForSafetyIssues (CI observability)', (
     const content = JSON.stringify({
       missionClass: 'install',
       mission: { steps: [{ title: 'Prepare', description: 'Download the installer from the website and follow the wizard.' }] },
+    })
+    const { errors } = scanFileForSafetyIssues('fixes/x.json', content)
+    expect(errors).toContain('Install mission has no actual install commands')
+  })
+
+  // Issue #4204: platform-install missions (platform-minikube.json et al.)
+  // carry their real install commands ONLY in a step.commands array, with
+  // prose descriptions that contain no vocabulary word — the
+  // description-only extraction false-errored them no matter what the
+  // vocabulary covered. The extraction must read step.commands too.
+  it('does not flag an install mission whose commands live only in the step commands array (platform-minikube shape, #4204)', () => {
+    const content = JSON.stringify({
+      missionClass: 'install',
+      mission: {
+        steps: [
+          {
+            title: 'Install Minikube CLI',
+            description:
+              'This step installs the Minikube command-line interface, which is necessary to manage your local Kubernetes cluster.',
+            commands: [
+              'curl -LO https://storage.googleapis.com/minikube/releases/v1.33.1/minikube-darwin-amd64',
+              'sudo install minikube-darwin-amd64 /usr/local/bin/minikube',
+            ],
+          },
+          {
+            title: 'Set Up Kubeconfig',
+            description: 'This step configures your kubeconfig file to interact with the Minikube cluster.',
+            commands: ['kubectl config use-context minikube'],
+          },
+        ],
+      },
+    })
+    const { errors } = scanFileForSafetyIssues('fixes/x.json', content)
+    expect(errors).not.toContain('Install mission has no actual install commands')
+  })
+
+  it('does not flag an install mission whose commands array carries a non-kubectl ecosystem word', () => {
+    // The commands array is read as command text, so every ecosystem the
+    // vocabulary names is matchable from commands too (brew here), not
+    // only the kubectl/helm family the description cases pinned.
+    const content = JSON.stringify({
+      missionClass: 'install',
+      mission: {
+        steps: [
+          {
+            title: 'Install',
+            description: 'Install the tool.',
+            commands: ['brew tap kubestellar/tap', 'brew install kubestellar-mcp'],
+          },
+        ],
+      },
+    })
+    const { errors } = scanFileForSafetyIssues('fixes/x.json', content)
+    expect(errors).not.toContain('Install mission has no actual install commands')
+  })
+
+  it('flags an install mission whose object steps have neither descriptions nor commands arrays with commands', () => {
+    // The negative stays: reading step.commands must not turn the check
+    // into a no-op (a commands array of prose, or an empty one, with a
+    // prose description, still has no actual install command).
+    const content = JSON.stringify({
+      missionClass: 'install',
+      mission: {
+        steps: [
+          { title: 'Prepare', description: 'Read the documentation first.', commands: ['echo done'] },
+          { title: 'Finish', description: 'Enjoy your install.', commands: [] },
+        ],
+      },
     })
     const { errors } = scanFileForSafetyIssues('fixes/x.json', content)
     expect(errors).toContain('Install mission has no actual install commands')

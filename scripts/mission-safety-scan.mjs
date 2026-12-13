@@ -123,14 +123,18 @@ export function scanFileForSafetyIssues(filePath, content) {
   const mission = tryLoadMissionSteps(content)
   if (mission && mission.missionClass === 'install') {
     // Steps in shipped kc-mission-v1 documents are objects
-    // ({ title, description }); `String(step)` on an object is always
-    // "[object Object]", so the command regex never matched and EVERY
-    // touched install mission failed this check with a false "no actual
-    // install commands" error (exposed when outreach PR #3969 touched
-    // seven cncf-install missions that all carry real kubectl/helm
-    // commands). Test the description text; keep the bare-string shape
-    // working for hand-written YAML missions where a step can be a
-    // plain string.
+    // ({ title, description, commands }); `String(step)` on an object
+    // is always "[object Object]", so the command regex never matched
+    // and EVERY touched install mission failed this check with a false
+    // "no actual install commands" error (exposed when outreach PR
+    // #3969 touched seven cncf-install missions that all carried real
+    // kubectl/helm commands). Test the description text AND the
+    // step.commands array (platform-install missions like
+    // platform-minikube carry their real install commands only in
+    // `commands`, in prose-free descriptions — issue #4204: no
+    // vocabulary widening can ever match those files); keep the
+    // bare-string shape working for hand-written YAML missions where
+    // a step can be a plain string.
     //
     // The vocabulary must cover every package ecosystem the catalog's
     // install missions actually use, not just the Kubernetes one
@@ -143,9 +147,10 @@ export function scanFileForSafetyIssues(filePath, content) {
       const text =
         typeof step === 'string'
           ? step
-          : typeof step?.description === 'string'
-            ? step.description
-            : ''
+          : [
+              typeof step?.description === 'string' ? step.description : '',
+              Array.isArray(step?.commands) ? step.commands.join('\n') : '',
+            ].join('\n')
       return INSTALL_COMMAND_WORDS.test(text)
     })
     if (!hasCmd) {
