@@ -1704,7 +1704,14 @@ if (url.includes('/commits/') && url.includes('/pulls')) {
 if (url.includes('/pulls?head=')) {
   appendFileSync(pullsArgvPath, process.argv.slice(2).join(' ') + '\\n')
   const head = decodeURIComponent(url.split('/pulls?head=')[1]?.split('&')[0] || '')
-  const fixture = pullsDir + '/head-' + decode(head.replaceAll('/', '%2F').replaceAll(':', '%3A'))
+  // The fixture name is the ENCODED key makeFakeUnvalidatedGh writes
+  // (encodePullsKey), so the lookup re-encodes the decoded head the
+  // same way - the previous decode(encode(head)) round-trip always
+  // landed on the plain form and never matched a by-head fixture
+  // whose branch carries a '/', so every such recovery answered
+  // empty and the fork-recovery tests exercised the unresolved path
+  // instead of the resolution they name (issue #4218).
+  const fixture = pullsDir + '/head-' + head.replaceAll('/', '%2F').replaceAll(':', '%3A')
   if (!existsSync(fixture)) {
     process.stdout.write('')
     process.exit(0)
@@ -1871,11 +1878,56 @@ process.exit(${exitCode})
       expect(res.status).toBe(0)
       expect((res.stdout || '').trim()).toBe('run_count=1\nstatus=detected')
       // the recovery query shape: the pulls endpoint keyed on the
-      // fork-qualified head ref, state=all (the PR merged, so it is
-      // closed)
+      // owner-segment head ref (issue #4218 - the full-name form
+      // answers empty on GitHub, so the fixture resolves ONLY
+      // through the owner-only key), state=all (the PR merged, so it
+      // is closed)
       const pullsArgv = readFileSync(join(dir, 'gh.pulls-argv'), 'utf8')
       expect(pullsArgv).toContain(
-        'repos/kubestellar/console-kb/pulls?head=ChinesePrince07%2Fconsole-kb%3Afix%2Fpatrol-policy-cutoff&state=all',
+        'repos/kubestellar/console-kb/pulls?head=ChinesePrince07%3Afix%2Fpatrol-policy-cutoff&state=all',
+      )
+      // and the resolution was REAL: the fixture answered the PR row
+      // (before #4218 the full-name URL missed the fixture key, the
+      // recovery answered empty, and this same run_count arrived
+      // through the unresolved path instead - the two paths print
+      // the same lines, so only this argv assertion separated them)
+      expect(pullsArgv).not.toContain('ChinesePrince07%2Fconsole-kb%3A')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('a fork run at a SUPERSEDED head whose association query answers empty is EXCLUDED once the recovery resolves the PR (issue #4218: the false positive the recovery itself used to re-open)', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'patrol-unvalidated-superseded-recovery-'))
+    try {
+      // The #4213 false-positive shape routed through the fork blind
+      // spot: the run sits at PR #4161's PRE-approval head 1111111
+      // (pushed before the owner's lgtm), the commits-association
+      // fixture is ABSENT (the endpoint's empty array for fork
+      // heads), and the by-head recovery - keyed on the owner
+      // segment - answers the PR at its CURRENT head 2dea48b4. The
+      // head comparison must read superseded_head and NOT count:
+      // with the pre-#4218 full-name URL the recovery answered
+      // empty, the verdict read unresolved, and the run counted as
+      // an unvalidated merge it was not.
+      const gh = makeFakeUnvalidatedGh(
+        dir,
+        [{ id: '48713608089', head_branch: 'fix/patrol-policy-cutoff', head_repo: 'ChinesePrince07/console-kb', head_sha: '1111111111111111111111111111111111111111', html_url: '' }],
+        { '48713608089': 0 },
+        0,
+        {},
+        {
+          'ChinesePrince07:fix/patrol-policy-cutoff': [
+            { number: '4161', head_sha: '2dea48b418e0b99e693feaa94ac9d279036a085d', merged_at: '2026-12-11T13:12:39Z' },
+          ],
+        },
+      )
+      const res = runUnvalidatedCli(gh, { REPOSITORY: 'kubestellar/console-kb' })
+      expect(res.status).toBe(0)
+      expect((res.stdout || '').trim()).toBe('run_count=0\nstatus=clean')
+      const pullsArgv = readFileSync(join(dir, 'gh.pulls-argv'), 'utf8')
+      expect(pullsArgv).toContain(
+        'repos/kubestellar/console-kb/pulls?head=ChinesePrince07%3Afix%2Fpatrol-policy-cutoff&state=all',
       )
     } finally {
       rmSync(dir, { recursive: true, force: true })
@@ -2115,11 +2167,28 @@ describe('merged-fork-unvalidated-count lib helpers', () => {
     )
   })
 
-  it('buildPullsByHeadUrl percent-encodes the fork-qualified head ref (the colon and slash are reserved in a query value)', () => {
+  it('buildPullsByHeadUrl keys the head ref on the owner segment only, percent-encoded (the full-name form answers empty)', () => {
+    // The endpoint matches `<owner>:<branch>` heads. The full
+    // `<owner>/<repo>:<branch>` form answers an EMPTY array even
+    // when the PR exists - verified live on PR #4161 (issue #4218):
+    // with the full name every stage-2 resolution reads unresolved
+    // and counts, re-opening the #4213 false positive through the
+    // recovery path the commits-association blind spot forces.
     expect(
       buildPullsByHeadUrl('kubestellar/console-kb', 'ChinesePrince07/console-kb', 'fix/patrol-policy-cutoff'),
     ).toBe(
-      'repos/kubestellar/console-kb/pulls?head=ChinesePrince07%2Fconsole-kb%3Afix%2Fpatrol-policy-cutoff&state=all&per_page=10',
+      'repos/kubestellar/console-kb/pulls?head=ChinesePrince07%3Afix%2Fpatrol-policy-cutoff&state=all&per_page=10',
+    )
+  })
+
+  it('buildPullsByHeadUrl keys a same-repo head on the repository owner (head_repo defaults to the repository)', () => {
+    // A same-repo candidate's `head_repo` defaults to the repository
+    // itself, so the owner segment is the repository's own owner -
+    // the same cut resolves both fork and same-repo heads.
+    expect(
+      buildPullsByHeadUrl('kubestellar/console-kb', 'kubestellar/console-kb', 'scanner/fix-4210'),
+    ).toBe(
+      'repos/kubestellar/console-kb/pulls?head=kubestellar%3Ascanner%2Ffix-4210&state=all&per_page=10',
     )
   })
 
