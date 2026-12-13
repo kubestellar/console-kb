@@ -144,7 +144,7 @@ DRY_RUN=true node scripts/mission-executor.mjs fixes/your-category/your-install-
 
 #### Optional: run the mission scanner locally
 
-This mirrors the PR scanning workflow and catches schema or safety issues before you open a pull request:
+This mirrors the PR scanning workflow and catches schema or safety issues before you open a pull request, including `$()` command-injection strings and base64-obfuscated payloads (checks the Mission Safety Scan below does not carry):
 
 ```bash
 # From the repository root
@@ -161,8 +161,9 @@ Every check that will judge your PR has a local entry point. Running them before
 # From the repository root
 
 # Mission Safety Scan: dangerous-command patterns (curl|bash from
-# non-allow-listed hosts, $() command substitution). A distinct check
-# from Scan Mission Files above; exit 0 = pass.
+# non-allow-listed hosts, placeholder images, dangerous deletes). A
+# distinct check from Scan Mission Files above, which carries the $()
+# command-injection and base64-obfuscation checks; exit 0 = pass.
 node scripts/mission-safety-scan.mjs fixes/your-category/your-fix.yaml
 
 # Mission Content Validation: skeleton steps, unreachable Helm repos,
