@@ -843,6 +843,154 @@ describe('startup-failure-patrol.mjs main() — patrol-summary', () => {
       "invalid STUCK_ACTION 'filed' (expected none|issue|comment|cancel_clean|unknown)",
     )
   })
+
+  // ── the unvalidated legs of the record, in-process (the docs #7929
+  // port; the spawn suite holds the same contracts through a real
+  // child process - these are the lines the per-file coverage floor
+  // measures) ──────────────────────────────────────────────────────
+  it('carries a measured unvalidated window through at info level, exit 0', async () => {
+    // A detected window is the unvalidated arm DETECTING its class -
+    // that arm files its own tracker and exits 1 itself, so the
+    // record carries the verdict at info level and exits 0: the
+    // record is the marker, the alarm belongs to the step.
+    const cap = capturedStdout()
+    const { main } = await loadModule()
+    const code = main(
+      'patrol-summary',
+      {
+        ...BASE_ENV,
+        PATROL_STATUS: 'pass',
+        RUN_COUNT: '0',
+        UNVALIDATED_STATUS: 'detected',
+        UNVALIDATED_RUN_COUNT: '12',
+      },
+      cap.stdout,
+    )
+
+    expect(code).toBe(0)
+    const stdoutCalls = process.stdout.write.mock.calls.map(([chunk]) => String(chunk))
+    const recordLine = stdoutCalls.find((l) => l.includes('startup-failure-patrol-summary'))
+    const record = JSON.parse(recordLine)
+    expect(record).toMatchObject({
+      unvalidated_status: 'detected',
+      unvalidated_run_count: '12',
+      level: 'info',
+    })
+
+    const clean = main(
+      'patrol-summary',
+      {
+        ...BASE_ENV,
+        PATROL_STATUS: 'pass',
+        RUN_COUNT: '0',
+        UNVALIDATED_STATUS: 'clean',
+        UNVALIDATED_RUN_COUNT: '0',
+      },
+      capturedStdout().stdout,
+    )
+    expect(clean).toBe(0)
+    const cleanCalls = process.stdout.write.mock.calls.map(([chunk]) => String(chunk))
+    const cleanLine = [...cleanCalls].reverse().find((l) => l.includes('startup-failure-patrol-summary'))
+    expect(JSON.parse(cleanLine)).toMatchObject({
+      unvalidated_status: 'clean',
+      unvalidated_run_count: '0',
+    })
+  })
+
+  it('exits 1 for an unvalidated query_error leg after emitting the record', async () => {
+    // The summary step runs if: always(), so it is the step that can
+    // wash a red out: a dead unvalidated query must re-red this step
+    // even though the unvalidated arm that measured it already red
+    // it - the same rule the stuck legs carry.
+    const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => undefined)
+    const { main } = await loadModule()
+    main(
+      'patrol-summary',
+      {
+        ...BASE_ENV,
+        PATROL_STATUS: 'pass',
+        RUN_COUNT: '0',
+        UNVALIDATED_STATUS: 'query_error',
+        UNVALIDATED_RUN_COUNT: 'unknown',
+      },
+      capturedStdout().stdout,
+    )
+
+    expect(exitSpy).toHaveBeenCalledWith(1)
+    const stdoutCalls = process.stdout.write.mock.calls.map(([chunk]) => String(chunk))
+    const recordLine = stdoutCalls.find((l) => l.includes('startup-failure-patrol-summary'))
+    const record = JSON.parse(recordLine)
+    expect(record).toMatchObject({
+      unvalidated_status: 'query_error',
+      level: 'error',
+    })
+  })
+
+  it('exits 1 on an invalid UNVALIDATED_STATUS before any emission', async () => {
+    const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => undefined)
+    const { main } = await loadModule()
+    main(
+      'patrol-summary',
+      {
+        ...BASE_ENV,
+        PATROL_STATUS: 'pass',
+        RUN_COUNT: '0',
+        UNVALIDATED_STATUS: 'ok',
+        UNVALIDATED_RUN_COUNT: '0',
+      },
+      capturedStdout().stdout,
+    )
+
+    expect(exitSpy).toHaveBeenCalledWith(1)
+    const errText = stderrSpy.mock.calls.map(([chunk]) => String(chunk)).join('')
+    expect(errText).toContain(
+      "invalid UNVALIDATED_STATUS 'ok' (expected clean|detected|query_error)",
+    )
+    // nothing was emitted: a partial record is worse than none
+    const stdoutCalls = process.stdout.write.mock.calls.map(([chunk]) => String(chunk))
+    expect(stdoutCalls.join('')).not.toContain('PATROL_SUMMARY:')
+  })
+
+  it('exits 1 on an UNVALIDATED_RUN_COUNT that disagrees with UNVALIDATED_STATUS', async () => {
+    // clean pairs with 0, detected with a positive integer,
+    // query_error with the literal unknown - anything else is a
+    // broken binding, not a measurement.
+    const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => undefined)
+    const { main } = await loadModule()
+    main(
+      'patrol-summary',
+      {
+        ...BASE_ENV,
+        PATROL_STATUS: 'pass',
+        RUN_COUNT: '0',
+        UNVALIDATED_STATUS: 'detected',
+        UNVALIDATED_RUN_COUNT: '0',
+      },
+      capturedStdout().stdout,
+    )
+
+    expect(exitSpy).toHaveBeenCalledWith(1)
+    const errText = stderrSpy.mock.calls.map(([chunk]) => String(chunk)).join('')
+    expect(errText).toContain(
+      "UNVALIDATED_RUN_COUNT '0' does not match UNVALIDATED_STATUS 'detected' (expected a positive integer)",
+    )
+
+    main(
+      'patrol-summary',
+      {
+        ...BASE_ENV,
+        PATROL_STATUS: 'pass',
+        RUN_COUNT: '0',
+        UNVALIDATED_STATUS: 'clean',
+        UNVALIDATED_RUN_COUNT: '12',
+      },
+      capturedStdout().stdout,
+    )
+    const errText2 = stderrSpy.mock.calls.map(([chunk]) => String(chunk)).join('')
+    expect(errText2).toContain(
+      "UNVALIDATED_RUN_COUNT '12' does not match UNVALIDATED_STATUS 'clean' (expected 0)",
+    )
+  })
 })
 
 describe('startup-failure-patrol.mjs main() — unknown mode', () => {
@@ -859,6 +1007,8 @@ describe('startup-failure-patrol.mjs main() — unknown mode', () => {
     expect(errText).toContain('patrol-body')
     expect(errText).toContain('clean-window-body')
     expect(errText).toContain('patrol-summary')
+    expect(errText).toContain('stuck-queued-count')
+    expect(errText).toContain('merged-fork-unvalidated-count')
   })
 })
 
@@ -1007,6 +1157,231 @@ describe('startup-failure-patrol.mjs main() — stuck-queued-count', () => {
     ).toThrow('__PROCESS_EXIT_1__')
     const errText = stderrSpy.mock.calls.map(([chunk]) => String(chunk)).join('')
     expect(errText).toContain("invalid STUCK_THRESHOLD_HOURS 'soon'")
+    expect(execFileSyncMock).not.toHaveBeenCalled()
+  })
+})
+
+// The merged-without-validation observer's in-process seam (the docs
+// #7929 port): the spawn suite in startup-failure-patrol.test.mjs
+// exercises the two-stage query through a real child process, and v8
+// coverage does not attribute a spawned child to this entry module,
+// so the new case block needs this seam to hold the per-file CLI
+// entry coverage floor (the issue #4149 contract, the same reason the
+// stuck-queued-count case block carries one).
+describe('startup-failure-patrol.mjs main() — merged-fork-unvalidated-count', () => {
+  let stderrSpy
+  let exitSpy
+  beforeEach(() => {
+    execFileSyncMock.mockReset()
+    policyApiMock.mockReset().mockImplementation(() => { throw new Error('HTTP 403') })
+    readFileSyncMock.mockReset()
+    readFileSyncMock.mockReturnValue('')
+    stderrSpy = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+    exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => undefined)
+  })
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  // The gh mock answers the two stages by URL: the candidates page
+  // (a status=failure&event=pull_request runs query, answering with
+  // the UNVALIDATED_CANDIDATES_JQ projection's TSV shape) and the
+  // per-run jobs total_count. jobsById keys are run ids, values the
+  // printed counts; omitting a candidate's id makes its jobs query
+  // throw (the dead-second-stage path).
+  function mockTwoStageGh(runs, jobsById) {
+    execFileSyncMock.mockImplementation((_command, args) => {
+      const url = String(args[1])
+      if (url.includes('/jobs')) {
+        const runId = url.split('/runs/')[1]?.split('/jobs')[0]
+        if (!(runId in jobsById)) throw new Error('gh: no such run')
+        return `${jobsById[runId]}\n`
+      }
+      const page = [
+        `# window_total ${runs.length}`,
+        `# page_runs ${runs.length}`,
+        ...runs.map((r) => [r.id, r.head_branch || '', r.html_url || ''].join('\t')),
+        '',
+      ].join('\n')
+      return page
+    })
+  }
+
+  it('prints the count and status lines and returns 0 on a detected window', async () => {
+    // three candidates: two zero-job (the class) and one ordinary
+    // failing PR run with jobs (discarded)
+    mockTwoStageGh(
+      [
+        { id: '48713608112', head_branch: 'fix/patrol-policy-cutoff' },
+        { id: '48713608180', head_branch: 'fix/patrol-policy-cutoff' },
+        { id: '48370402988', head_branch: 'scanner/fix-4123-coverage-ceiling' },
+      ],
+      { '48713608112': 0, '48713608180': 0, '48370402988': 1 },
+    )
+    const cap = capturedStdout()
+    const { main } = await loadModule()
+    const code = main('merged-fork-unvalidated-count', { ...BASE_ENV }, cap.stdout)
+
+    expect(code).toBe(0)
+    expect(exitSpy).not.toHaveBeenCalled()
+    expect(cap.text()).toBe('run_count=2\nstatus=detected\n')
+  })
+
+  it('prints run_count=0, status=clean and returns 0 on a clean window, empty or all-with-jobs', async () => {
+    // two clean shapes, one loop body: every candidate having jobs,
+    // and an empty candidates page - both are clean windows, never
+    // dead queries (one loop rather than two near-identical its
+    // keeps the jscpd ratchet at its baseline).
+    for (const [name, runs, jobsById] of [
+      ['every candidate has jobs', [{ id: '48370402988', head_branch: 'scanner/fix' }], { '48370402988': 2 }],
+      ['the candidates page is empty', [], {}],
+    ]) {
+      mockTwoStageGh(runs, jobsById)
+      const cap = capturedStdout()
+      const { main } = await loadModule()
+      const code = main('merged-fork-unvalidated-count', { ...BASE_ENV }, cap.stdout)
+
+      expect(code, name).toBe(0)
+      expect(cap.text(), name).toBe('run_count=0\nstatus=clean\n')
+    }
+  })
+
+  it('queries the candidates page with status=failure, event=pull_request, the server-side window, then one jobs call per candidate', async () => {
+    mockTwoStageGh(
+      [{ id: '48713608112', head_branch: 'fix/patrol-policy-cutoff' }],
+      { '48713608112': 0 },
+    )
+    const { main } = await loadModule()
+    main('merged-fork-unvalidated-count', { ...BASE_ENV, NOW: '2026-12-06T12:00:00Z' }, capturedStdout().stdout)
+
+    // stage 1: the candidates page, at the API's page size, over the
+    // default 26h window lower bound (2026-12-05T10:00:00Z)
+    expect(execFileSyncMock).toHaveBeenCalledTimes(2)
+    const [bin, firstArgs] = execFileSyncMock.mock.calls[0]
+    expect(bin).toBe('gh')
+    expect(firstArgs).toEqual(
+      expect.arrayContaining([
+        'api',
+        expect.stringMatching(
+          /^repos\/kubestellar\/console-kb\/actions\/runs\?status=failure&event=pull_request&created=2026-12-05T10:00:00Z\.\.\*&per_page=100$/,
+        ),
+      ]),
+    )
+    // stage 2: one jobs call per candidate, per_page=1, .total_count
+    const [, secondArgs] = execFileSyncMock.mock.calls[1]
+    expect(secondArgs).toEqual(
+      expect.arrayContaining([
+        'api',
+        'repos/kubestellar/console-kb/actions/runs/48713608112/jobs?per_page=1',
+        '--jq',
+        '.total_count',
+      ]),
+    )
+  })
+
+  it('a custom UNVALIDATED_WINDOW_HOURS moves the window boundary', async () => {
+    mockTwoStageGh([], {})
+    const { main } = await loadModule()
+    main(
+      'merged-fork-unvalidated-count',
+      { ...BASE_ENV, NOW: '2026-12-06T12:00:00Z', UNVALIDATED_WINDOW_HOURS: '5' },
+      capturedStdout().stdout,
+    )
+
+    const url = execFileSyncMock.mock.calls[0][1].find(
+      (a) => typeof a === 'string' && a.includes('created='),
+    )
+    expect(url).toContain('created=2026-12-06T07:00:00Z..*')
+  })
+
+  it('exits 1 with the mode-scoped diagnostic and no count line when the candidates query fails', async () => {
+    // The exit spy throws the sentinel so execution cannot flow past
+    // the catch's exit(1) into the page parse (the mocked
+    // non-throwing exit would let text stay undefined; the spawn
+    // suite proves the real process prints no count line and dies at
+    // the exit).
+    exitSpy.mockImplementation((code) => {
+      throw new Error(`__PROCESS_EXIT_${code}__`)
+    })
+    execFileSyncMock.mockImplementation(() => {
+      throw new Error('gh: connection refused')
+    })
+    const { main } = await loadModule()
+    expect(() =>
+      main('merged-fork-unvalidated-count', { ...BASE_ENV }, capturedStdout().stdout),
+    ).toThrow('__PROCESS_EXIT_1__')
+    const errText = stderrSpy.mock.calls.map(([chunk]) => String(chunk)).join('')
+    expect(errText).toMatch(
+      /merged-fork-unvalidated-count: gh api failed for repo=kubestellar\/console-kb status=failure event=pull_request/,
+    )
+  })
+
+  it('exits 1 when one candidate\'s jobs query dies (one corrupt row must not undercount)', async () => {
+    // The exit spy throws the sentinel (the same shape the dead
+    // candidates test carries); the jobs map omits the candidate so
+    // its stage-2 query throws.
+    exitSpy.mockImplementation((code) => {
+      throw new Error(`__PROCESS_EXIT_${code}__`)
+    })
+    mockTwoStageGh([{ id: '48713608112', head_branch: 'fix/patrol-policy-cutoff' }], {})
+    const { main } = await loadModule()
+    expect(() =>
+      main('merged-fork-unvalidated-count', { ...BASE_ENV }, capturedStdout().stdout),
+    ).toThrow('__PROCESS_EXIT_1__')
+    const errText = stderrSpy.mock.calls.map(([chunk]) => String(chunk)).join('')
+    expect(errText).toMatch(
+      /merged-fork-unvalidated-count: gh api failed for repo=kubestellar\/console-kb run=48713608112 jobs count/,
+    )
+  })
+
+  it('exits 1 when a jobs count is unparsable rather than counting it', async () => {
+    exitSpy.mockImplementation((code) => {
+      throw new Error(`__PROCESS_EXIT_${code}__`)
+    })
+    // the page maps the candidate to a non-numeric count: the mode's
+    // own unparsable-output branch (not a thrown gh error) reds it
+    execFileSyncMock.mockImplementation((_command, args) => {
+      const url = String(args[1])
+      if (url.includes('/jobs')) return 'not-a-number\n'
+      return '# window_total 1\n# page_runs 1\n48713608112\tfix/patrol-policy-cutoff\t\n'
+    })
+    const { main } = await loadModule()
+    expect(() =>
+      main('merged-fork-unvalidated-count', { ...BASE_ENV }, capturedStdout().stdout),
+    ).toThrow('__PROCESS_EXIT_1__')
+    const errText = stderrSpy.mock.calls.map(([chunk]) => String(chunk)).join('')
+    expect(errText).toContain('unexpected gh output')
+  })
+
+  it('exits 1 when REPOSITORY is missing', async () => {
+    exitSpy.mockImplementation((code) => {
+      throw new Error(`__PROCESS_EXIT_${code}__`)
+    })
+    const { main } = await loadModule()
+    expect(() =>
+      main('merged-fork-unvalidated-count', { ...BASE_ENV, REPOSITORY: undefined }, capturedStdout().stdout),
+    ).toThrow('__PROCESS_EXIT_1__')
+    const errText = stderrSpy.mock.calls.map(([chunk]) => String(chunk)).join('')
+    expect(errText).toContain('missing required env var REPOSITORY')
+  })
+
+  it('exits 1 on a malformed UNVALIDATED_WINDOW_HOURS rather than widening or narrowing the window', async () => {
+    // The exit spy throws the sentinel so execution cannot flow past
+    // the guard into lookbackCutoff(NaN) (the same shape the stuck
+    // threshold's malformed-input test carries).
+    exitSpy.mockImplementation((code) => {
+      throw new Error(`__PROCESS_EXIT_${code}__`)
+    })
+    const { main } = await loadModule()
+    expect(() =>
+      main(
+        'merged-fork-unvalidated-count',
+        { ...BASE_ENV, UNVALIDATED_WINDOW_HOURS: 'soon' },
+        capturedStdout().stdout,
+      ),
+    ).toThrow('__PROCESS_EXIT_1__')
+    const errText = stderrSpy.mock.calls.map(([chunk]) => String(chunk)).join('')
+    expect(errText).toContain("invalid UNVALIDATED_WINDOW_HOURS 'soon'")
     expect(execFileSyncMock).not.toHaveBeenCalled()
   })
 })

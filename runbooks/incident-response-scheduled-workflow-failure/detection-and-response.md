@@ -271,3 +271,83 @@ One further class sits outside that alert's reach:
   section and the `docs/slo.md` entry to the wired state in both
   directions: if the workflow step is ever removed, the caveat must
   return in the same change.
+
+- A merge no check ever ran for (fork PR, zero-job `failure`). The
+  inverse of the stuck-queued class above: instead of a run that never
+  starts while its PR waits, this is a run that never starts because
+  its PR was a fork PR whose workflows were never approved - and the
+  PR merged anyway. Every detector this runbook names reads a signal
+  this class cannot produce: the patrol's `list-runs` reads runs that
+  concluded `startup_failure` (these conclude plain `failure`), the
+  stuck-queued mode reads runs still `queued` (these concluded), and a
+  `workflow_run`-triggered arm can never observe a run that never
+  started.
+
+  The signature, verified on every instance: a fork PR carries the
+  `needs-ok-to-test` label from opening until merge (prow never
+  received `/ok-to-test`, so prow's own test job never ran either); a
+  maintainer adds `lgtm` + `approved` labels manually; tide merges
+  minutes later; every `pull_request` workflow at the PR's head
+  concludes `failure` with `total_count: 0` from the jobs endpoint,
+  `run_attempt: 1`, logs 404 (never ran), `created_at` = push time
+  and `updated_at` = merge time to the second. The merged commit's
+  own push-event runs are path-filtered, so a docs-only merge runs
+  nothing on master either: the content landed with zero validation
+  of any kind.
+
+  This happened twice in this repository on 2026-12-11:
+  [#4161](https://github.com/kubestellar/console-kb/pull/4161)
+  (`fix(patrol): honor the policy activation cutoff`, 6 zero-job red
+  runs, merged 13:12Z) and
+  [#4167](https://github.com/kubestellar/console-kb/pull/4167)
+  (`docs(fixes): add landing READMEs for cncf-generated,
+  cncf-install, llm-d, and orbit`, 6 zero-job red runs, merged
+  13:11Z). Both were fork PRs (ChinesePrince07/console-kb,
+  kr-subh/console-kb) whose workflows were never approved; the same
+  class landed in four sibling repositories the same week (docs
+  #7909/#7917, console-marketplace #1305, homebrew-tap #860/#962),
+  and docs carries the canonical write-up as its issue
+  [#7929](https://github.com/kubestellar/docs/issues/7929) - this
+  repository's port of that issue's detector.
+
+  **The tested script half is landed**: the
+  `merged-fork-unvalidated-count` mode of
+  `scripts/startup-failure-patrol.mjs` (the port of docs' #7929
+  landed shape) counts the window's `pull_request` runs concluded
+  `failure` whose jobs endpoint reports zero jobs - a two-stage query
+  (the candidates page
+  `status=failure&event=pull_request&created=<since>..*`, then one
+  `repos/<repo>/actions/runs/<id>/jobs` total_count per candidate) -
+  prints `run_count=<N>` plus the status vocabulary line (`clean` /
+  `detected` / `query_error`), exits 0 whether the count is zero or
+  non-zero (a non-zero count is the detected state - the alarm branch
+  belongs to the caller), and exits 1 on a failed or unparsable query
+  at either stage, a capped candidate walk, or a malformed
+  `UNVALIDATED_WINDOW_HOURS` so a dead query can never read as a
+  clean window. The
+  `merged-fork-unvalidated-count` mode is not yet invoked by any
+  workflow: the workflow half (a `Check for
+  merged-without-validation runs` step in
+  `startup-failure-patrol.yml`, Prevention spec 14) needs a
+  workflows-capable lane, so the by-hand backstop is the interim
+  detector:
+
+  ```bash
+  REPOSITORY=kubestellar/console-kb node scripts/startup-failure-patrol.mjs merged-fork-unvalidated-count
+  ```
+
+  A non-zero count is the record, not an alarm to fix by re-running:
+  the PR already merged, so the runs cannot start now. Triage the
+  merged content instead - re-run the validation the merge skipped
+  (checkout the merge commit, run `cd scripts && npm test`) and, if
+  the content broke something, fix forward. The prevention is
+  upstream of the detector: leave `/ok-to-test` (or "Approve and run"
+  in the Actions tab) BEFORE `lgtm`/`approve` on a fork PR, or make
+  tide's merge query exclude PRs still carrying `needs-ok-to-test`
+  (an org-level prow config change, kubestellar/infra - an owner
+  decision, not a repository edit; docs issue #7929 records the same
+  upstream question). The drift pins in
+  `scripts/__tests__/merged-fork-unvalidated-wiring-doc-drift.test.mjs`
+  hold this section and the `docs/slo.md` entry to the wired state in
+  both directions: if the workflow step is ever removed, the caveat
+  must return in the same change.

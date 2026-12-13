@@ -65,6 +65,21 @@ export const DEFAULT_POLICY_CUTOFF_ISO = '2026-12-09T15:27:20Z'
  */
 export const DEFAULT_STUCK_THRESHOLD_HOURS = 6
 
+/**
+ * Default lookback window in hours for `merged-fork-unvalidated-count`
+ * (the merged-without-validation class, the port of docs' #7929): a
+ * fork PR merged by tide while its workflows were never approved
+ * leaves every `pull_request` run at its head concluded `failure`
+ * with zero jobs, flipped at merge time. The window is a plain
+ * lookback over the PR-run history: the class's runs conclude at PR
+ * merge time, so a window that spans the daily patrol slot plus
+ * schedule-jitter slack (26h, the same value the burst window uses)
+ * keeps one unvalidated merge visible to at least one patrol run. It
+ * is deliberately independent of the stuck threshold and the lookback
+ * window, the same separation every count mode keeps.
+ */
+export const DEFAULT_UNVALIDATED_WINDOW_HOURS = 26
+
 /** Returns the earliest active policy's creation time, or null when none allows the patrol event. */
 export function resolvePolicyCutoffMs(policies) {
   let earliest = null
@@ -176,6 +191,104 @@ export function buildRunsUrl(repository, sinceIso, page = 1) {
  */
 export function buildStuckQueuedUrl(repository, beforeIso) {
   return `repos/${repository}/actions/runs?status=queued&created=*..${beforeIso}&per_page=1`
+}
+
+/**
+ * Builds the Actions API endpoint whose page holds the window's
+ * `pull_request` runs concluded `failure` (the
+ * `merged-fork-unvalidated-count` mode's first-stage query, the port
+ * of docs' #7929, the merged-without-validation class).
+ *
+ * Why `status=failure` with an `event=pull_request` filter and a
+ * server-side `created=` window, at the API's page size rather than
+ * `per_page=1`: unlike the liveness and stuck-queued counts, this
+ * class needs per-run detail (the jobs count), so the mode fetches
+ * the candidate page and classifies each run against its jobs
+ * endpoint. The candidates are bounded three ways server-side -
+ * conclusion `failure`, event `pull_request`, and the created window
+ * - so the page a healthy window returns is small (an ordinary
+ * failing PR produces runs WITH jobs, which the classifier discards;
+ * the zero-job shape this mode hunts only appears at a fork merge).
+ * The pagination cap MAX_PAGES and the projection that extracts only
+ * `id\thead_branch\thtml_url` keep the fetch bounded the same way
+ * RUNS_JQ bounds its walk.
+ *
+ * No `head_repo` filter exists server-side (the runs endpoint does
+ * not expose one): the fork restriction is applied by the mode's
+ * caller-side classification (a zero-job `pull_request` failure), not
+ * by this URL - the same split the burst window's event filter once
+ * had before RUNS_JQ moved it into the projection.
+ *
+ * @param {string} repository - e.g. "kubestellar/console-kb"
+ * @param {string} sinceIso - the window's lower bound (now minus the
+ *        window hours), an ISO-8601 UTC instant at second precision
+ *        (lookbackCutoff's output)
+ * @param {number} [page] - 1-based page number
+ * @returns {string} the `gh api` path (no leading slash)
+ */
+export function buildUnvalidatedCandidatesUrl(repository, sinceIso, page = 1) {
+  const pagePart = page > 1 ? `&page=${page}` : ''
+  return `repos/${repository}/actions/runs?status=failure&event=pull_request&created=${sinceIso}..*&per_page=${PER_PAGE}${pagePart}`
+}
+
+/**
+ * The `--jq` projection for the unvalidated-candidates page: one TSV
+ * line per candidate run - `id\thead_branch\thtml_url` - plus the
+ * page's raw run count and the server-computed window total, the same
+ * marker convention RUNS_JQ carries. The jobs classification is a
+ * separate per-run query (see buildRunJobsCountUrl), so this
+ * projection stays small and shape-stable.
+ */
+export const UNVALIDATED_CANDIDATES_JQ = `(if .total_count then "# window_total " + (.total_count | tostring) else empty end),
+  (.workflow_runs
+  | (. | length | "# page_runs " + tostring),
+    (map([(.id | tostring), .head_branch // "", .html_url // ""] | @tsv)
+    | .[]))`
+
+/**
+ * Builds the Actions API endpoint whose `.total_count` is one run's
+ * job count (the `merged-fork-unvalidated-count` mode's second-stage
+ * query). The zero-job signature - `total_count: 0` from this
+ * endpoint on a run that concluded `failure` - is the class's
+ * defining evidence: a run that never started (never approved on a
+ * fork PR, flipped to `failure` when the PR merged) creates no job
+ * rows, while an ordinary failing PR's runs carry jobs. Verified on
+ * every live instance this repository carries (PR #4161/#4167, 6
+ * zero-job red runs each, merged 2026-12-11 while carrying
+ * `needs-ok-to-test`).
+ * @param {string} repository - e.g. "kubestellar/console-kb"
+ * @param {string|number} runId - the candidate run's id
+ * @returns {string} the `gh api` path (no leading slash)
+ */
+export function buildRunJobsCountUrl(repository, runId) {
+  return `repos/${repository}/actions/runs/${runId}/jobs?per_page=1`
+}
+
+/**
+ * The unvalidated-merge verdict from a measured in-class run count
+ * (the `merged-fork-unvalidated-count` mode's classification, the
+ * port of docs' #7929).
+ *
+ * `detected` is the detected state - one or more zero-job
+ * `pull_request` `failure` runs in the window, the record a caller
+ * exists to file - not a mode failure, so a well-formed non-zero
+ * count is a valid output the mode prints (`run_count=N`,
+ * `status=detected`, exit 0); the alarm branch (filing the issue,
+ * exiting 1) belongs to the caller, the same polarity rule
+ * `stuckQueuedStatus` applies to the stuck window. `clean` is the
+ * healthy window. `query_error` is a failure of the mode's own query
+ * and must never read as either: an empty or non-numeric count is a
+ * broken query result, not a zero. The classification rule lives in
+ * `lib/run-count-status.mjs`'s shared `runCountStatus` (delegated,
+ * not restated: the jscpd ratchet counts a restated copy as a new
+ * clone), the same rule `stuckQueuedStatus` and `patrolStatus` apply.
+ *
+ * @param {number|string} runCount - the measured count, or the literal
+ *        string "unknown" when the query failed
+ * @returns {'clean'|'detected'|'query_error'} the status vocabulary
+ */
+export function unvalidatedStatus(runCount) {
+  return runCountStatus(runCount, 'detected', 'clean')
 }
 
 /**
@@ -461,18 +574,22 @@ export const STUCK_ACTION_VOCABULARY = ['none', 'issue', 'comment', 'cancel_clea
  * literal `unknown` (a failed query) can never be parsed as a clean
  * `0` by anything reading the record numerically.
  *
- * A patrol run measures TWO windows (issue #4188, the console #25737
- * landed shape): the `pull_request_target` `startup_failure` burst
- * window (`list-runs`, the `status`/`run_count` legs) and the
- * run-that-never-starts window (`stuck-queued-count`, the
- * `stuck_status`/`stuck_run_count` legs). The stuck legs default to
- * the literal `"unknown"` - never `"clean"`/`"0"` - so an absent
- * measurement reads as unmeasured, never as measured-clean (a future
- * workflow edit that drops the stuck env bindings must surface as
- * `unknown`, not silently convert every patrol run into an all-clear
- * for the stuck class). The record's level goes `error` when EITHER
- * window's status is `query_error`: a dead query on one window must
- * not ride a record the other window's health renders `info`.
+ * A patrol run measures THREE windows (issue #4188, the console #25737
+ * landed shape; the third leg is the port of docs' #7929): the
+ * `pull_request_target` `startup_failure` burst window (`list-runs`,
+ * the `status`/`run_count` legs), the run-that-never-starts window
+ * (`stuck-queued-count`, the `stuck_status`/`stuck_run_count` legs),
+ * and the merged-without-validation window
+ * (`merged-fork-unvalidated-count`, the
+ * `unvalidated_status`/`unvalidated_run_count` legs). The stuck and
+ * unvalidated legs default to the literal `"unknown"` - never
+ * `"clean"`/`"0"` - so an absent measurement reads as unmeasured,
+ * never as measured-clean (a future workflow edit that drops the env
+ * bindings must surface as `unknown`, not silently convert every
+ * patrol run into an all-clear for those classes). The record's level
+ * goes `error` when ANY window's status is `query_error`: a dead
+ * query on one window must not ride a record the other windows'
+ * health renders `info`.
  *
  * The stuck arm's ACTION has its own leg beside its measurements
  * (issue #4197, the console #25766 class): the burst arm's `action`
@@ -505,6 +622,14 @@ export const STUCK_ACTION_VOCABULARY = ['none', 'issue', 'comment', 'cancel_clea
  *        measured, from {@link STUCK_ACTION_VOCABULARY}; defaults to
  *        "unknown" (an absent binding must not read as the measured
  *        did-nothing "none", issue #4197)
+ * @param {'clean'|'detected'|'query_error'|'unknown'} [options.unvalidatedStatus] -
+ *        from {@link unvalidatedStatus} (the unvalidated step's own
+ *        vocabulary) or the literal "unknown" when the
+ *        merged-without-validation window was not measured in this
+ *        run's wiring; defaults to "unknown"
+ * @param {string} [options.unvalidatedRunCount] - the unvalidated
+ *        window's `run_count` output, or the literal "unknown" after
+ *        a failed query; defaults to "unknown"
  * @returns {Record<string, string|number>} the bounded record
  */
 export function buildPatrolSummaryRecord({
@@ -515,14 +640,21 @@ export function buildPatrolSummaryRecord({
   stuckStatus = 'unknown',
   stuckRunCount = 'unknown',
   stuckAction = 'unknown',
+  unvalidatedStatus = 'unknown',
+  unvalidatedRunCount = 'unknown',
 } = {}) {
   return {
-    level: status === 'query_error' || stuckStatus === 'query_error' ? 'error' : 'info',
+    level:
+      status === 'query_error' || stuckStatus === 'query_error' || unvalidatedStatus === 'query_error'
+        ? 'error'
+        : 'info',
     status,
     run_count: String(runCount),
     stuck_status: String(stuckStatus),
     stuck_run_count: String(stuckRunCount),
     stuck_action: String(stuckAction),
+    unvalidated_status: String(unvalidatedStatus),
+    unvalidated_run_count: String(unvalidatedRunCount),
     lookback_hours: lookbackHours,
     action,
   }
@@ -540,7 +672,8 @@ export function buildPatrolSummaryRecord({
  * workflow's steps measure them in). The stuck action row sits beside
  * the stuck measurements it names (issue #4197): a record field
  * without a row is invisible in the one surface a green run leaves
- * behind.
+ * behind. The unvalidated legs follow the stuck ones, matching their
+ * step's position after the stuck step (the port of docs' #7929).
  */
 export const PATROL_SUMMARY_ROWS = [
   ['status', 'Status'],
@@ -548,6 +681,8 @@ export const PATROL_SUMMARY_ROWS = [
   ['stuck_status', 'Stuck-queued status'],
   ['stuck_run_count', 'Runs stuck queued'],
   ['stuck_action', 'Stuck arm action'],
+  ['unvalidated_status', 'Unvalidated-merge status'],
+  ['unvalidated_run_count', 'Runs merged unvalidated'],
   ['lookback_hours', 'Lookback (h)'],
   ['action', 'Action'],
 ]

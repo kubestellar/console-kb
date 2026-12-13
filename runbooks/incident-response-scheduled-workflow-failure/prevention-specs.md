@@ -1526,3 +1526,159 @@ Until the step lands, the by-hand form works from any checkout:
 ```sh
 REPOSITORY=kubestellar/console-kb node scripts/startup-failure-patrol.mjs stuck-queued-count
 ```
+
+### Spec 14: `startup-failure-patrol.yml` merged-without-validation step (the zero-validation merge class)
+
+Not yet landed. The tested script half exists on `master`: the
+`merged-fork-unvalidated-count` mode of
+`scripts/startup-failure-patrol.mjs` (the port of docs' #7929, the
+same class docs wired as its alert-canary third leg), with the pure
+helpers `buildUnvalidatedCandidatesUrl` /
+`buildRunJobsCountUrl` / `UNVALIDATED_CANDIDATES_JQ` /
+`unvalidatedStatus` / `DEFAULT_UNVALIDATED_WINDOW_HOURS` in
+`scripts/lib/startup-failure-patrol.mjs`, pinned by
+`scripts/__tests__/startup-failure-patrol.test.mjs` (spawn),
+`scripts/__tests__/startup-failure-patrol-main.test.mjs`
+(in-process, per the CLI entry coverage floor), and the wiring pins
+in `scripts/__tests__/merged-fork-unvalidated-wiring-doc-drift.test.mjs`.
+No executed line of any workflow invokes the mode yet, so the
+detection section's by-hand backstop is the only detector for the
+class. This spec is the durable in-repo home for the step YAML, the
+same role spec 13 plays for the stuck-queued step.
+
+Why the step is owed: a fork PR merged by tide while its workflows
+were never approved leaves every `pull_request` run at its head
+concluded `failure` with zero jobs - created at push, flipped to
+`failure` at merge, 404 logs - and no detector this runbook names
+queries that shape (`list-runs` reads `startup_failure`, the stuck
+step reads still-queued, and a `workflow_run` arm can never observe a
+run that never started). This repository carries two instances
+already (PR #4161/#4167, 12 zero-job red runs, merged 2026-12-11);
+docs, console-marketplace and homebrew-tap carry five more the same
+week. Docs landed this exact step as its PR #7930 (in its alert
+canary, with the patrol-summary record's unvalidated legs following
+in the same change) - either home satisfies the binding
+requirements, and the patrol is this repository's landed precedent
+for the stuck step (spec 13), so the step below follows it.
+
+One edit to `.github/workflows/startup-failure-patrol.yml`: a step
+after the `Check for stuck queued runs` step (so the patrol measures
+all three windows on every run whose list step succeeded), with the
+same shape the stuck step carries:
+
+```yaml
+      - name: Check for merged-without-validation runs
+        # The zero-validation merge leg (the port of docs' #7929, the
+        # workflow half of the merged-fork-unvalidated-count mode): a
+        # fork PR merged while its workflows were never approved
+        # leaves every pull_request run at its head concluded
+        # `failure` with ZERO jobs - created at push, flipped to
+        # `failure` at merge, 404 logs. No existing detector queries
+        # that shape: list-runs reads startup_failure, the stuck step
+        # reads still-queued, and a workflow_run arm can never observe
+        # a run that never started. The count comes from the
+        # regression-tested merged-fork-unvalidated-count mode of
+        # scripts/startup-failure-patrol.mjs: a two-stage query (the
+        # status=failure&event=pull_request candidates page over the
+        # window, then one jobs total_count per candidate), and the
+        # exit contract mirrors the stuck step - 0 on a successful
+        # query whether the count is zero or non-zero (the alarm
+        # branch belongs to this step), 1 on a failed or unparsable
+        # query at either stage, which under set -euo pipefail reds
+        # the patrol job instead of reading as a clean window. The
+        # run block captures the mode's whole two-line output in one
+        # pass (a second invocation would re-query the Actions API)
+        # and writes count/status to $GITHUB_OUTPUT before any alarm
+        # branch, so the record step's unvalidated legs survive this
+        # step's exit 1 on a detected window.
+        if: always() && steps.list.outcome == 'success'
+        id: unvalidated
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          PATROL_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          # select-tracker reads TITLE via requireEnv (the #4157
+          # extraction): the value must sit in this step's env: map,
+          # never only in an inline export the run block could drop.
+          # This step's stable title is the unvalidated-merge
+          # tracker's own, not the stuck-queued or burst tracker's -
+          # a different class, a different issue.
+          TITLE: "Workflow failure: merge no check ever ran for"
+        run: |
+          set -euo pipefail
+          # One pass, both lines (the #4189 record-half shape, the
+          # stuck step's twin): the mode prints run_count= and
+          # status= back to back, so capture the whole output once
+          # and read each line out of it. Written to $GITHUB_OUTPUT
+          # before any alarm branch so the record step's unvalidated
+          # legs survive a detected window's exit 1 below; a dead
+          # query exits 1 before any output, which leaves both legs
+          # at their safe 'unknown' default (never clean) in the
+          # record.
+          UNVALIDATED_OUT="$(node scripts/startup-failure-patrol.mjs merged-fork-unvalidated-count)"
+          COUNT="$(printf '%s\n' "$UNVALIDATED_OUT" | sed -n 's/^run_count=//p')"
+          UNVALIDATED_ST="$(printf '%s\n' "$UNVALIDATED_OUT" | sed -n 's/^status=//p')"
+          echo "Merged-without-validation runs in the window: $COUNT"
+          {
+            echo "count=$COUNT"
+            echo "status=$UNVALIDATED_ST"
+          } >> "$GITHUB_OUTPUT"
+          if [ "$COUNT" -eq 0 ]; then
+            echo "unvalidated_action=none" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Dedup onto one stable title so a multi-day detection
+          # comments one issue instead of filing one per day. The
+          # selection uses the patrol's own tested select-tracker mode
+          # (#4157) with the default workflow-failure label, the same
+          # label the else-branch below creates.
+          EXISTING="$(node scripts/startup-failure-patrol.mjs select-tracker)"
+          BODY="A fork PR merged while its workflows were never approved: ${COUNT} pull_request run(s) in the window concluded \`failure\` with zero jobs (created at push, flipped at merge, never ran). The merged content landed unvalidated. Re-run the validation the merge skipped (checkout the merge commit, run the suite) and fix forward if it broke something. See runbooks/incident-response-scheduled-workflow-failure/detection-and-response.md, 'A merge no check ever ran for'. Patrol run: ${PATROL_RUN_URL}."
+          if [ -n "$EXISTING" ]; then
+            echo "unvalidated_action=comment" >> "$GITHUB_OUTPUT"
+            gh issue comment "$EXISTING" --repo "$REPOSITORY" --body "$BODY"
+          else
+            echo "unvalidated_action=issue" >> "$GITHUB_OUTPUT"
+            gh label create "workflow-failure" --repo "$REPOSITORY" \
+              --description "Automated: a workflow-failure class the alert gates cannot see" \
+              --color "d93f0b" 2>/dev/null || true
+            gh issue create --repo "$REPOSITORY" --title "$TITLE" \
+              --label "workflow-failure,kind/bug,lifecycle/frozen" --body "$BODY"
+          fi
+          exit 1
+```
+
+Notes for the applier:
+
+- The step needs `actions: read` (already granted to the job) for the
+  runs and jobs queries and `issues: write` (already granted) for the
+  comment/create; nothing beyond the job's existing permissions.
+- `PATROL_RUN_URL` is the same env the patrol's comment steps already
+  export
+  (`${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}`);
+  carry it into this step's env the same way.
+- The dedup title `Workflow failure: merge no check ever ran for` is
+  the stable cross-repo title docs' landed step uses (its #7930):
+  keep it byte-identical so a responder greps one shape org-wide.
+- The `if: always() && steps.list.outcome == 'success'` gate keeps
+  the check running on every patrol exit path except a dead list
+  query (which already reds the job); the mode's own exit 1 on a dead
+  count query reds the job through this step.
+- The record step's env must gain the two bindings in the same
+  change, so the patrol's outcome record carries the unvalidated
+  window (the #4188 stuck-legs shape the script half already
+  supports):
+  `UNVALIDATED_STATUS: ${{ steps.unvalidated.outputs.status || 'unknown' }}`
+  and
+  `UNVALIDATED_RUN_COUNT: ${{ steps.unvalidated.outputs.count || 'unknown' }}`.
+- The docs flip in the same change that lands the step: the
+  detection section's "The mode is not yet invoked by any workflow"
+  caveat and this spec's "Not yet landed" banner drop, exactly as the
+  `merged-fork-unvalidated-wiring-doc-drift` suite pins in both
+  directions.
+
+Until the step lands, the by-hand form works from any checkout:
+
+```sh
+REPOSITORY=kubestellar/console-kb node scripts/startup-failure-patrol.mjs merged-fork-unvalidated-count
+```

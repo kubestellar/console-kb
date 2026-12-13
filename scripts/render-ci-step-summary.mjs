@@ -236,10 +236,11 @@ export const KNOWN_EVENTS = {
     fields: PATROL_SUMMARY_ROWS,
     // `burst` is the patrol detecting its class - the incident the
     // tracker issue carries, not a patrol failure; `query_error` in
-    // EITHER window (burst `status` or `stuck_status`) is a patrol
-    // query failing and must never read as the clean `pass` window
-    // (that window's count is the literal "unknown" there). The stuck
-    // leg is keyed directly, not through the record's `level`, so the
+    // ANY window (burst `status`, `stuck_status`, or the #7929-port
+    // `unvalidated_status`) is a patrol query failing and must never
+    // read as the clean `pass` window (that window's count is the
+    // literal "unknown" there). The stuck and unvalidated legs are
+    // keyed directly, not through the record's `level`, so the
     // verdict names which window died - and a stuck `query_error`
     // riding a passing burst window no longer renders "✅ pass" while
     // the record's own level is error and the patrol-summary CLI
@@ -247,8 +248,10 @@ export const KNOWN_EVENTS = {
     result: s =>
       (s.status === 'query_error' ? '❌ query_error'
         : s.stuck_status === 'query_error' ? '❌ stuck query_error'
+        : s.unvalidated_status === 'query_error' ? '❌ unvalidated query_error'
         : s.status === 'burst' ? '🚨 burst'
         : s.stuck_status === 'stuck' ? '🚨 stuck'
+        : s.unvalidated_status === 'detected' ? '🚨 unvalidated'
         : '✅ pass'),
   },
   'issue-labels-summary': {

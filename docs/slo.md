@@ -752,6 +752,56 @@ The by-hand form still works from any checkout between patrol runs:
 `REPOSITORY=kubestellar/console-kb node
 scripts/startup-failure-patrol.mjs stuck-queued-count`.
 
+A seventh blind spot is the inverse of the sixth: a run that never
+starts because its PR was a fork PR whose workflows were never
+approved - and the PR merged anyway. A fork PR merged by tide while
+carrying `needs-ok-to-test` leaves every `pull_request` workflow at
+its head concluded `failure` with zero jobs (created at push, flipped
+to `failure` at merge time, 404 logs, no prow test job either), so
+the merged content lands with zero validation of any kind - and no
+detector queried that shape: `list-runs` reads `startup_failure`
+(these are plain `failure`), `stuck-queued-count` reads runs still
+`queued` (these concluded), and a `workflow_run`-triggered arm can
+never observe a run that never started. This repository carries two
+instances (PR #4161/#4167, 12 zero-job red runs, merged 2026-12-11);
+docs, console-marketplace and homebrew-tap carried five more the same
+week, and docs' issue
+[#7929](https://github.com/kubestellar/docs/issues/7929) is the
+canonical write-up. **The tested script half has landed** (this
+repository's port of docs' #7929 landed shape):
+`scripts/startup-failure-patrol.mjs` gained the
+`merged-fork-unvalidated-count` mode - a two-stage query (the
+candidates page `status=failure&event=pull_request&created=<since>..*`
+over `UNVALIDATED_WINDOW_HOURS`, default 26h, then one
+`repos/<repo>/actions/runs/<id>/jobs` total_count per candidate) that
+prints `run_count=<N>` plus the status vocabulary line `clean` /
+`detected` / `query_error`; exit 0 whether the count is zero or
+non-zero, since a non-zero count is the detected state and the alarm
+branch belongs to the caller; exit 1 on a failed or unparsable query
+at either stage, a capped candidate walk, or a malformed window, so a
+dead query can never read as a clean window - with the pure helpers
+in `scripts/lib/startup-failure-patrol.mjs` and coverage in
+`scripts/__tests__/startup-failure-patrol.test.mjs` and the
+in-process `scripts/__tests__/startup-failure-patrol-main.test.mjs`.
+No workflow step invokes `merged-fork-unvalidated-count` yet: the
+workflow half is Prevention spec 14 of the incident-response runbook
+(a `Check for merged-without-validation runs` step in
+`startup-failure-patrol.yml`, needing a workflows-capable lane), and
+the wiring drift pins in
+`scripts/__tests__/merged-fork-unvalidated-wiring-doc-drift.test.mjs`
+hold this entry and the runbook's detection section to that unwired
+state in both directions. The `patrol-summary` outcome record already
+carries the window (the stuck-legs shape): its
+`unvalidated_status`/`unvalidated_run_count` legs default to the
+literal `unknown` - never `clean`/`"0"` - so an absent measurement
+cannot read as a measured clean window, a bound status is validated
+against the `clean`/`detected`/`query_error` vocabulary and
+cross-checked against its count, and a `query_error` exits 1 after
+emitting (the same rules the stuck legs carry). The by-hand backstop
+works from any checkout between patrol runs:
+`REPOSITORY=kubestellar/console-kb node
+scripts/startup-failure-patrol.mjs merged-fork-unvalidated-count`.
+
 Separately, the section 2 "known exception" above (`cncf-mission-gen.yml`'s
 `--admin` auto-merge bypassing `Mission Safety Scan` and `Validate Mission Schema`)
 is now resolved: PR [#3418](https://github.com/kubestellar/console-kb/pull/3418)
