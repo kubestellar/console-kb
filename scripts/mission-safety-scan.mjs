@@ -131,6 +131,14 @@ export function scanFileForSafetyIssues(filePath, content) {
     // commands). Test the description text; keep the bare-string shape
     // working for hand-written YAML missions where a step can be a
     // plain string.
+    //
+    // The vocabulary must cover every package ecosystem the catalog's
+    // install missions actually use, not just the Kubernetes one
+    // (issue #4202): install-claude-desktop installs through brew,
+    // install-dalec through docker/make, install-hyperlight through
+    // cargo. A word missing here false-errors every future PR that
+    // touches such a mission, with no contributor-side fix.
+    const INSTALL_COMMAND_WORDS = /\b(?:kubectl|helm|curl|wget|apt|apt-get|pip|pip3|brew|docker|podman|cargo|rustup|npx|npm|yarn|pnpm|go install|make)\b/
     const hasCmd = mission.steps.some(step => {
       const text =
         typeof step === 'string'
@@ -138,7 +146,7 @@ export function scanFileForSafetyIssues(filePath, content) {
           : typeof step?.description === 'string'
             ? step.description
             : ''
-      return /kubectl|helm|curl|apt|pip/.test(text)
+      return INSTALL_COMMAND_WORDS.test(text)
     })
     if (!hasCmd) {
       errors.push('Install mission has no actual install commands')

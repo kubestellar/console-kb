@@ -84,6 +84,40 @@ describe('mission-safety-scan.mjs scanFileForSafetyIssues (CI observability)', (
     expect(errors).toContain('Install mission has no actual install commands')
   })
 
+  // #4202: the vocabulary must cover every package ecosystem the catalog's
+  // install missions actually use. Three shipped cncf-install missions
+  // (install-claude-desktop via brew, install-dalec via docker/make,
+  // install-hyperlight via cargo) matched none of kubectl|helm|curl|apt|pip,
+  // so any PR touching them reddened the scan with a false error.
+  describe.each([
+    ['brew', 'brew tap kubestellar/tap\nbrew install kubestellar-mcp'],
+    ['docker', 'docker build -t dalec .'],
+    ['make', 'make package'],
+    ['cargo', 'cargo build --release'],
+    ['npx', 'npx create-foo@latest'],
+    ['npm', 'npm install -g foo'],
+    ['wget', 'wget https://example.com/foo.tar.gz'],
+    ['go install', 'go install example.com/foo@latest'],
+  ])('install missions that install via %s', (word, command) => {
+    it('does not flag a real install command outside the kubectl/helm set', () => {
+      const content = JSON.stringify({
+        missionClass: 'install',
+        mission: { steps: [{ title: 'Install', description: `Run \`${command}\` to install.` }] },
+      })
+      const { errors } = scanFileForSafetyIssues('fixes/x.json', content)
+      expect(errors).not.toContain('Install mission has no actual install commands')
+    })
+  })
+
+  it('still flags an install mission whose only commands are none of the vocabulary', () => {
+    const content = JSON.stringify({
+      missionClass: 'install',
+      mission: { steps: [{ title: 'Prepare', description: 'Download the installer from the website and follow the wizard.' }] },
+    })
+    const { errors } = scanFileForSafetyIssues('fixes/x.json', content)
+    expect(errors).toContain('Install mission has no actual install commands')
+  })
+
   it('does not flag a non-install mission with no install commands', () => {
     const content = JSON.stringify({
       missionClass: 'diagnostic',
