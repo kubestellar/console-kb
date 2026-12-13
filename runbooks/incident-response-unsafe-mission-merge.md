@@ -23,9 +23,11 @@ never inspecting the result of `Mission Safety Scan`
 that queries `gh pr checks` for both checks before the `--admin` merge and
 leaves the PR open with an explanatory comment if either hasn't passed.
 This runbook is retained for historical incident recovery (a bad commit
-merged before the fix landed) and because two related false-green gaps
-below, affecting other workflows, are still open (a third, in `Mission
-Safety Scan`, is now fixed — see below). See `docs/slo.md` section 2 and
+merged before the fix landed) and because related false-green gaps below,
+affecting other workflows, are documented here for the same reason (all
+of them — `Validate Mission Schema`, `Mission Safety Scan`, `KB Quality
+Enforcement`, and `Mission Content Validation` — are now fixed; see
+below). See `docs/slo.md` section 2 and
 `docs/BRANCH_PROTECTION.md` for background.
 
 `fixes/**` and `runbooks/**` content merged this way feeds
