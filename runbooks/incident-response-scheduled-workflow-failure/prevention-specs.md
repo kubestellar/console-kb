@@ -1275,7 +1275,9 @@ report-counter pairs, unrelated to the dedup class) print as
 `::warning::` and the gate exits 0; the enforcement flip waits for a
 green release window. The suite's landing census pins the sites
 invoking the mode (five at the rewiring, six since spec 13's
-stuck-queued step added the patrol's third) and no workflow carrying
+stuck-queued step added the patrol's third, seven since spec 14's
+merged-without-validation step added the patrol's fourth) and no
+workflow carrying
 either filter variant of the inline jq shape anymore.
 
 ### Spec 12: `alert-canary.yml` canary outcome-record step (the canary's own silent modes)
@@ -1529,7 +1531,19 @@ REPOSITORY=kubestellar/console-kb node scripts/startup-failure-patrol.mjs stuck-
 
 ### Spec 14: `startup-failure-patrol.yml` merged-without-validation step (the zero-validation merge class)
 
-Not yet landed. The tested script half exists on `master`: the
+**Landed 2026-12-13** (the workflow-file half of #4199/#4213's
+script half, applied from this spec by a workflows-capable lane,
+closing issue #4216):
+`.github/workflows/startup-failure-patrol.yml` carries the
+`Check for merged-without-validation runs` step exactly as the
+spec's shape prescribes - the count read through the mode's
+`run_count=` line via the one-pass capture, the stable tracker
+title, dedup through the tested `select-tracker` mode, and the alarm
+branch's `exit 1` - sitting after the stuck step and before the
+"Write patrol outcome record" step, with `id: unvalidated` and the
+record step's `UNVALIDATED_STATUS`/`UNVALIDATED_RUN_COUNT` env
+bindings landed in the same change. The tested script half exists on
+`master`: the
 `merged-fork-unvalidated-count` mode of
 `scripts/startup-failure-patrol.mjs` (the port of docs' #7929, the
 same class docs wired as its alert-canary third leg, with the #4213
@@ -1546,10 +1560,10 @@ helpers `buildUnvalidatedCandidatesUrl` /
 `scripts/__tests__/startup-failure-patrol-main.test.mjs`
 (in-process, per the CLI entry coverage floor), and the wiring pins
 in `scripts/__tests__/merged-fork-unvalidated-wiring-doc-drift.test.mjs`.
-No executed line of any workflow invokes the mode yet, so the
-detection section's by-hand backstop is the only detector for the
-class. This spec is the durable in-repo home for the step YAML, the
-same role spec 13 plays for the stuck-queued step.
+The prose and YAML that follow describe the pre-landing spec and are
+kept as the record of what this spec closed and why the step is
+shaped the way it is; the applier notes remain the triage guidance
+for a firing.
 
 Why the step is owed: a fork PR merged by tide while its workflows
 were never approved leaves every `pull_request` run at its head
@@ -1690,7 +1704,8 @@ Notes for the applier:
   `merged-fork-unvalidated-wiring-doc-drift` suite pins in both
   directions.
 
-Until the step lands, the by-hand form works from any checkout:
+Since the step landed, the by-hand form still works from any
+checkout between patrol runs:
 
 ```sh
 REPOSITORY=kubestellar/console-kb node scripts/startup-failure-patrol.mjs merged-fork-unvalidated-count

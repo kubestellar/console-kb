@@ -599,16 +599,17 @@ class LandingInvariants(unittest.TestCase):
                 f"{expected} no longer invokes the select-tracker "
                 f"mode - the rewiring regressed (issue #4156)",
             )
-        # startup-failure-patrol.yml carries three sites (the
-        # open-issue check, the clean-window comment step, and the
-        # spec 13 stuck-queued step's tracker dedup).
+        # startup-failure-patrol.yml carries four sites (the
+        # open-issue check, the clean-window comment step, the
+        # spec 13 stuck-queued step's tracker dedup, and the
+        # spec 14 merged-without-validation step's tracker dedup).
         patrol_invocations = (
             workflow_dir / "startup-failure-patrol.yml"
         ).read_text(encoding="utf-8").count(
             "workflow-failure-notify.mjs select-tracker"
         )
         self.assertEqual(
-            patrol_invocations, 3,
+            patrol_invocations, 4,
             f"startup-failure-patrol.yml carries only "
             f"{patrol_invocations} select-tracker invocation(s); "
             f"a patrol step lost its dedup",

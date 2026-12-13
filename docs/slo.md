@@ -797,13 +797,13 @@ mid-flight, whose merged content ran green at its final head) and a
 run whose PR closed unmerged (content never landed) do not count,
 while a dead or empty PR resolution still counts, so an unresolved
 lookup never reads as an exclusion.
-No workflow step invokes `merged-fork-unvalidated-count` yet: the
-workflow half is Prevention spec 14 of the incident-response runbook
-(a `Check for merged-without-validation runs` step in
-`startup-failure-patrol.yml`, needing a workflows-capable lane), and
-the wiring drift pins in
+The workflow half has landed: the patrol's
+`Check for merged-without-validation runs` step (Prevention spec 14
+of the incident-response runbook) invokes
+`merged-fork-unvalidated-count` on every patrol run whose list step
+succeeded, and the wiring drift pins in
 `scripts/__tests__/merged-fork-unvalidated-wiring-doc-drift.test.mjs`
-hold this entry and the runbook's detection section to that unwired
+hold this entry and the runbook's detection section to the wired
 state in both directions. The `patrol-summary` outcome record already
 carries the window (the stuck-legs shape): its
 `unvalidated_status`/`unvalidated_run_count` legs default to the
