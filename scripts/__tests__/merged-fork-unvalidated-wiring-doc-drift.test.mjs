@@ -40,6 +40,8 @@
  *   not-yet wording must be dropped in the same PR that lands it,
  *   and the invoking workflow must carry the alarm branch (an
  *   `exit 1`), the same both-direction pin the stuck wiring pins use.
+ *   The step landed 2026-12-13 (Prevention spec 14's workflow half,
+ *   issue #4216), so the wired arm owns the current state.
  *
  * The pending pins are anchored to this half's own slice of
  * docs/slo.md (between its entry's opening anchor and the "Separately"
@@ -51,8 +53,7 @@
  * entry's clause trips it.
  *
  * Pure filesystem reads: no network, no GitHub API calls, no workflow
- * changes (this lane's token cannot push workflow files, which is why
- * the pending wording exists at all).
+ * changes.
  */
 import { describe, it, expect } from 'vitest'
 import { readdirSync, readFileSync } from 'node:fs'

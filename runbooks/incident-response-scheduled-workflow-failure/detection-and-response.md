@@ -338,12 +338,12 @@ One further class sits outside that alert's reach:
   unmerged** (content never landed) do not count, while a dead or
   empty PR resolution still counts - an unresolved lookup never
   reads as an exclusion. The
-  `merged-fork-unvalidated-count` mode is not yet invoked by any
-  workflow: the workflow half (a `Check for
-  merged-without-validation runs` step in
-  `startup-failure-patrol.yml`, Prevention spec 14) needs a
-  workflows-capable lane, so the by-hand backstop is the interim
-  detector:
+  `merged-fork-unvalidated-count` mode is invoked by the patrol
+  workflow's `Check for merged-without-validation runs` step in
+  `startup-failure-patrol.yml` (Prevention spec 14, landed), and the
+  patrol's outcome record carries the measured verdict in its
+  `unvalidated_status`/`unvalidated_run_count` legs. The by-hand
+  backstop still works between patrol runs:
 
   ```bash
   REPOSITORY=kubestellar/console-kb node scripts/startup-failure-patrol.mjs merged-fork-unvalidated-count
