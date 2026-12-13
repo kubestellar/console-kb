@@ -780,7 +780,11 @@ for each zero-job run, the PR resolution that compares the run's head
 to the PR's current head: `commits/<sha>/pulls` first, the
 `pulls?head=<owner>:<branch>&state=all` fork recovery when that
 answers empty, the fork-PR blind spot docs' ci-maintainer lane
-verified live on docs#7954) that
+verified live on docs#7954; the recovery's `head` parameter takes
+the `<owner>:<branch>` form only - GitHub answers the full
+`<owner>/<repo>:<branch>` form with an empty array even when the PR
+exists, verified live on PR #4161 (#4218), so the builder cuts the
+run's `head_repository.full_name` to its owner segment) that
 prints `run_count=<N>` plus the status vocabulary line `clean` /
 `detected` / `query_error`; exit 0 whether the count is zero or
 non-zero, since a non-zero count is the detected state and the alarm

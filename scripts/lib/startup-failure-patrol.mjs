@@ -332,22 +332,39 @@ export const UNVALIDATED_PULL_ASSOCIATION_JQ = `(map([(.number | tostring), .hea
  * the projection carries beside it (a same-repo branch needs the
  * repository's own owner).
  *
+ * The `head` parameter takes `<owner>:<branch>`, NOT the full
+ * `<owner>/<repo>:<branch>` - verified live on this repository's
+ * own PR #4161 (issue #4218): the full-name form answers an EMPTY
+ * array while the owner-only form answers the PR. Cutting the
+ * repository segment is therefore not cosmetic: with the full name,
+ * every stage-2 resolution answers nothing, reads `unresolved`, and
+ * counts - re-opening the #4213 false positive (superseded heads,
+ * closed-unmerged PRs) one stage later, exactly when the
+ * commits-association blind spot forces the recovery to run.
+ *
  * @param {string} repository - e.g. "kubestellar/console-kb"
  * @param {string} headRepo - the head branch's repository, as
  *        `owner/name` (the run's `head_repository.full_name`, or the
- *        repository itself for a same-repo branch)
+ *        repository itself for a same-repo branch); only its owner
+ *        segment is used
  * @param {string} headBranch - the head branch name (the candidates
  *        projection's second column)
  * @returns {string} the `gh api` path (no leading slash)
  */
 export function buildPullsByHeadUrl(repository, headRepo, headBranch) {
+  // The owner segment only: the endpoint matches `<owner>:<branch>`
+  // heads, and a same-repo branch's `head_repo` defaults to the
+  // repository itself, so the first `/`-delimited segment is the
+  // right owner for both fork and same-repo candidates (issue
+  // #4218; the docs PR #7954 and console-marketplace #1361 shapes).
+  const owner = typeof headRepo === 'string' ? headRepo.split('/')[0] : ''
   // encodeURIComponent, not the space-only replace this builder once
   // carried: the head ref's `:` and `/` are reserved in a query
   // value, and both forms answer on gh's own client but only the
   // percent-encoded one is correct for every caller (verified live:
   // both forms return PR #4161 today, but the raw form is the shape
   // the URI spec reserves against, so a stricter proxy would 400 it).
-  const encodedHead = encodeURIComponent(`${headRepo}:${headBranch}`)
+  const encodedHead = encodeURIComponent(`${owner}:${headBranch}`)
   return `repos/${repository}/pulls?head=${encodedHead}&state=all&per_page=10`
 }
 

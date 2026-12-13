@@ -324,7 +324,15 @@ One further class sits outside that alert's reach:
   the `pulls?head=<owner>:<branch>&state=all` fork recovery when
   that answers empty - the fork-PR blind spot the docs ci-maintainer
   lane verified live on docs#7954, where the commits-association
-  endpoint returns an empty array for fork-PR head commits) -
+  endpoint returns an empty array for fork-PR head commits. The
+  recovery's `head` parameter takes the `<owner>:<branch>` form,
+  NOT the full `<owner>/<repo>:<branch>`: GitHub answers the
+  full-name form with an empty array even when the PR exists
+  (verified live on PR #4161, issue #4218 - the owner-only form
+  answers the PR, the full-name form answers zero rows), and with
+  it every stage-2 resolution would read unresolved and count,
+  re-opening the #4213 false positive exactly when the
+  commits-association blind spot forces the recovery to run) -
   prints `run_count=<N>` plus the status vocabulary line (`clean` /
   `detected` / `query_error`), exits 0 whether the count is zero or
   non-zero (a non-zero count is the detected state - the alarm branch

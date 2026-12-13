@@ -1302,13 +1302,16 @@ describe('startup-failure-patrol.mjs main() — merged-fork-unvalidated-count', 
   it('resolves a fork head through the pulls-by-head recovery when the association query answers empty', async () => {
     // the fork blind spot (docs #7954): commits/<sha>/pulls returns
     // an empty array for fork-PR head commits, so the recovery query
-    // keyed on owner:branch resolves the PR instead
+    // keyed on owner:branch resolves the PR instead. The mock keys
+    // its answer on the DECODED head the code queries, so the key
+    // below is the owner-segment form GitHub actually answers
+    // (issue #4218: the full-name form answers empty).
     mockTwoStageGh(
       [{ id: '48713608112', head_branch: 'fix/patrol-policy-cutoff', head_repo: 'ChinesePrince07/console-kb', head_sha: '2dea48b418e0b99e693feaa94ac9d279036a085d' }],
       { '48713608112': 0 },
       {},
       {
-        'ChinesePrince07/console-kb:fix/patrol-policy-cutoff': [
+        'ChinesePrince07:fix/patrol-policy-cutoff': [
           { number: '4161', head_sha: '2dea48b418e0b99e693feaa94ac9d279036a085d', merged_at: '2026-12-11T13:12:39Z' },
         ],
       },
@@ -1319,11 +1322,37 @@ describe('startup-failure-patrol.mjs main() — merged-fork-unvalidated-count', 
 
     expect(code).toBe(0)
     expect(cap.text()).toBe('run_count=1\nstatus=detected\n')
-    // the recovery query ran, keyed on the fork-qualified head ref
+    // the recovery query ran, keyed on the owner-segment head ref
     const urls = execFileSyncMock.mock.calls.map((c) => String(c[1] || c[1]))
     expect(
-      urls.some((u) => u.includes('/pulls?head=ChinesePrince07%2Fconsole-kb%3Afix%2Fpatrol-policy-cutoff&state=all')),
+      urls.some((u) => u.includes('/pulls?head=ChinesePrince07%3Afix%2Fpatrol-policy-cutoff&state=all')),
     ).toBe(true)
+    expect(urls.some((u) => u.includes('ChinesePrince07%2Fconsole-kb%3A'))).toBe(false)
+  })
+
+  it('excludes a fork run at a superseded head whose recovery resolves the PR at its current head (issue #4218: the recovery must not re-open the #4213 false positive)', async () => {
+    // the run sits at the PR's pre-approval head; the association
+    // query answers empty (the fork blind spot); the recovery
+    // resolves the PR at its CURRENT head, so the head comparison
+    // reads superseded_head and the run does NOT count. With the
+    // pre-#4218 full-name URL the recovery answered empty, the
+    // verdict read unresolved, and the run counted.
+    mockTwoStageGh(
+      [{ id: '48713608089', head_branch: 'fix/patrol-policy-cutoff', head_repo: 'ChinesePrince07/console-kb', head_sha: '1111111111111111111111111111111111111111' }],
+      { '48713608089': 0 },
+      {},
+      {
+        'ChinesePrince07:fix/patrol-policy-cutoff': [
+          { number: '4161', head_sha: '2dea48b418e0b99e693feaa94ac9d279036a085d', merged_at: '2026-12-11T13:12:39Z' },
+        ],
+      },
+    )
+    const cap = capturedStdout()
+    const { main } = await loadModule()
+    const code = main('merged-fork-unvalidated-count', { ...BASE_ENV }, cap.stdout)
+
+    expect(code).toBe(0)
+    expect(cap.text()).toBe('run_count=0\nstatus=clean\n')
   })
 
   it('still counts a zero-job run whose PR resolution answers nothing (a dead lookup never reads as excluded)', async () => {
