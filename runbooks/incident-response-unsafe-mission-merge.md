@@ -290,15 +290,16 @@ include `'runbooks/**/*.json'`, matching the trigger's own
 tracked in `[operations]` issue #3203, closed as a docs-only duplicate in
 #3268).
 
-The `Mission Content Validation` gap (never validating
-`runbooks/**` on PRs, despite triggering on it) is **fixed**: the
+Closing the `Mission Content Validation` gap (never validating
+`runbooks/**` on PRs, despite triggering on it) is done: the
 `git diff` pathspec in the "Validate mission content" step of
 `.github/workflows/mission-content-validation.yml` (the workflow's only
 validation step since the #3658 consolidation) was extended to also
 include
 `'runbooks/**/*.json' 'runbooks/**/*.yaml' 'runbooks/**/*.yml'`,
 matching the trigger's own `on.pull_request.paths` (tracked as #3292,
-closed not-planned, then as #4210). The drift suite
+closed not-planned, then as #4210), so the gap is **fixed**. The drift
+suite
 `scripts/__tests__/mission-content-validation-pathspec-drift.test.mjs`
 (landed via #4211) enforces the fixed state in both directions: if the
 pathspec ever narrows back to `fixes/**`-only, the suite reds until the
