@@ -1597,13 +1597,16 @@ same shape the stuck step carries:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPOSITORY: ${{ github.repository }}
           PATROL_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          # select-tracker reads TITLE via requireEnv (the #4157
-          # extraction): the value must sit in this step's env: map,
-          # never only in an inline export the run block could drop.
-          # This step's stable title is the unvalidated-merge
-          # tracker's own, not the stuck-queued or burst tracker's -
-          # a different class, a different issue.
-          TITLE: "Workflow failure: merge no check ever ran for"
+          # select-tracker reads SEARCH_TITLE through requireEnv
+          # (workflow-failure-notify.mjs, the #4156/#4157 extraction):
+          # the value must sit in this step's env: map, never only in
+          # an inline export the run block could drop. This step's
+          # stable title is the unvalidated-merge tracker's own, not
+          # the stuck-queued or burst tracker's - a different class,
+          # a different issue. Kept byte-identical to docs' landed
+          # tracker title (#7930) so a responder greps one shape
+          # org-wide.
+          SEARCH_TITLE: "Workflow failure: merge no check ever ran for"
         run: |
           set -euo pipefail
           # One pass, both lines (the #4189 record-half shape, the
@@ -1629,10 +1632,11 @@ same shape the stuck step carries:
           fi
           # Dedup onto one stable title so a multi-day detection
           # comments one issue instead of filing one per day. The
-          # selection uses the patrol's own tested select-tracker mode
-          # (#4157) with the default workflow-failure label, the same
-          # label the else-branch below creates.
-          EXISTING="$(node scripts/startup-failure-patrol.mjs select-tracker)"
+          # selection uses the tested select-tracker mode of
+          # workflow-failure-notify.mjs (the stuck step's twin) with
+          # the default workflow-failure label, the same label the
+          # else-branch below creates.
+          EXISTING="$(node scripts/workflow-failure-notify.mjs select-tracker)"
           BODY="A fork PR merged while its workflows were never approved: ${COUNT} pull_request run(s) in the window concluded \`failure\` with zero jobs (created at push, flipped at merge, never ran). The merged content landed unvalidated. Re-run the validation the merge skipped (checkout the merge commit, run the suite) and fix forward if it broke something. See runbooks/incident-response-scheduled-workflow-failure/detection-and-response.md, 'A merge no check ever ran for'. Patrol run: ${PATROL_RUN_URL}."
           if [ -n "$EXISTING" ]; then
             echo "unvalidated_action=comment" >> "$GITHUB_OUTPUT"
@@ -1642,7 +1646,7 @@ same shape the stuck step carries:
             gh label create "workflow-failure" --repo "$REPOSITORY" \
               --description "Automated: a workflow-failure class the alert gates cannot see" \
               --color "d93f0b" 2>/dev/null || true
-            gh issue create --repo "$REPOSITORY" --title "$TITLE" \
+            gh issue create --repo "$REPOSITORY" --title "$SEARCH_TITLE" \
               --label "workflow-failure,kind/bug,lifecycle/frozen" --body "$BODY"
           fi
           exit 1
