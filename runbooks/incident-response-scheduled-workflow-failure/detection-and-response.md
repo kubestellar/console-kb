@@ -313,18 +313,31 @@ One further class sits outside that alert's reach:
   **The tested script half is landed**: the
   `merged-fork-unvalidated-count` mode of
   `scripts/startup-failure-patrol.mjs` (the port of docs' #7929
-  landed shape) counts the window's `pull_request` runs concluded
-  `failure` whose jobs endpoint reports zero jobs - a two-stage query
-  (the candidates page
+  landed shape, with the #4213 head comparison) counts the window's
+  `pull_request` runs concluded `failure` whose jobs endpoint
+  reports zero jobs **at the PR's final head** - a staged query (the
+  candidates page
   `status=failure&event=pull_request&created=<since>..*`, then one
-  `repos/<repo>/actions/runs/<id>/jobs` total_count per candidate) -
+  `repos/<repo>/actions/runs/<id>/jobs` total_count per candidate,
+  then, for each zero-job run, the PR resolution that compares the
+  run's head to the PR's current head: `commits/<sha>/pulls` first,
+  the `pulls?head=<owner>:<branch>&state=all` fork recovery when
+  that answers empty - the fork-PR blind spot the docs ci-maintainer
+  lane verified live on docs#7954, where the commits-association
+  endpoint returns an empty array for fork-PR head commits) -
   prints `run_count=<N>` plus the status vocabulary line (`clean` /
   `detected` / `query_error`), exits 0 whether the count is zero or
   non-zero (a non-zero count is the detected state - the alarm branch
   belongs to the caller), and exits 1 on a failed or unparsable query
-  at either stage, a capped candidate walk, or a malformed
+  at any stage, a capped candidate walk, or a malformed
   `UNVALIDATED_WINDOW_HOURS` so a dead query can never read as a
-  clean window. The
+  clean window. The head comparison is the docs #7953 false-positive
+  fix (issue #4213): a zero-job run at a **superseded** head (the
+  pre-approval pushes of a fork PR approved mid-flight, whose merged
+  content ran green at its final head) and a run whose PR **closed
+  unmerged** (content never landed) do not count, while a dead or
+  empty PR resolution still counts - an unresolved lookup never
+  reads as an exclusion. The
   `merged-fork-unvalidated-count` mode is not yet invoked by any
   workflow: the workflow half (a `Check for
   merged-without-validation runs` step in

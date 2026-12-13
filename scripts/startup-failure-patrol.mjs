@@ -68,13 +68,14 @@
  *     window.
  *   node scripts/startup-failure-patrol.mjs merged-fork-unvalidated-count
  *     The merged-without-validation observer (the port of docs'
- *     #7929): counts the repository's `pull_request` runs that
- *     concluded `failure` with ZERO jobs - the record a fork PR
- *     leaves when prow's tide merges it while its GitHub Actions
- *     workflows were never approved (the runs never start; GitHub
- *     flips them to `failure` at merge time with total_count: 0 from
- *     the jobs endpoint and 404 logs). No existing detector can see
- *     this class: list-runs queries `startup_failure` (these are
+ *     #7929, with the #4213 head comparison): counts the
+ *     repository's `pull_request` runs that concluded `failure` with
+ *     ZERO jobs AT THE PR'S FINAL HEAD - the record a fork PR leaves
+ *     when prow's tide merges it while its GitHub Actions workflows
+ *     were never approved (the runs never start; GitHub flips them
+ *     to `failure` at merge time with total_count: 0 from the jobs
+ *     endpoint and 404 logs). No existing detector can see this
+ *     class: list-runs queries `startup_failure` (these are
  *     `failure`), stuck-queued-count queries runs still `queued`
  *     (these concluded), and a `workflow_run`-triggered arm can never
  *     observe a run that never started. The live instances (this
@@ -83,12 +84,21 @@
  *     and the marketplace/tap siblings carry more). Queries
  *     `repos/<repo>/actions/runs?status=failure&event=pull_request&created=<since>..*`
  *     page-wise, then one `repos/<repo>/actions/runs/<id>/jobs`
- *     total_count per candidate, and prints `run_count=<N>` plus
- *     `status=clean|detected|query_error`. A non-zero count is the
- *     DETECTED state and still exits 0: the alarm branch (filing the
- *     unvalidated-merge issue) belongs to the caller. A failed or
- *     unparsable query - either stage - exits 1 with no count line,
- *     so a dead query can never read as a clean window.
+ *     total_count per candidate, then - for each zero-job run - the
+ *     PR resolution that compares the run's head to the PR's current
+ *     head (`commits/<sha>/pulls` first, the `pulls?head=<owner>:<branch>`
+ *     fork recovery when that answers empty, the docs #7953/#7954
+ *     blind spot), and prints `run_count=<N>` plus
+ *     `status=clean|detected|query_error`. A zero-job run at a
+ *     SUPERSEDED head (a fork PR approved mid-flight: pre-approval
+ *     pushes leave the same zero-job records while the merged
+ *     content ran green at its final head) and a run whose PR closed
+ *     unmerged (content never landed) do NOT count; a dead PR
+ *     resolution COUNTS (never reads as excluded). A non-zero count
+ *     is the DETECTED state and still exits 0: the alarm branch
+ *     (filing the unvalidated-merge issue) belongs to the caller. A
+ *     failed or unparsable query - any stage - exits 1 with no count
+ *     line, so a dead query can never read as a clean window.
  *
  * Required env vars (mirroring the alert workflow's context):
  *   REPOSITORY      - e.g. "kubestellar/console-kb"
@@ -240,6 +250,11 @@ import {
   stuckQueuedStatus,
   unvalidatedStatus,
   UNVALIDATED_CANDIDATES_JQ,
+  UNVALIDATED_PULL_ASSOCIATION_JQ,
+  UNVALIDATED_PULLS_BY_HEAD_JQ,
+  buildCommitPullsUrl,
+  buildPullsByHeadUrl,
+  classifyUnvalidatedCandidate,
   RUNS_JQ,
   MAX_BUFFER_BYTES,
   DEFAULT_LOOKBACK_HOURS,
@@ -374,11 +389,14 @@ function queryRunCount({ ghBin, url, mode, context }) {
  * Fetches the window's candidate runs for the
  * `merged-fork-unvalidated-count` mode (the port of docs' #7929):
  * `pull_request` runs concluded `failure` created inside the window,
- * projected server-side to `id\thead_branch\thtml_url` TSV lines
- * (plus the page/window marker lines, stripped here). Paginates
- * under MAX_PAGES; a capped walk is fatal, never silently truncated
- * (the same rule list-runs carries). A dead query exits 1: the mode
- * must never read as a clean window.
+ * projected server-side to `id\thead_branch\thead_repo\thead_sha\thtml_url`
+ * TSV lines (plus the page/window marker lines, stripped here). The
+ * head columns are the #4213 classifier's inputs: the class is
+ * defined on the runs at the PR's head, so each candidate row must
+ * carry the sha it ran at and the head repository the fork recovery
+ * needs. Paginates under MAX_PAGES; a capped walk is fatal, never
+ * silently truncated (the same rule list-runs carries). A dead query
+ * exits 1: the mode must never read as a clean window.
  *
  * Reuses fetchActions (the one ledgered exec site) so the argv stays
  * behind the same named validators: the URL is env-bounded
@@ -390,7 +408,7 @@ function queryRunCount({ ghBin, url, mode, context }) {
  * @param {string} args.sinceIso - the window's lower bound
  * @param {object} args.env - the caller's env (unused now; kept for
  *   symmetry with the CLI's other query helpers' future overrides)
- * @returns {Array<{id: string, head_branch: string, html_url: string}>}
+ * @returns {Array<{id: string, head_branch: string, head_repo: string, head_sha: string, html_url: string}>}
  */
 function queryUnvalidatedCandidates({ ghBin, repository, sinceIso, env }) {
   const rows = []
@@ -408,9 +426,15 @@ function queryUnvalidatedCandidates({ ghBin, repository, sinceIso, env }) {
     let pageRows = 0
     for (const line of text.split('\n')) {
       if (line === '' || line.startsWith('#')) continue
-      const [id, head_branch, html_url] = line.split('\t')
+      const [id, head_branch, head_repo, head_sha, html_url] = line.split('\t')
       if (id === undefined) continue
-      rows.push({ id, head_branch: head_branch ?? '', html_url: html_url ?? '' })
+      rows.push({
+        id,
+        head_branch: head_branch ?? '',
+        head_repo: head_repo ?? repository,
+        head_sha: head_sha ?? '',
+        html_url: html_url ?? '',
+      })
       pageRows++
     }
     if (pageRows < PER_PAGE) return rows
@@ -425,18 +449,92 @@ function queryUnvalidatedCandidates({ ghBin, repository, sinceIso, env }) {
 }
 
 /**
- * Classifies each candidate run by its jobs count and returns the
- * number of zero-job `failure` runs - the merged-without-validation
- * signature. One jobs query per candidate (per_page=1, total_count
- * projection): the candidate page is bounded by the window's failure
- * count, and a healthy window's candidates are few. A dead or
- * unparsable jobs query on ANY candidate exits 1: one corrupt row
- * must never silently undercount the class (a partial count reads as
- * a smaller detection; a zero read as clean).
+ * Resolves one zero-job candidate's PR rows for the head comparison
+ * (issue #4213, the docs #7953 fix shape). Two stages, both through
+ * fetchActions (the ledgered exec site; the URLs are env-bounded by
+ * REPOSITORY plus the lib half's builders, the projections
+ * constants):
+ *
+ * 1. the commits-association query (`commits/<sha>/pulls`): the
+ *    PR(s) whose head is exactly the run's head. Answers for
+ *    same-repo heads; returns an EMPTY array for fork-PR head
+ *    commits (verified live on docs#7954 - and fork PRs are the
+ *    entire class this mode targets).
+ * 2. on an empty first stage, the pulls-by-head recovery
+ *    (`pulls?head=<owner>:<branch>&state=all`): the one PR whose
+ *    head ref is exactly `<head_repo>:<head_branch>`, merged or
+ *    not. This is how a fork PR resolves.
+ *
+ * Both stages return `null` on a dead query (the caller decides the
+ * polarity); an empty ANSWER is a valid resolution attempt, not an
+ * error. A PR that resolves to zero rows through both stages counts
+ * (the classifier's `unresolved` verdict - a dead lookup never reads
+ * as an exclusion).
  * @param {object} args
  * @param {string} args.ghBin
  * @param {string} args.repository
- * @param {Array<{id: string}>} args.candidates
+ * @param {{id: string, head_branch: string, head_repo: string, head_sha: string}} args.run
+ * @returns {Array<{number: string, head_sha: string, merged_at: string}>|null}
+ *         the resolved PR rows, or null when a query died
+ */
+function resolveCandidatePulls({ ghBin, repository, run }) {
+  const readRows = (text) =>
+    text
+      .split('\n')
+      .filter((line) => line !== '')
+      .map((line) => {
+        const [number, head_sha, merged_at] = line.split('\t')
+        return { number: number ?? '', head_sha: head_sha ?? '', merged_at: merged_at ?? '' }
+      })
+
+  let associated = []
+  try {
+    associated = readRows(
+      fetchActions(ghBin, buildCommitPullsUrl(repository, run.head_sha), MAX_BUFFER_BYTES, UNVALIDATED_PULL_ASSOCIATION_JQ),
+    )
+  } catch {
+    return null
+  }
+  if (associated.length > 0) return associated
+
+  let byHead = []
+  try {
+    byHead = readRows(
+      fetchActions(ghBin, buildPullsByHeadUrl(repository, run.head_repo, run.head_branch), MAX_BUFFER_BYTES, UNVALIDATED_PULLS_BY_HEAD_JQ),
+    )
+  } catch {
+    return null
+  }
+  return byHead
+}
+
+/**
+ * Classifies each candidate run by its jobs count and PR head and
+ * returns the number of in-class runs - the merged-without-
+ * validation signature. One jobs query per candidate (per_page=1,
+ * total_count projection), then, for each zero-job run, the PR
+ * resolution the head comparison needs (issue #4213): the candidate
+ * page is bounded by the window's failure count, and a healthy
+ * window's candidates are few. A dead or unparsable jobs query on
+ * ANY candidate exits 1: one corrupt row must never silently
+ * undercount the class (a partial count reads as a smaller
+ * detection; a zero read as clean).
+ *
+ * The head comparison (docs #7953's false-positive fix): only a
+ * zero-job run at the PR's FINAL head counts. A run at a superseded
+ * head - the pre-approval pushes of a fork PR approved mid-flight,
+ * whose merged content ran green at its final head - is the
+ * approved-mid-flight shape, not the class; a PR that closed
+ * unmerged never landed content, so its runs never count. A dead PR
+ * resolution keeps the count (never reads as excluded), the same
+ * polarity every stage of this mode carries; a run with no head sha
+ * in its projection row skips the resolution entirely and counts
+ * (the projection guarantees the column, so an empty value means a
+ * malformed row, not a basis to exclude).
+ * @param {object} args
+ * @param {string} args.ghBin
+ * @param {string} args.repository
+ * @param {Array<{id: string, head_branch: string, head_repo: string, head_sha: string}>} args.candidates
  * @param {object} args.env
  * @returns {string} the in-class count as a string of digits
  */
@@ -456,7 +554,20 @@ function countZeroJobRuns({ ghBin, repository, candidates, env }) {
       )
       process.exit(1)
     }
-    if (jobs === '0') count++
+    if (jobs !== '0') continue
+    if (run.head_sha === '') {
+      // Malformed candidate row (the projection guarantees the sha
+      // column): no basis to exclude the run, so it counts.
+      count++
+      continue
+    }
+    const pulls = resolveCandidatePulls({ ghBin, repository, run })
+    const verdict =
+      pulls === null
+        ? 'unresolved'
+        : classifyUnvalidatedCandidate({ headSha: run.head_sha, associated: pulls })
+    if (verdict === 'superseded_head' || verdict === 'closed_unmerged') continue
+    count++
   }
   return String(count)
 }
