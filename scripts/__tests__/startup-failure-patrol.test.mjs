@@ -51,6 +51,12 @@ import {
   unvalidatedStatus,
   buildUnvalidatedCandidatesUrl,
   buildRunJobsCountUrl,
+  buildCommitPullsUrl,
+  buildPullsByHeadUrl,
+  classifyUnvalidatedCandidate,
+  UNVALIDATED_CANDIDATES_JQ,
+  UNVALIDATED_PULL_ASSOCIATION_JQ,
+  UNVALIDATED_PULLS_BY_HEAD_JQ,
   RUNS_JQ,
   MAX_BUFFER_BYTES,
   PER_PAGE,
@@ -1595,30 +1601,45 @@ describe('merged-fork-unvalidated-count (stubbed gh)', () => {
   const stubDir = mkdtempSync(join(tmpdir(), 'patrol-unvalidated-stub-'))
   afterAll(() => rmSync(stubDir, { recursive: true, force: true }))
 
-  // A stub gh for the two-stage mode: the candidates query returns a
-  // page with the given runs (id, head_branch, html_url TSV lines plus
-  // the marker lines), and each run's jobs query returns the jobs
-  // count mapped from its id. jobsById keys are ids, values the
+  // A stub gh for the mode's query stages: the candidates query
+  // returns a page with the given runs (id, head_branch, head_repo,
+  // head_sha, html_url TSV lines plus the marker lines), each run's
+  // jobs query returns the jobs count mapped from its id, and the PR
+  // resolution stages answer from pullsBySha (the commits-association
+  // stage, keyed by head sha) and pullsByHead (the fork recovery,
+  // keyed by `owner:branch`). jobsById keys are ids, values the
   // printed total_count. exitCode applies to the candidates query
-  // only (the dead-first-stage path); jobsFailFor applies to the jobs
-  // query of the listed ids (the dead-second-stage path). The stub
-  // distinguishes the two stages by the URL: any argv with a /jobs
-  // segment is stage two.
-  function makeFakeUnvalidatedGh(dir, runs, jobsById, exitCode = 0) {
+  // only (the dead-first-stage path). The stub distinguishes the
+  // stages by the URL: an argv with a /jobs segment is the jobs
+  // stage, one with /commits/<sha>/pulls or /pulls?head= is a PR
+  // resolution stage.
+  function makeFakeUnvalidatedGh(dir, runs, jobsById, exitCode = 0, pullsBySha = {}, pullsByHead = {}) {
     const ghPath = join(dir, 'patrol-unvalidated-gh.tmp.mjs')
     const candidatesArgvPath = join(dir, 'gh.candidates-argv')
     const jobsArgvPath = join(dir, 'gh.jobs-argv')
+    const pullsArgvPath = join(dir, 'gh.pulls-argv')
     // The candidates page and the per-run jobs fixtures are written
     // as files and read by the stub (a bash printf '%s' cannot carry
     // real newlines through JSON.stringify, and the file-per-fixture
     // shape has no quoting hazards): one per-run fixture file per
     // candidate id, whose body is the printed total_count (a missing
     // file is the dead-jobs path; a non-numeric body the unparsable
-    // one).
+    // one). The PR resolution fixtures are TSV bodies keyed by the
+    // stage's own key (full sha for the association stage,
+    // `owner:branch` for the by-head recovery), absent meaning the
+    // empty answer that stage's endpoint documents.
     const page = [
       `# window_total ${runs.length}`,
       `# page_runs ${runs.length}`,
-      ...runs.map((r) => [r.id, r.head_branch || '', r.html_url || ''].join('\t')),
+      ...runs.map((r) =>
+        [
+          r.id,
+          r.head_branch || '',
+          r.head_repo || 'kubestellar/console-kb',
+          r.head_sha || '',
+          r.html_url || '',
+        ].join('\t'),
+      ),
       '',
     ].join('\n')
     require('node:fs').writeFileSync(join(dir, 'candidates-page'), page)
@@ -1627,14 +1648,31 @@ describe('merged-fork-unvalidated-count (stubbed gh)', () => {
     for (const [id, count] of Object.entries(jobsById)) {
       require('node:fs').writeFileSync(join(jobsDir, id), String(count))
     }
+    const pullsDir = join(dir, 'pulls')
+    require('node:fs').mkdirSync(pullsDir, { recursive: true })
+    const encodePullsKey = (key) => key.replaceAll('/', '%2F').replaceAll(':', '%3A')
+    for (const [shaKey, rows] of Object.entries(pullsBySha)) {
+      require('node:fs').writeFileSync(
+        join(pullsDir, 'sha-' + encodePullsKey(shaKey)),
+        rows.map((r) => [r.number, r.head_sha, r.merged_at ?? ''].join('\t')).join('\n') + '\n',
+      )
+    }
+    for (const [headKey, rows] of Object.entries(pullsByHead)) {
+      require('node:fs').writeFileSync(
+        join(pullsDir, 'head-' + encodePullsKey(headKey)),
+        rows.map((r) => [r.number, r.head_sha, r.merged_at ?? ''].join('\t')).join('\n') + '\n',
+      )
+    }
     require('node:fs').writeFileSync(
       ghPath,
       `#!/usr/bin/env node
 import { appendFileSync, readFileSync, existsSync } from 'node:fs'
 const candidatesArgvPath = ${JSON.stringify(candidatesArgvPath)}
 const jobsArgvPath = ${JSON.stringify(jobsArgvPath)}
+const pullsArgvPath = ${JSON.stringify(pullsArgvPath)}
 const pagePath = ${JSON.stringify(join(dir, 'candidates-page'))}
 const jobsDir = ${JSON.stringify(jobsDir)}
+const pullsDir = ${JSON.stringify(pullsDir)}
 const url = process.argv[3] || ''
 if (process.argv[2] !== 'api') {
   process.stderr.write('unexpected gh invocation')
@@ -1647,6 +1685,29 @@ if (url.includes('/jobs')) {
   if (!existsSync(fixture)) {
     process.stderr.write('no jobs fixture for ' + runId)
     process.exit(3)
+  }
+  process.stdout.write(readFileSync(fixture, 'utf8'))
+  process.exit(0)
+}
+const decode = (s) => s.replaceAll('%2F', '/').replaceAll('%3A', ':')
+if (url.includes('/commits/') && url.includes('/pulls')) {
+  appendFileSync(pullsArgvPath, process.argv.slice(2).join(' ') + '\\n')
+  const sha = url.split('/commits/')[1]?.split('/pulls')[0] || ''
+  const fixture = pullsDir + '/sha-' + decode(sha.replaceAll('/', '%2F').replaceAll(':', '%3A'))
+  if (!existsSync(fixture)) {
+    process.stdout.write('')
+    process.exit(0)
+  }
+  process.stdout.write(readFileSync(fixture, 'utf8'))
+  process.exit(0)
+}
+if (url.includes('/pulls?head=')) {
+  appendFileSync(pullsArgvPath, process.argv.slice(2).join(' ') + '\\n')
+  const head = decodeURIComponent(url.split('/pulls?head=')[1]?.split('&')[0] || '')
+  const fixture = pullsDir + '/head-' + decode(head.replaceAll('/', '%2F').replaceAll(':', '%3A'))
+  if (!existsSync(fixture)) {
+    process.stdout.write('')
+    process.exit(0)
   }
   process.stdout.write(readFileSync(fixture, 'utf8'))
   process.exit(0)
@@ -1674,19 +1735,27 @@ process.exit(${exitCode})
     })
   }
 
-  it('a detected window counts only zero-job runs and exits 0 (the alarm branch is the caller\'s)', () => {
+  it('a detected window counts only zero-job runs at a final head and exits 0 (the alarm branch is the caller\'s)', () => {
     const dir = mkdtempSync(join(tmpdir(), 'patrol-unvalidated-detected-'))
     try {
-      // three candidates in the window: two zero-job (the class) and
-      // one ordinary failing PR run with jobs (discarded)
+      // three candidates in the window: two zero-job at the merged
+      // PR's final head (the class) and one ordinary failing PR run
+      // with jobs (discarded by the jobs count, before any head
+      // comparison)
       const gh = makeFakeUnvalidatedGh(
         dir,
         [
-          { id: '48713608112', head_branch: 'fix/patrol-policy-cutoff', html_url: 'https://example/run1' },
-          { id: '48713608180', head_branch: 'fix/patrol-policy-cutoff', html_url: 'https://example/run2' },
-          { id: '48370402988', head_branch: 'scanner/fix-4123-coverage-ceiling', html_url: 'https://example/run3' },
+          { id: '48713608112', head_branch: 'fix/patrol-policy-cutoff', head_repo: 'ChinesePrince07/console-kb', head_sha: '2dea48b418e0b99e693feaa94ac9d279036a085d', html_url: 'https://example/run1' },
+          { id: '48713608180', head_branch: 'fix/patrol-policy-cutoff', head_repo: 'ChinesePrince07/console-kb', head_sha: '2dea48b418e0b99e693feaa94ac9d279036a085d', html_url: 'https://example/run2' },
+          { id: '48370402988', head_branch: 'scanner/fix-4123-coverage-ceiling', head_repo: 'kubestellar/console-kb', head_sha: '6041192c', html_url: 'https://example/run3' },
         ],
         { '48713608112': 0, '48713608180': 0, '48370402988': 1 },
+        0,
+        {
+          '2dea48b418e0b99e693feaa94ac9d279036a085d': [
+            { number: '4161', head_sha: '2dea48b418e0b99e693feaa94ac9d279036a085d', merged_at: '2026-12-11T13:12:39Z' },
+          ],
+        },
       )
       const res = runUnvalidatedCli(gh, { REPOSITORY: 'kubestellar/console-kb' })
       expect(res.status).toBe(0)
@@ -1712,8 +1781,122 @@ process.exit(${exitCode})
         /repos\/kubestellar\/console-kb\/actions\/runs\/\d+\/jobs\?per_page=1/,
       )
       expect(jobsArgv).toContain('--jq .total_count')
+      // the PR-resolution query shape: for each zero-job candidate,
+      // the commits-association URL against the run's head sha (the
+      // argv file holds every resolution call the mode made)
+      const pullsArgv = readFileSync(join(dir, 'gh.pulls-argv'), 'utf8')
+      expect(pullsArgv).toContain(
+        'repos/kubestellar/console-kb/commits/2dea48b418e0b99e693feaa94ac9d279036a085d/pulls',
+      )
     } finally {
       rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  // The head comparison (issue #4213, the docs #7953 false-positive
+  // class): a zero-job failure run counts only at the PR's FINAL
+  // head. These fixtures pin the three shapes the comparison
+  // separates, each through the real CLI against the stubbed gh.
+  it('a zero-job run at a SUPERSEDED head does not count (the approved-mid-flight shape)', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'patrol-unvalidated-superseded-'))
+    try {
+      // PR #4212's pre-approval head 35d0d883: the PR's current head
+      // is 9e8b2e0f7 (the post-approval push whose runs went green),
+      // so the zero-job records at 35d0d883 are the false positive
+      // docs measured 18 of on one clean window
+      const gh = makeFakeUnvalidatedGh(
+        dir,
+        [{ id: '49137140982', head_branch: 'scanner/fix-4210', head_repo: 'kubestellar/console-kb', head_sha: '35d0d883572cf7c619faee23307e4b05fd75d441', html_url: '' }],
+        { '49137140982': 0 },
+        0,
+        {
+          '35d0d883572cf7c619faee23307e4b05fd75d441': [
+            { number: '4212', head_sha: '9e8b2e0f7e5c106cebb718ee64baa7d0721087ad', merged_at: '2026-12-13T17:13:41Z' },
+          ],
+        },
+      )
+      const res = runUnvalidatedCli(gh, { REPOSITORY: 'kubestellar/console-kb' })
+      expect(res.status).toBe(0)
+      expect((res.stdout || '').trim()).toBe('run_count=0\nstatus=clean')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('a zero-job run whose PR closed UNMERGED does not count (content never landed)', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'patrol-unvalidated-unmerged-'))
+    try {
+      // docs' #7935 shape: the PR closed unmerged (merged_at empty),
+      // so nothing landed, whatever head its zero-job runs sat at
+      const gh = makeFakeUnvalidatedGh(
+        dir,
+        [{ id: '49053300011', head_branch: 'guide/some-branch', head_repo: 'kubestellar/console-kb', head_sha: '77480ecc00000000000000000000000000000000', html_url: '' }],
+        { '49053300011': 0 },
+        0,
+        {
+          '77480ecc00000000000000000000000000000000': [
+            { number: '7935', head_sha: '77480ecc00000000000000000000000000000000', merged_at: '' },
+          ],
+        },
+      )
+      const res = runUnvalidatedCli(gh, { REPOSITORY: 'kubestellar/console-kb' })
+      expect(res.status).toBe(0)
+      expect((res.stdout || '').trim()).toBe('run_count=0\nstatus=clean')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('a fork head that answers the association query EMPTY resolves through the pulls-by-head recovery (the docs #7954 blind spot)', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'patrol-unvalidated-forkrecovery-'))
+    try {
+      // PR #4161's head 2dea48b4 sits on fork ChinesePrince07/console-kb:
+      // the commits-association fixture is ABSENT (the empty array the
+      // endpoint returns for fork heads - verified live on docs#7954),
+      // and the by-head recovery resolves the PR from the
+      // `owner:branch` ref the candidates row carries
+      const gh = makeFakeUnvalidatedGh(
+        dir,
+        [{ id: '48713608112', head_branch: 'fix/patrol-policy-cutoff', head_repo: 'ChinesePrince07/console-kb', head_sha: '2dea48b418e0b99e693feaa94ac9d279036a085d', html_url: '' }],
+        { '48713608112': 0 },
+        0,
+        {},
+        {
+          'ChinesePrince07:fix/patrol-policy-cutoff': [
+            { number: '4161', head_sha: '2dea48b418e0b99e693feaa94ac9d279036a085d', merged_at: '2026-12-11T13:12:39Z' },
+          ],
+        },
+      )
+      const res = runUnvalidatedCli(gh, { REPOSITORY: 'kubestellar/console-kb' })
+      expect(res.status).toBe(0)
+      expect((res.stdout || '').trim()).toBe('run_count=1\nstatus=detected')
+      // the recovery query shape: the pulls endpoint keyed on the
+      // fork-qualified head ref, state=all (the PR merged, so it is
+      // closed)
+      const pullsArgv = readFileSync(join(dir, 'gh.pulls-argv'), 'utf8')
+      expect(pullsArgv).toContain(
+        'repos/kubestellar/console-kb/pulls?head=ChinesePrince07%2Fconsole-kb%3Afix%2Fpatrol-policy-cutoff&state=all',
+      )
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('a fork head the by-head recovery also cannot resolve still COUNTS (a dead lookup never reads as excluded)', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'patrol-unvalidated-unresolved-'))
+    try {
+      // both PR fixtures absent: the polarity contract keeps the
+      // count rather than silently excluding the run
+      const gh = makeFakeUnvalidatedGh(
+        dir,
+        [{ id: '48713608112', head_branch: 'fix/patrol-policy-cutoff', head_repo: 'ChinesePrince07/console-kb', head_sha: '2dea48b418e0b99e693feaa94ac9d279036a085d', html_url: '' }],
+        { '48713608112': 0 },
+      )
+      const res = runUnvalidatedCli(gh, { REPOSITORY: 'kubestellar/console-kb' })
+      expect(res.status).toBe(0)
+      expect((res.stdout || '').trim()).toBe('run_count=1\nstatus=detected')
+    } finally {
+      // DEBUG keep dir
     }
   })
 
@@ -1913,5 +2096,96 @@ describe('merged-fork-unvalidated-count lib helpers', () => {
     expect(unvalidatedStatus(undefined)).toBe('query_error')
     expect(unvalidatedStatus('NaN')).toBe('query_error')
     expect(unvalidatedStatus(-1)).toBe('query_error')
+  })
+
+  // The head comparison's own helpers (issue #4213, the docs #7953
+  // fix shape): the URL builders and the classifier the mode's
+  // per-candidate resolution flows through.
+  it('the candidates projection carries head_sha and the head repo, not just the branch (the head comparison needs both)', () => {
+    // head_sha: the sha the run actually ran at, compared against
+    // the PR's current head; head_repository.full_name: the owner
+    // segment the fork recovery's owner:branch ref needs
+    expect(UNVALIDATED_CANDIDATES_JQ).toContain('.head_sha')
+    expect(UNVALIDATED_CANDIDATES_JQ).toContain('.head_repository.full_name')
+  })
+
+  it('buildCommitPullsUrl targets the commits-association endpoint for the run head', () => {
+    expect(buildCommitPullsUrl('kubestellar/console-kb', '2dea48b418e0b99e693feaa94ac9d279036a085d')).toBe(
+      'repos/kubestellar/console-kb/commits/2dea48b418e0b99e693feaa94ac9d279036a085d/pulls?per_page=10',
+    )
+  })
+
+  it('buildPullsByHeadUrl percent-encodes the fork-qualified head ref (the colon and slash are reserved in a query value)', () => {
+    expect(
+      buildPullsByHeadUrl('kubestellar/console-kb', 'ChinesePrince07/console-kb', 'fix/patrol-policy-cutoff'),
+    ).toBe(
+      'repos/kubestellar/console-kb/pulls?head=ChinesePrince07%2Fconsole-kb%3Afix%2Fpatrol-policy-cutoff&state=all&per_page=10',
+    )
+  })
+
+  it('the PR projections carry the PR head sha and the merge instant, not the html_url', () => {
+    // merged_at is the merged/closed-unmerged discriminator (the
+    // boolean `merged` is absent from the commits-pulls and list
+    // shapes - verified live on PR #4161's fork head)
+    expect(UNVALIDATED_PULL_ASSOCIATION_JQ).toContain('.head.sha')
+    expect(UNVALIDATED_PULL_ASSOCIATION_JQ).toContain('.merged_at')
+    expect(UNVALIDATED_PULLS_BY_HEAD_JQ).toContain('.head.sha')
+    expect(UNVALIDATED_PULLS_BY_HEAD_JQ).toContain('.merged_at')
+  })
+
+  it('classifyUnvalidatedCandidate: a row at the run head of a merged PR is the class (final_head_zero_jobs)', () => {
+    expect(
+      classifyUnvalidatedCandidate({
+        headSha: '2dea48b418e0b99e693feaa94ac9d279036a085d',
+        associated: [{ number: '4161', head_sha: '2dea48b418e0b99e693feaa94ac9d279036a085d', merged_at: '2026-12-11T13:12:39Z' }],
+      }),
+    ).toBe('final_head_zero_jobs')
+  })
+
+  it('classifyUnvalidatedCandidate: a row at a different current head is the approved-mid-flight shape (superseded_head)', () => {
+    expect(
+      classifyUnvalidatedCandidate({
+        headSha: '35d0d883572cf7c619faee23307e4b05fd75d441',
+        associated: [{ number: '4212', head_sha: '9e8b2e0f7e5c106cebb718ee64baa7d0721087ad', merged_at: '2026-12-13T17:13:41Z' }],
+      }),
+    ).toBe('superseded_head')
+  })
+
+  it('classifyUnvalidatedCandidate: an empty merged_at row is a closed-unmerged PR, at any head', () => {
+    // the closed-unmerged check runs before the head comparison: a
+    // PR that never merged cannot leave unvalidated merged content,
+    // whatever head the run sat at
+    expect(
+      classifyUnvalidatedCandidate({
+        headSha: '77480ecc00000000000000000000000000000000',
+        associated: [{ number: '7935', head_sha: '77480ecc00000000000000000000000000000000', merged_at: '' }],
+      }),
+    ).toBe('closed_unmerged')
+    expect(
+      classifyUnvalidatedCandidate({
+        headSha: '946cbc0a00000000000000000000000000000000',
+        associated: [{ number: '7935', head_sha: '77480ecc00000000000000000000000000000000', merged_at: '' }],
+      }),
+    ).toBe('closed_unmerged')
+  })
+
+  it('classifyUnvalidatedCandidate: the byHead rows serve when the association stage is empty (the fork recovery)', () => {
+    expect(
+      classifyUnvalidatedCandidate({
+        headSha: '2dea48b418e0b99e693feaa94ac9d279036a085d',
+        associated: [],
+        byHead: [{ number: '4161', head_sha: '2dea48b418e0b99e693feaa94ac9d279036a085d', merged_at: '2026-12-11T13:12:39Z' }],
+      }),
+    ).toBe('final_head_zero_jobs')
+  })
+
+  it('classifyUnvalidatedCandidate: no usable row is unresolved, never an exclusion (the polarity contract)', () => {
+    expect(classifyUnvalidatedCandidate({ headSha: 'aaa' })).toBe('unresolved')
+    expect(classifyUnvalidatedCandidate({ headSha: 'aaa', associated: [], byHead: [] })).toBe('unresolved')
+    // a malformed row (no head sha, no merged_at basis) is not an
+    // exclusion either
+    expect(
+      classifyUnvalidatedCandidate({ headSha: 'aaa', associated: [{ number: '1', head_sha: '' }] }),
+    ).toBe('unresolved')
   })
 })

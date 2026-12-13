@@ -233,16 +233,29 @@ export function buildUnvalidatedCandidatesUrl(repository, sinceIso, page = 1) {
 
 /**
  * The `--jq` projection for the unvalidated-candidates page: one TSV
- * line per candidate run - `id\thead_branch\thtml_url` - plus the
- * page's raw run count and the server-computed window total, the same
- * marker convention RUNS_JQ carries. The jobs classification is a
- * separate per-run query (see buildRunJobsCountUrl), so this
+ * line per candidate run - `id\thead_branch\thead_repo\thead_sha\thtml_url`
+ * - plus the page's raw run count and the server-computed window total,
+ * the same marker convention RUNS_JQ carries. The jobs classification
+ * is a separate per-run query (see buildRunJobsCountUrl), so this
  * projection stays small and shape-stable.
+ *
+ * `head_sha` and `head_repo` are load-bearing for the head
+ * comparison (issue #4213, the docs #7953 false-positive class):
+ * the class this mode implements is defined on the runs at the PR's
+ * head, so the candidate row must carry the sha the run actually ran
+ * at before the caller can compare it to the PR's current head; and
+ * the fork recovery's `pulls?head=<owner>:<branch>` ref needs the
+ * head repository's owner segment, which a branch name alone does
+ * not carry. Both fields are already in the candidates page
+ * response; before this projection carried them, every zero-job
+ * `failure` run at ANY head of ANY PR counted - including the
+ * pre-approval heads of a fork PR approved mid-flight, whose merged
+ * content ran the full suite green at its final head.
  */
 export const UNVALIDATED_CANDIDATES_JQ = `(if .total_count then "# window_total " + (.total_count | tostring) else empty end),
   (.workflow_runs
   | (. | length | "# page_runs " + tostring),
-    (map([(.id | tostring), .head_branch // "", .html_url // ""] | @tsv)
+    (map([(.id | tostring), .head_branch // "", .head_repository.full_name // "", .head_sha // "", .html_url // ""] | @tsv)
     | .[]))`
 
 /**
@@ -262,6 +275,142 @@ export const UNVALIDATED_CANDIDATES_JQ = `(if .total_count then "# window_total 
  */
 export function buildRunJobsCountUrl(repository, runId) {
   return `repos/${repository}/actions/runs/${runId}/jobs?per_page=1`
+}
+
+/**
+ * Builds the pulls API endpoint that associates a head sha with its
+ * pull request(s) (issue #4213's head comparison, first stage): the
+ * PR(s) whose head is exactly this commit, the association the
+ * commits endpoint computes server-side. The `--jq` projection
+ * (UNVALIDATED_PULL_ASSOCIATION_JQ) keeps one row per associated PR:
+ * `number\thead_sha_of_the_pr\thtml_url`, where the middle column is
+ * the PR's CURRENT `head.sha` (what the comparison needs - a run at a
+ * superseded head of the same PR answers with a different current
+ * head, which is the exclusion signal).
+ *
+ * The endpoint's documented blind spot (verified live by the docs
+ * ci-maintainer lane on docs#7954): it returns an EMPTY array for
+ * fork-PR head commits - and fork PRs are the entire class this mode
+ * targets - so an empty answer is stage one's "not resolved", never
+ * "no PR exists": the caller falls through to
+ * buildPullsByHeadUrl, the fork-head recovery.
+ *
+ * @param {string} repository - e.g. "kubestellar/console-kb"
+ * @param {string} headSha - the candidate run's head sha (the TSV
+ *        projection's third column)
+ * @returns {string} the `gh api` path (no leading slash)
+ */
+export function buildCommitPullsUrl(repository, headSha) {
+  return `repos/${repository}/commits/${headSha}/pulls?per_page=10`
+}
+
+/**
+ * The `--jq` projection for the commits-pulls association page: one
+ * TSV line per associated PR - `number\thead_sha\tmerged_at` - the
+ * PR's CURRENT head sha and merge instant, so the caller compares
+ * the run's head to the PR's head and reads the merged/closed
+ * distinction without a second query per PR. An empty array
+ * projects to zero rows, the fork-PR blind spot the URL's doc names.
+ *
+ * `merged_at` (not the boolean `merged`, which the commits-pulls and
+ * list-pulls shapes do not carry - verified live: `null` on the
+ * merged fork PR #4161, absent from the list endpoint entirely) is
+ * the merged/closed-unmerged discriminator: non-empty on a PR that
+ * merged, the empty string on one that closed unmerged.
+ */
+export const UNVALIDATED_PULL_ASSOCIATION_JQ = `(map([(.number | tostring), .head.sha // "", (.merged_at // "")] | @tsv) | .[])`
+
+/**
+ * Builds the pulls API endpoint that resolves a PR by its head ref
+ * (issue #4213's head comparison, second stage - the fork-head
+ * recovery): `pulls?head=<owner>:<branch>&state=all` answers with the
+ * ONE PR (open or closed, merged or not) whose head is exactly that
+ * ref, which is how a fork PR - whose head commits answer the
+ * commits-association query with an empty array - is resolved. The
+ * candidates projection already carries `head_branch`; the owner
+ * segment comes from the run's `head_repository.full_name`, which
+ * the projection carries beside it (a same-repo branch needs the
+ * repository's own owner).
+ *
+ * @param {string} repository - e.g. "kubestellar/console-kb"
+ * @param {string} headRepo - the head branch's repository, as
+ *        `owner/name` (the run's `head_repository.full_name`, or the
+ *        repository itself for a same-repo branch)
+ * @param {string} headBranch - the head branch name (the candidates
+ *        projection's second column)
+ * @returns {string} the `gh api` path (no leading slash)
+ */
+export function buildPullsByHeadUrl(repository, headRepo, headBranch) {
+  // encodeURIComponent, not the space-only replace this builder once
+  // carried: the head ref's `:` and `/` are reserved in a query
+  // value, and both forms answer on gh's own client but only the
+  // percent-encoded one is correct for every caller (verified live:
+  // both forms return PR #4161 today, but the raw form is the shape
+  // the URI spec reserves against, so a stricter proxy would 400 it).
+  const encodedHead = encodeURIComponent(`${headRepo}:${headBranch}`)
+  return `repos/${repository}/pulls?head=${encodedHead}&state=all&per_page=10`
+}
+
+/**
+ * The `--jq` projection for the pulls-by-head page: the same
+ * `number\thead_sha\tmerged_at` shape the commits-association
+ * projection carries (one row per matching PR, normally exactly
+ * one), so both stages of the resolution feed the same parser.
+ */
+export const UNVALIDATED_PULLS_BY_HEAD_JQ = `(map([(.number | tostring), .head.sha // "", (.merged_at // "")] | @tsv) | .[])`
+
+/**
+ * The head-comparison verdict for one zero-job `failure` candidate
+ * (issue #4213's classifier, the docs #7953 fix shape): whether the
+ * run counts as the merged-without-validation class.
+ *
+ * `final_head_zero_jobs` - the true class shape (docs' #7929): the
+ * run sits at the PR's current head, so no later head exists and the
+ * zero-job failure at this head is the record the merge left. COUNTS.
+ * `superseded_head` - the approved-mid-flight shape: the PR's
+ * current head differs from the run's head, so a later head exists
+ * (the approval and the green runs it produced); the merged content
+ * was validated at that head. Does NOT count.
+ * `closed_unmerged` - the PR never merged: its content did not land,
+ * so nothing landed unvalidated. Does NOT count. (A row at the
+ * final head of a closed-unmerged PR is its own verdict, checked
+ * before the head comparison so it wins over `final_head_zero_jobs`
+ * - the PR that never merged cannot leave unvalidated merged
+ * content, whatever head the run sat at.)
+ * `unresolved` - neither PR query answered a usable row: the
+ * polarity contract keeps the COUNT (a dead lookup must never read
+ * as an exclusion - the same rule the mode's exit-1-on-dead-query
+ * stages carry).
+ *
+ * @param {object} args
+ * @param {string} args.headSha - the candidate run's head sha
+ * @param {Array<{number: string, head_sha: string, merged_at?: string}>} [args.associated]
+ *        the commits-association rows for the run's head (may be
+ *        empty - the fork-PR blind spot)
+ * @param {Array<{number: string, head_sha: string, merged_at?: string}>} [args.byHead]
+ *        the pulls-by-head rows for the run's head ref (the fork
+ *        recovery; empty means the branch resolves to no PR)
+ * @returns {'final_head_zero_jobs'|'superseded_head'|'closed_unmerged'|'unresolved'}
+ *         the classification verdict
+ */
+export function classifyUnvalidatedCandidate({ headSha, associated = [], byHead = [] }) {
+  const rows = associated.length > 0 ? associated : byHead
+  if (rows.length === 0) return 'unresolved'
+  for (const row of rows) {
+    // A closed-unmerged PR never counts, at any head: its content
+    // did not land. `merged_at` is the discriminator both PR
+    // projections carry (non-empty = merged; empty = closed
+    // unmerged; absent on a malformed row = not a basis to exclude).
+    if (row.merged_at === '') return 'closed_unmerged'
+  }
+  for (const row of rows) {
+    if (!row.head_sha) continue
+    if (row.head_sha === headSha) return 'final_head_zero_jobs'
+  }
+  for (const row of rows) {
+    if (row.head_sha && row.head_sha !== headSha) return 'superseded_head'
+  }
+  return 'unresolved'
 }
 
 /**

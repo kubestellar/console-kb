@@ -1183,13 +1183,18 @@ describe('startup-failure-patrol.mjs main() — merged-fork-unvalidated-count', 
     vi.restoreAllMocks()
   })
 
-  // The gh mock answers the two stages by URL: the candidates page
+  // The gh mock answers the query stages by URL: the candidates page
   // (a status=failure&event=pull_request runs query, answering with
-  // the UNVALIDATED_CANDIDATES_JQ projection's TSV shape) and the
-  // per-run jobs total_count. jobsById keys are run ids, values the
-  // printed counts; omitting a candidate's id makes its jobs query
-  // throw (the dead-second-stage path).
-  function mockTwoStageGh(runs, jobsById) {
+  // the UNVALIDATED_CANDIDATES_JQ projection's TSV shape), the
+  // per-run jobs total_count, and the PR resolution stages
+  // (commits/<sha>/pulls and pulls?head=..., answering with the
+  // PR-row TSV shape from pullsBySha / pullsByHead). jobsById keys
+  // are run ids, values the printed counts; omitting a candidate's
+  // id makes its jobs query throw (the dead-second-stage path). An
+  // absent pullsBySha key means the commits-association endpoint's
+  // empty answer (the fork-PR blind spot); an absent pullsByHead
+  // key means the by-head recovery also resolved nothing.
+  function mockTwoStageGh(runs, jobsById, pullsBySha = {}, pullsByHead = {}) {
     execFileSyncMock.mockImplementation((_command, args) => {
       const url = String(args[1])
       if (url.includes('/jobs')) {
@@ -1197,10 +1202,28 @@ describe('startup-failure-patrol.mjs main() — merged-fork-unvalidated-count', 
         if (!(runId in jobsById)) throw new Error('gh: no such run')
         return `${jobsById[runId]}\n`
       }
+      if (url.includes('/commits/') && url.includes('/pulls')) {
+        const sha = url.split('/commits/')[1]?.split('/pulls')[0] || ''
+        const rows = pullsBySha[sha] || []
+        return `${rows.map((r) => [r.number, r.head_sha, r.merged_at ?? ''].join('\t')).join('\n')}\n`
+      }
+      if (url.includes('/pulls?head=')) {
+        const head = decodeURIComponent(url.split('/pulls?head=')[1]?.split('&')[0] || '')
+        const rows = pullsByHead[head] || []
+        return `${rows.map((r) => [r.number, r.head_sha, r.merged_at ?? ''].join('\t')).join('\n')}\n`
+      }
       const page = [
         `# window_total ${runs.length}`,
         `# page_runs ${runs.length}`,
-        ...runs.map((r) => [r.id, r.head_branch || '', r.html_url || ''].join('\t')),
+        ...runs.map((r) =>
+          [
+            r.id,
+            r.head_branch || '',
+            r.head_repo || 'kubestellar/console-kb',
+            r.head_sha || '',
+            r.html_url || '',
+          ].join('\t'),
+        ),
         '',
       ].join('\n')
       return page
@@ -1212,11 +1235,16 @@ describe('startup-failure-patrol.mjs main() — merged-fork-unvalidated-count', 
     // failing PR run with jobs (discarded)
     mockTwoStageGh(
       [
-        { id: '48713608112', head_branch: 'fix/patrol-policy-cutoff' },
-        { id: '48713608180', head_branch: 'fix/patrol-policy-cutoff' },
-        { id: '48370402988', head_branch: 'scanner/fix-4123-coverage-ceiling' },
+        { id: '48713608112', head_branch: 'fix/patrol-policy-cutoff', head_repo: 'ChinesePrince07/console-kb', head_sha: '2dea48b418e0b99e693feaa94ac9d279036a085d' },
+        { id: '48713608180', head_branch: 'fix/patrol-policy-cutoff', head_repo: 'ChinesePrince07/console-kb', head_sha: '2dea48b418e0b99e693feaa94ac9d279036a085d' },
+        { id: '48370402988', head_branch: 'scanner/fix-4123-coverage-ceiling', head_repo: 'kubestellar/console-kb', head_sha: '6041192c' },
       ],
       { '48713608112': 0, '48713608180': 0, '48370402988': 1 },
+      {
+        '2dea48b418e0b99e693feaa94ac9d279036a085d': [
+          { number: '4161', head_sha: '2dea48b418e0b99e693feaa94ac9d279036a085d', merged_at: '2026-12-11T13:12:39Z' },
+        ],
+      },
     )
     const cap = capturedStdout()
     const { main } = await loadModule()
@@ -1225,6 +1253,90 @@ describe('startup-failure-patrol.mjs main() — merged-fork-unvalidated-count', 
     expect(code).toBe(0)
     expect(exitSpy).not.toHaveBeenCalled()
     expect(cap.text()).toBe('run_count=2\nstatus=detected\n')
+  })
+
+  // The head comparison (issue #4213, the docs #7953 false-positive
+  // class): only a zero-job run at the PR's FINAL head counts, and
+  // only when the PR merged. These run the real main() seam with the
+  // PR-resolution stages mocked by URL, the same mockTwoStageGh the
+  // detected-window case uses.
+  it('does not count a zero-job run at a superseded head (the approved-mid-flight shape)', async () => {
+    // PR #4212's pre-approval head 35d0d883: the PR's current head is
+    // 9e8b2e0f7 (the post-approval push that ran green), so the
+    // zero-job records at the superseded head are the false positive
+    mockTwoStageGh(
+      [{ id: '49137140982', head_branch: 'scanner/fix-4210', head_repo: 'kubestellar/console-kb', head_sha: '35d0d883572cf7c619faee23307e4b05fd75d441' }],
+      { '49137140982': 0 },
+      {
+        '35d0d883572cf7c619faee23307e4b05fd75d441': [
+          { number: '4212', head_sha: '9e8b2e0f7e5c106cebb718ee64baa7d0721087ad', merged_at: '2026-12-13T17:13:41Z' },
+        ],
+      },
+    )
+    const cap = capturedStdout()
+    const { main } = await loadModule()
+    const code = main('merged-fork-unvalidated-count', { ...BASE_ENV }, cap.stdout)
+
+    expect(code).toBe(0)
+    expect(cap.text()).toBe('run_count=0\nstatus=clean\n')
+  })
+
+  it('does not count a zero-job run whose PR closed unmerged (content never landed)', async () => {
+    mockTwoStageGh(
+      [{ id: '49053300011', head_branch: 'guide/some-branch', head_repo: 'kubestellar/console-kb', head_sha: '77480ecc00000000000000000000000000000000' }],
+      { '49053300011': 0 },
+      {
+        '77480ecc00000000000000000000000000000000': [
+          { number: '7935', head_sha: '77480ecc00000000000000000000000000000000', merged_at: '' },
+        ],
+      },
+    )
+    const cap = capturedStdout()
+    const { main } = await loadModule()
+    const code = main('merged-fork-unvalidated-count', { ...BASE_ENV }, cap.stdout)
+
+    expect(code).toBe(0)
+    expect(cap.text()).toBe('run_count=0\nstatus=clean\n')
+  })
+
+  it('resolves a fork head through the pulls-by-head recovery when the association query answers empty', async () => {
+    // the fork blind spot (docs #7954): commits/<sha>/pulls returns
+    // an empty array for fork-PR head commits, so the recovery query
+    // keyed on owner:branch resolves the PR instead
+    mockTwoStageGh(
+      [{ id: '48713608112', head_branch: 'fix/patrol-policy-cutoff', head_repo: 'ChinesePrince07/console-kb', head_sha: '2dea48b418e0b99e693feaa94ac9d279036a085d' }],
+      { '48713608112': 0 },
+      {},
+      {
+        'ChinesePrince07/console-kb:fix/patrol-policy-cutoff': [
+          { number: '4161', head_sha: '2dea48b418e0b99e693feaa94ac9d279036a085d', merged_at: '2026-12-11T13:12:39Z' },
+        ],
+      },
+    )
+    const cap = capturedStdout()
+    const { main } = await loadModule()
+    const code = main('merged-fork-unvalidated-count', { ...BASE_ENV }, cap.stdout)
+
+    expect(code).toBe(0)
+    expect(cap.text()).toBe('run_count=1\nstatus=detected\n')
+    // the recovery query ran, keyed on the fork-qualified head ref
+    const urls = execFileSyncMock.mock.calls.map((c) => String(c[1] || c[1]))
+    expect(
+      urls.some((u) => u.includes('/pulls?head=ChinesePrince07%2Fconsole-kb%3Afix%2Fpatrol-policy-cutoff&state=all')),
+    ).toBe(true)
+  })
+
+  it('still counts a zero-job run whose PR resolution answers nothing (a dead lookup never reads as excluded)', async () => {
+    mockTwoStageGh(
+      [{ id: '48713608112', head_branch: 'fix/patrol-policy-cutoff', head_repo: 'ChinesePrince07/console-kb', head_sha: '2dea48b418e0b99e693feaa94ac9d279036a085d' }],
+      { '48713608112': 0 },
+    )
+    const cap = capturedStdout()
+    const { main } = await loadModule()
+    const code = main('merged-fork-unvalidated-count', { ...BASE_ENV }, cap.stdout)
+
+    expect(code).toBe(0)
+    expect(cap.text()).toBe('run_count=1\nstatus=detected\n')
   })
 
   it('prints run_count=0, status=clean and returns 0 on a clean window, empty or all-with-jobs', async () => {

@@ -770,21 +770,33 @@ docs, console-marketplace and homebrew-tap carried five more the same
 week, and docs' issue
 [#7929](https://github.com/kubestellar/docs/issues/7929) is the
 canonical write-up. **The tested script half has landed** (this
-repository's port of docs' #7929 landed shape):
-`scripts/startup-failure-patrol.mjs` gained the
-`merged-fork-unvalidated-count` mode - a two-stage query (the
+repository's port of docs' #7929 landed shape, with the #4213 head
+comparison): `scripts/startup-failure-patrol.mjs` gained the
+`merged-fork-unvalidated-count` mode - a staged query (the
 candidates page `status=failure&event=pull_request&created=<since>..*`
 over `UNVALIDATED_WINDOW_HOURS`, default 26h, then one
-`repos/<repo>/actions/runs/<id>/jobs` total_count per candidate) that
+`repos/<repo>/actions/runs/<id>/jobs` total_count per candidate, then,
+for each zero-job run, the PR resolution that compares the run's head
+to the PR's current head: `commits/<sha>/pulls` first, the
+`pulls?head=<owner>:<branch>&state=all` fork recovery when that
+answers empty, the fork-PR blind spot docs' ci-maintainer lane
+verified live on docs#7954) that
 prints `run_count=<N>` plus the status vocabulary line `clean` /
 `detected` / `query_error`; exit 0 whether the count is zero or
 non-zero, since a non-zero count is the detected state and the alarm
 branch belongs to the caller; exit 1 on a failed or unparsable query
-at either stage, a capped candidate walk, or a malformed window, so a
+at any stage, a capped candidate walk, or a malformed window, so a
 dead query can never read as a clean window - with the pure helpers
 in `scripts/lib/startup-failure-patrol.mjs` and coverage in
 `scripts/__tests__/startup-failure-patrol.test.mjs` and the
 in-process `scripts/__tests__/startup-failure-patrol-main.test.mjs`.
+The head comparison is the docs #7953 false-positive fix (#4213):
+only a zero-job run at the PR's FINAL head counts - a run at a
+superseded head (the pre-approval pushes of a fork PR approved
+mid-flight, whose merged content ran green at its final head) and a
+run whose PR closed unmerged (content never landed) do not count,
+while a dead or empty PR resolution still counts, so an unresolved
+lookup never reads as an exclusion.
 No workflow step invokes `merged-fork-unvalidated-count` yet: the
 workflow half is Prevention spec 14 of the incident-response runbook
 (a `Check for merged-without-validation runs` step in

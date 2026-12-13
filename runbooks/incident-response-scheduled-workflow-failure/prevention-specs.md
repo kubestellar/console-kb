@@ -1532,9 +1532,14 @@ REPOSITORY=kubestellar/console-kb node scripts/startup-failure-patrol.mjs stuck-
 Not yet landed. The tested script half exists on `master`: the
 `merged-fork-unvalidated-count` mode of
 `scripts/startup-failure-patrol.mjs` (the port of docs' #7929, the
-same class docs wired as its alert-canary third leg), with the pure
+same class docs wired as its alert-canary third leg, with the #4213
+head comparison - the docs #7953 false-positive fix - landed
+2026-12-13), with the pure
 helpers `buildUnvalidatedCandidatesUrl` /
-`buildRunJobsCountUrl` / `UNVALIDATED_CANDIDATES_JQ` /
+`buildRunJobsCountUrl` / `buildCommitPullsUrl` /
+`buildPullsByHeadUrl` / `classifyUnvalidatedCandidate` /
+`UNVALIDATED_CANDIDATES_JQ` / `UNVALIDATED_PULL_ASSOCIATION_JQ` /
+`UNVALIDATED_PULLS_BY_HEAD_JQ` /
 `unvalidatedStatus` / `DEFAULT_UNVALIDATED_WINDOW_HOURS` in
 `scripts/lib/startup-failure-patrol.mjs`, pinned by
 `scripts/__tests__/startup-failure-patrol.test.mjs` (spawn),
@@ -1578,13 +1583,17 @@ same shape the stuck step carries:
         # reads still-queued, and a workflow_run arm can never observe
         # a run that never started. The count comes from the
         # regression-tested merged-fork-unvalidated-count mode of
-        # scripts/startup-failure-patrol.mjs: a two-stage query (the
+        # scripts/startup-failure-patrol.mjs: a staged query (the
         # status=failure&event=pull_request candidates page over the
-        # window, then one jobs total_count per candidate), and the
+        # window, one jobs total_count per candidate, then the #4213
+        # head comparison per zero-job run - the PR resolution that
+        # excludes superseded pre-approval heads and closed-unmerged
+        # PRs, so the count names final-head zero-job runs only), and
+        # the
         # exit contract mirrors the stuck step - 0 on a successful
         # query whether the count is zero or non-zero (the alarm
         # branch belongs to this step), 1 on a failed or unparsable
-        # query at either stage, which under set -euo pipefail reds
+        # query at any stage, which under set -euo pipefail reds
         # the patrol job instead of reading as a clean window. The
         # run block captures the mode's whole two-line output in one
         # pass (a second invocation would re-query the Actions API)
@@ -1637,7 +1646,7 @@ same shape the stuck step carries:
           # the default workflow-failure label, the same label the
           # else-branch below creates.
           EXISTING="$(node scripts/workflow-failure-notify.mjs select-tracker)"
-          BODY="A fork PR merged while its workflows were never approved: ${COUNT} pull_request run(s) in the window concluded \`failure\` with zero jobs (created at push, flipped at merge, never ran). The merged content landed unvalidated. Re-run the validation the merge skipped (checkout the merge commit, run the suite) and fix forward if it broke something. See runbooks/incident-response-scheduled-workflow-failure/detection-and-response.md, 'A merge no check ever ran for'. Patrol run: ${PATROL_RUN_URL}."
+          BODY="A fork PR merged while its workflows were never approved: ${COUNT} pull_request run(s) in the window concluded \`failure\` with zero jobs at the PR's final head (created at push, flipped at merge, never ran; superseded pre-approval heads and closed-unmerged PRs are excluded by the mode's head comparison). The merged content landed unvalidated. Re-run the validation the merge skipped (checkout the merge commit, run the suite) and fix forward if it broke something. See runbooks/incident-response-scheduled-workflow-failure/detection-and-response.md, 'A merge no check ever ran for'. Patrol run: ${PATROL_RUN_URL}."
           if [ -n "$EXISTING" ]; then
             echo "unvalidated_action=comment" >> "$GITHUB_OUTPUT"
             gh issue comment "$EXISTING" --repo "$REPOSITORY" --body "$BODY"
