@@ -112,9 +112,11 @@ of Detection below remains useful as defense-in-depth.
 
 ### Related gap (now fixed): `Mission Content Validation` false-green on `runbooks/**`-only PRs
 
-A fourth instance of the same false-green class affected
-`Mission Content Validation` (`.github/workflows/mission-content-validation.yml`).
-Its `on.pull_request.paths` trigger includes `runbooks/**/*.json`,
+A fourth instance of the same false-green class affects
+`Mission Content Validation` (`.github/workflows/mission-content-validation.yml`) —
+historical wording retained; the gap is now closed (see the **Fixed**
+paragraph below). Its `on.pull_request.paths` trigger includes
+`runbooks/**/*.json`,
 `runbooks/**/*.yaml`, and `runbooks/**/*.yml`, but its single "Validate
 mission content" step (PR [#3658](https://github.com/kubestellar/console-kb/pull/3658)
 consolidated the former separate quality/content steps into one) never
