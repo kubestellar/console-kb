@@ -95,7 +95,10 @@ export function buildVitestArgs(reportPath = REPORT_PATH, env = process.env) {
   return args;
 }
 
-function runVitest() {
+// Exported for unit testing (issue #4224): the spawn itself is mocked
+// in the in-process main() suite, so this runs the real argv assembly
+// without launching a vitest child.
+export function runVitest() {
   const result = spawnSync(
     process.execPath,
     buildVitestArgs(),
@@ -258,7 +261,13 @@ function pickThresholdNumbers(thresholds) {
   return picked;
 }
 
-async function main() {
+// Exported for unit testing (issue #4224): the #4149/#4138 enforcement
+// wiring (the per-file breach fold and the exit polarity) runs after
+// vitest exits, so no in-run suite can observe it against the real run;
+// the in-process suite drives it with a mocked spawnSync and scratch
+// report/coverage fixtures. The argv guard below still gates the CLI
+// invocation, so exporting changes no behavior.
+export async function main() {
   const exitCode = runVitest();
   const report = readReport();
 
