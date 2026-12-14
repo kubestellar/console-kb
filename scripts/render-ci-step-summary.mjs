@@ -150,6 +150,23 @@ export const KNOWN_EVENTS = {
     ],
     result: s => ((s.errors ?? 0) > 0 ? '❌ fail' : '✅ pass'),
   },
+  'mission-safety-catalog-scan-summary': {
+    // Emitted by scripts/mission-safety-catalog-scan.mjs (the catalog-wide
+    // coherence check for these same rules; see the drift suite
+    // scripts/__tests__/mission-safety-catalog-scan.test.mjs).
+    fields: [
+      ['filesScanned', 'Files scanned'],
+      ['findings', 'Findings'],
+      ['baseline', 'Baseline'],
+      ['durationMs', 'Duration (ms)'],
+    ],
+    result: s =>
+      s.status === 'regression'
+        ? '❌ regression'
+        : s.status === 'ratchet-down'
+          ? '⬇️ ratchet-down'
+          : '✅ pass',
+  },
   'mission-content-validation-summary': {
     fields: [
       ['filesValidated', 'Files validated'],
