@@ -838,13 +838,13 @@ emitting (the same rules the stuck legs carry). The unvalidated arm's
 action rides the record beside its measurements too (issue #4234,
 the #4197 stuck-action class one window later): the workflow step
 already writes `unvalidated_action` outputs on its three non-error
-exit paths, but the summary step binds no `UNVALIDATED_ACTION`, so
-until that one env binding lands through a workflows-capable lane
-every record carries the honest `unvalidated_action: "unknown"` -
-the literal `unknown`, never `none` the measured did-nothing word -
-held to that state in both directions by the
-`SUMMARY_STEP_BINDS_UNVALIDATED_ACTION` recorded-state pin in the
-same wiring suite. The by-hand backstop
+exit paths, and the summary step binds `UNVALIDATED_ACTION` to them
+(the #4234 workflow half, landed from Prevention spec 14's update),
+so every record carries the measured action - the literal `unknown`,
+never `none` the measured did-nothing word, when the step was
+skipped or wrote nothing - held to that state in both directions by
+the `SUMMARY_STEP_BINDS_UNVALIDATED_ACTION` recorded-state pin in
+the same wiring suite. The by-hand backstop
 works from any checkout between patrol runs:
 `REPOSITORY=kubestellar/console-kb node
 scripts/startup-failure-patrol.mjs merged-fork-unvalidated-count`.

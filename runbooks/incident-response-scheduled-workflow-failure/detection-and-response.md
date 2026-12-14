@@ -377,16 +377,17 @@ One further class sits outside that alert's reach:
   wiring - never `none`, the same absent-measurement polarity the
   measurement legs carry. The script half is landed (the record leg,
   the vocabulary validation, the `Unvalidated arm action` summary
-  row); the workflow half is one env binding in the summary step
-  (`UNVALIDATED_ACTION:
+  row); the workflow half is landed too (the #4234 env binding in
+  the summary step: `UNVALIDATED_ACTION:
   ${{ steps.unvalidated.outputs.unvalidated_action || 'unknown' }}`,
-  specced in Prevention spec 14's update for a workflows-capable
-  lane - the step's three `unvalidated_action` writes already
-  landed with the step itself), and the
+  applied from Prevention spec 14's update - the step's three
+  `unvalidated_action` writes already landed with the step itself),
+  and the
   `SUMMARY_STEP_BINDS_UNVALIDATED_ACTION` recorded-state pin in
   `scripts/__tests__/merged-fork-unvalidated-wiring-doc-drift.test.mjs`
   holds both halves to the same change (the #25697 convention).
-  Until it lands, every record carries
+  Since it landed, every record carries the measured action - and a
+  skipped or silent step still carries
   `unvalidated_action: "unknown"` - the honest unmeasured word,
   never a false `none`. The by-hand
   backstop still works between patrol runs:

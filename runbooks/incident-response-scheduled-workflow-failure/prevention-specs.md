@@ -1704,18 +1704,18 @@ Notes for the applier:
   `UNVALIDATED_RUN_COUNT: ${{ steps.unvalidated.outputs.count || 'unknown' }}`.
 - The unvalidated arm's ACTION has its own record leg (issue #4234,
   the #4197 stuck-action shape one window later): the step above
-  already writes `unvalidated_action` to `$GITHUB_OUTPUT` on each of
-  its three non-error exit paths (`none` on the measured-clean
-  branch, `comment`/`issue` on the alarm branch's two filings, each
-  before the exit it follows), but the summary step binds nothing
-  from it, so a run whose unvalidated arm filed its tracker records
-  `action: "none"` - a filing reads as an idle run in the one
-  grep-able line. The script half is landed (the record leg with the
+  writes `unvalidated_action` to `$GITHUB_OUTPUT` on each of its
+  three non-error exit paths (`none` on the measured-clean branch,
+  `comment`/`issue` on the alarm branch's two filings, each before
+  the exit it follows), and the summary step binds it in its `env:`
+  map beside the two measurement bindings, so a run whose
+  unvalidated arm filed its tracker records the filing - not an
+  idle `action: "none"`. Both halves are landed (the script half:
+  the record leg with the
   closed vocabulary `none|issue|comment|cancel_clean|unknown`, the
   vocabulary-validated env `UNVALIDATED_ACTION`, and the
-  `Unvalidated arm action` summary row); the workflow half is ONE
-  edit, in the summary step's `env:` map beside the two
-  measurement bindings:
+  `Unvalidated arm action` summary row; the workflow half applied
+  from this spec's YAML by a workflows-capable lane):
 
 ```yaml
           # the unvalidated arm's action leg (#4234's workflow half,
