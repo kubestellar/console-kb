@@ -751,6 +751,32 @@ export const STUCK_ACTION_VOCABULARY = ['none', 'issue', 'comment', 'cancel_clea
 export const UNVALIDATED_ACTION_VOCABULARY = ['none', 'issue', 'comment', 'cancel_clean', 'unknown']
 
 /**
+ * The closed vocabulary of the record's run-wide `action` leg (issue
+ * #4238, the burst arm's filings - the tap sibling's #1028 class,
+ * wired here): what the burst arm did about the window it measured.
+ * One member wider than the arm vocabularies because the burst arm
+ * has its own resolution half: `clean_window` is the clean-window
+ * step's all-clear comment (the tracker's close condition, the
+ * `clean-window-body` mode), and `skipped` names the
+ * alarm-steps-skipped-after-a-dead-list-query state the mode's
+ * contract has documented since spec 8 - a word inherited from the
+ * tap sibling's vocabulary, whose #855 wiring writes it on the
+ * dead-query arm; this repository's workflow writes nothing there
+ * (the binding's `|| 'unknown'` arm carries the record), so the word
+ * stays reserved for a wiring that ever adopts the tap shape. The
+ * other words carry the same polarity the arm legs carry: `none` is
+ * a MEASURED clean window that had no open tracker to resolve (the
+ * clean-window step's else branch), never an absent measurement
+ * (that is `unknown`), and `issue`/`comment` name the burst steps'
+ * two filings. Kept as a constant beside the arm vocabularies so the
+ * CLI's validation and the tests' vocabulary assertions cannot drift
+ * apart - this is the one leg the workflow already binds
+ * (`PATROL_ACTION` in the summary step's env map), so its guard is
+ * the whole fix, not half of one (issue #4238).
+ */
+export const PATROL_ACTION_VOCABULARY = ['none', 'issue', 'comment', 'clean_window', 'skipped', 'unknown']
+
+/**
  * The `patrol-summary` mode's structured outcome record: the bounded
  * field set the CLI emits via `lib/logger.mjs`'s `summary()` and the
  * step-summary table renders. `run_count` stays a string so the

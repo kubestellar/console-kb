@@ -254,4 +254,81 @@ describe('startup-failure-patrol clean-window/summary doc drift guards', () => {
     expect(renderer).toContain("'startup-failure-patrol-summary'")
     expect(slo).toContain('registered in')
   })
+
+  // ── the run-wide action leg's wiring, pinned wired (issue #4238,
+  // the tap #1028 class - the one action leg the workflow binds
+  // through env.PATROL_ACTION rather than a step output): the leg is
+  // live, so these pins hold it live in both directions. A workflow
+  // edit that drops the summary step's binding, or drops one of the
+  // four $GITHUB_ENV writes that set it (comment/issue on the burst
+  // steps, clean_window/none on the clean-window step), silently
+  // reverts every record's run-wide action to "unknown" - the exact
+  // dead hand-off the tap sibling filed as its #1028 - and these
+  // pins fail before the record half can be blamed for it.
+  it('the summary step binds PATROL_ACTION from the workflow env', () => {
+    const PATROL_ACTION_BOUND = true
+    const wf = readFileSync(
+      join(WORKFLOWS_DIR, 'startup-failure-patrol.yml'),
+      'utf8',
+    )
+    const steps = wf.split(/^ {6}- /m).slice(1)
+    const summaryStep = steps.find((s) => /Write patrol outcome record/.test(s.split('\n')[0]))
+    expect(summaryStep, 'the patrol workflow has a summary step').toBeDefined()
+    const envHeader = /\n {8}env:\n/.exec(summaryStep)
+    let binds = false
+    if (envHeader !== null) {
+      const envLines = summaryStep.slice(envHeader.index + envHeader[0].length).split('\n')
+      for (const line of envLines) {
+        if (line.trim() === '') continue
+        const indent = line.length - line.trimStart().length
+        if (indent <= 8) break
+        if (/^ {10}PATROL_ACTION:/.test(line)) { binds = true; break }
+      }
+    }
+    expect(binds).toBe(
+      PATROL_ACTION_BOUND,
+      binds
+        ? 'the summary step binds PATROL_ACTION but PATROL_ACTION_BOUND is false; flip the constant in the same change (issue #4238)'
+        : 'the summary step no longer binds PATROL_ACTION (issue #4238): every record\'s run-wide action silently reads unknown - restore the env line or flip PATROL_ACTION_BOUND in the same change',
+    )
+  })
+
+  it('the burst arm writes PATROL_ACTION on every non-error exit path', () => {
+    // The four writes the binding reads: comment/issue from the burst
+    // steps (each after its gh call), clean_window/none from the
+    // clean-window resolution step's two branches. The dead-query arm
+    // writes nothing by design - the binding's `|| 'unknown'` arm
+    // carries the record there, which is why `unknown` (not `skipped`)
+    // is the word every dead-query record carries in this repository
+    // (the tap sibling's #855 shape writes `skipped`; this suite pins
+    // this repository's shape, and the vocabulary guard's coherence
+    // rule accepts both).
+    const wf = readFileSync(
+      join(WORKFLOWS_DIR, 'startup-failure-patrol.yml'),
+      'utf8',
+    )
+    const writes = [...wf.matchAll(/^ {10,}echo "PATROL_ACTION=([a-z_]+)" >> "\$GITHUB_ENV"$/gm)].map((m) => m[1])
+    for (const word of ['comment', 'issue', 'clean_window', 'none']) {
+      expect(writes, `expected a PATROL_ACTION=${word} write, got: ${JSON.stringify(writes)}`).toContain(word)
+    }
+  })
+
+  it('the script guards the leg the wiring feeds (the vocabulary and coherence the record depends on)', () => {
+    // The script half of issue #4238: the vocabulary guard and the
+    // status/action coherence checks the wired binding depends on -
+    // a dropped guard would let a future workflow edit (a renamed
+    // action word, a crossed binding) emit a record nothing can
+    // interpret, with no failing step. The vocabulary constant is
+    // pinned from the lib beside its arm siblings, and the CLI's
+    // guard and coherence diagnostics are pinned by name.
+    const lib = readFileSync(
+      join(REPO_ROOT, 'scripts', 'lib', 'startup-failure-patrol.mjs'),
+      'utf8',
+    )
+    expect(lib).toContain("export const PATROL_ACTION_VOCABULARY = ['none', 'issue', 'comment', 'clean_window', 'skipped', 'unknown']")
+    expect(script).toContain("invalid PATROL_ACTION '${patrolAction}'")
+    expect(script).toContain("PATROL_ACTION '${patrolAction}' does not match PATROL_STATUS 'pass'")
+    expect(script).toContain("PATROL_ACTION '${patrolAction}' does not match PATROL_STATUS 'burst'")
+    expect(script).toContain("PATROL_ACTION '${patrolAction}' does not match PATROL_STATUS 'query_error'")
+  })
 })

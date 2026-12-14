@@ -1132,6 +1132,106 @@ describe('startup-failure-patrol.mjs main() — patrol-summary', () => {
     expect(errText).toContain("invalid UNVALIDATED_ACTION 'filed' (expected none|issue|comment|cancel_clean|unknown)")
   })
 
+  // ── the run-wide action leg's guards, in-process (issue #4238, the
+  // tap #1028 class wired here - the one leg the workflow already
+  // binds; the spawn suite holds the same contracts through a real
+  // child process - these are the lines the per-file coverage floor
+  // measures) ─────────────────────────────────────────────────────
+  it('exits 1 on an invalid PATROL_ACTION before any emission', async () => {
+    const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => undefined)
+    const { main } = await loadModule()
+    main(
+      'patrol-summary',
+      {
+        ...BASE_ENV,
+        PATROL_STATUS: 'pass',
+        RUN_COUNT: '0',
+        PATROL_ACTION: 'coment',
+      },
+      capturedStdout().stdout,
+    )
+
+    expect(exitSpy).toHaveBeenCalledWith(1)
+    const errText = stderrSpy.mock.calls.map(([chunk]) => String(chunk)).join('')
+    expect(errText).toContain(
+      "invalid PATROL_ACTION 'coment' (expected none|issue|comment|clean_window|skipped|unknown)",
+    )
+  })
+
+  it('exits 1 on a burst window carrying the measured did-nothing none (the invisible-filing shape)', async () => {
+    const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => undefined)
+    const { main } = await loadModule()
+    main(
+      'patrol-summary',
+      {
+        ...BASE_ENV,
+        PATROL_STATUS: 'burst',
+        RUN_COUNT: '81',
+        PATROL_ACTION: 'none',
+      },
+      capturedStdout().stdout,
+    )
+
+    expect(exitSpy).toHaveBeenCalledWith(1)
+    const errText = stderrSpy.mock.calls.map(([chunk]) => String(chunk)).join('')
+    expect(errText).toContain(
+      "PATROL_ACTION 'none' does not match PATROL_STATUS 'burst' (expected issue|comment|unknown)",
+    )
+  })
+
+  it('carries a coherent burst/issue record at info level, exit 0', async () => {
+    const cap = capturedStdout()
+    const { main } = await loadModule()
+    const code = main(
+      'patrol-summary',
+      {
+        ...BASE_ENV,
+        PATROL_STATUS: 'burst',
+        RUN_COUNT: '81',
+        PATROL_ACTION: 'issue',
+      },
+      cap.stdout,
+    )
+
+    expect(code).toBe(0)
+    const stdoutCalls = process.stdout.write.mock.calls.map(([chunk]) => String(chunk))
+    const recordLine = stdoutCalls.find((l) => l.includes('startup-failure-patrol-summary'))
+    const record = JSON.parse(recordLine)
+    expect(record).toMatchObject({
+      status: 'burst',
+      run_count: '81',
+      action: 'issue',
+      level: 'info',
+    })
+  })
+
+  it('an unbound PATROL_ACTION on a burst window keeps emitting at the unknown default', async () => {
+    // The one-sided rule: a caller that binds no PATROL_ACTION is
+    // unmeasured, not wrong - the coherence guards must not refuse
+    // the absent binding (the same polarity the stuck and
+    // unvalidated coherence checks carry).
+    const cap = capturedStdout()
+    const { main } = await loadModule()
+    const code = main(
+      'patrol-summary',
+      {
+        ...BASE_ENV,
+        PATROL_STATUS: 'burst',
+        RUN_COUNT: '81',
+      },
+      cap.stdout,
+    )
+
+    expect(code).toBe(0)
+    const stdoutCalls = process.stdout.write.mock.calls.map(([chunk]) => String(chunk))
+    const recordLine = stdoutCalls.find((l) => l.includes('startup-failure-patrol-summary'))
+    const record = JSON.parse(recordLine)
+    expect(record).toMatchObject({
+      status: 'burst',
+      action: 'unknown',
+    })
+  })
+
   it('exits 1 on a fractional UNVALIDATED_RUN_COUNT under a detected status', async () => {
     // countZeroJobRuns only ever emits digit-only counts, so a bound
     // 1.5 is a broken capture; the diagnostic itself says "a

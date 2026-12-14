@@ -266,6 +266,35 @@ One further class sits outside that alert's reach:
   the wiring to the record shape in both directions (the #25697
   convention).
 
+  The run-wide `action` leg (the burst arm's own filings, issue
+  #4238) is the leg the same record carries for THIS class's burst
+  window, and it is the one leg the workflow binds through
+  `env.PATROL_ACTION` rather than a step output: the burst steps
+  write `comment`/`issue` to `$GITHUB_ENV` as they file, the
+  clean-window resolution step writes `clean_window` (an open
+  tracker got its all-clear) or `none` (nothing to resolve), and the
+  summary step binds `PATROL_ACTION` from the environment with an
+  `|| 'unknown'` arm that carries a dead-query run (the burst steps
+  are gated behind the list step's success, so no action word can
+  exist there - `unknown`, never `skipped`, is this repository's
+  dead-query word; the tap sibling's wiring writes `skipped` on that
+  arm, and the mode's vocabulary keeps both words for that reason).
+  The leg is guarded like every other leg (issue #4238): a bound
+  value outside the closed vocabulary
+  `none|issue|comment|clean_window|skipped|unknown` fails the step
+  instead of emitting a record nothing can interpret, and the
+  status/action pair must be one the workflow's own step gating can
+  produce - a `pass` window only reaches arms that cannot have filed
+  (`none`/`clean_window`), a `burst` window always reaches a filing
+  arm (`issue`/`comment`, never the measured did-nothing `none` -
+  the invisible-filing shape), and a `query_error` window reached no
+  burst step at all. A by-hand run that binds no `PATROL_ACTION`
+  keeps every status and records `unknown` - the one-sided rule the
+  arm coherence checks carry. The wiring pins in
+  `scripts/__tests__/startup-failure-patrol-doc-drift.test.mjs` hold
+  the binding, the four writes and the guards in place in both
+  directions.
+
   The wiring-state drift pins in
   `scripts/__tests__/stuck-queued-wiring-doc-drift.test.mjs` hold this
   section and the `docs/slo.md` entry to the wired state in both
