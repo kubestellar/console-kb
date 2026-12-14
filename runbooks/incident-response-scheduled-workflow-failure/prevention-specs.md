@@ -712,14 +712,17 @@ Operational notes:
 
 ### Spec 8: `startup-failure-patrol.yml` clean-window and patrol-summary steps (the patrol's two silent modes)
 
-Not yet landed. The tested script half exists on `master`:
-`scripts/startup-failure-patrol.mjs`'s `clean-window-body` and
-`patrol-summary` modes (`scripts/lib/startup-failure-patrol.mjs`'s
-`renderCleanWindowBody` / `patrolStatus` / `buildPatrolSummaryRecord`,
-pinned by `scripts/__tests__/startup-failure-patrol.test.mjs` and the
-doc-drift suite `scripts/__tests__/startup-failure-patrol-doc-drift.test.mjs`).
-No executed line of any workflow invokes either mode yet, so the two
-gaps the modes close remain live in the wired workflow:
+**Landed 2026-12-08** (PR #4096, commit `c62ec606`): both steps below
+run on every patrol run - the "Comment clean window on open tracker"
+step and the "Write patrol outcome record" step in
+`.github/workflows/startup-failure-patrol.yml` - so the two gaps this
+spec closed are no longer live. The banner below records why the spec
+existed; the YAML blocks are kept as the record of what runs, the same
+shape spec 9 keeps. (The banner itself drifted stale for six days
+after the landing - PR #4096 flipped the Scope table row and
+`docs/slo.md` but missed this section's own opening sentence - which
+is why the drift pin now holds this banner to the wiring state in both
+directions; issue #4223.) The two gaps the steps close were:
 
 1. **On a clean window the patrol goes silent.** Every post-list step
    of `startup-failure-patrol.yml` is gated on
@@ -738,11 +741,12 @@ gaps the modes close remain live in the wired workflow:
    place a silently skipped or failing patrol would otherwise leave
    nothing grep-able behind.
 
-This spec is the durable in-repo home for the two workflow steps
+This spec was the durable in-repo home for the two workflow steps
 (#4065's convention: the exact YAML lives in the runbook, not only in
-a PR body or a closed issue).
+a PR body or a closed issue); the steps it carried landed, and the
+YAML below is the applied record.
 
-Two edits to `.github/workflows/startup-failure-patrol.yml`. First,
+The two edits that landed in `.github/workflows/startup-failure-patrol.yml`. First,
 the clean-window resolution step, placed after the "Open new issue"
 step (the last `run_count != '0'` step), reusing the same dedup search
 the check step uses so a clean window finds the open tracker before
