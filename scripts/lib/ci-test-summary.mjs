@@ -353,7 +353,7 @@ export const CLI_ENTRY_FLOORS = {
   'check-burst-tracker-closes.mjs': 95.8, // measured 97.80 (CI + local)
   'check-exec-sites-ledger.mjs': 93.55, // measured 95.55 (CI + local)
   'check-issue-labels.mjs': 83, // measured 86.78 CI / 85.00 local
-  'ci-test-summary.mjs': 72.66, // measured 76.00 CI / 74.66 local
+  'ci-test-summary.mjs': 95.4, // measured 97.40 (CI + local; issue #4224's in-process main() suite lifted it from 74.02)
   'enrich-install-missions.mjs': 94.85, // measured 96.85 (CI + local)
   'fetch-cncf-landscape.mjs': 70.82, // measured 72.82 (CI + local)
   'fuzz-json-fixtures.mjs': 94.66, // measured 96.66 (CI + local)
