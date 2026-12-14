@@ -48,6 +48,8 @@ const RUNBOOK_DIR = join(
   'incident-response-scheduled-workflow-failure',
 )
 const SCRIPT = join(REPO_ROOT, 'scripts', 'check-burst-tracker-closes.mjs')
+const LIB = join(REPO_ROOT, 'scripts', 'lib', 'burst-tracker-close-audit.mjs')
+const SLO = join(REPO_ROOT, 'docs', 'slo.md')
 
 const SPEC_HEADING =
   '### Spec 9: `startup-failure-patrol.yml` close-audit step (from #4106)'
@@ -140,5 +142,44 @@ describe('burst-tracker close-audit doc drift guards', () => {
       const specSlice = runbook.slice(runbook.indexOf(SPEC_HEADING))
       expect(specSlice.slice(0, 600)).not.toContain('Not yet landed')
     }
+  })
+
+  it('carries the committed settled-violation baseline and the breach legs (issue #4229)', () => {
+    // The #1365-port pins, code direction: the constant lives in the
+    // lib the record builder lives in, the CLI resolves it (with the
+    // env override named), and the record carries both legs. What a
+    // regression here would hide: the six standing #4095 violations
+    // are immutable war debt, and without the baseline/breach split
+    // a NEW collateral close - the one event the audit exists to
+    // catch - reads the same level, status and exit code as the
+    // steady state.
+    const lib = readFileSync(LIB, 'utf8')
+    expect(lib).toContain('AUDIT_BASELINE_VIOLATIONS_DEFAULT = 6')
+    expect(lib).toContain('export function resolveAuditBaseline')
+    expect(lib).toContain("'baseline', 'Settled-violation baseline'")
+    expect(lib).toContain("'breach', 'New violations (breach)'")
+    expect(script).toContain('resolveAuditBaseline')
+    // The breach carries the error level; the settled census keeps
+    // warn (nothing reading the record today changes meaning).
+    expect(lib).toContain("breach > 0\n          ? 'error'")
+    expect(script).toContain('AUDIT_BASELINE_VIOLATIONS')
+  })
+
+  it('documents the three readings of the breach leg in the runbook and the SLO record (issue #4229)', () => {
+    // The #1365-port pins, docs direction: the how-to-read paragraph
+    // in the audited-close section and the SLO record's breach-leg
+    // sentence must both exist while the legs do - a responder
+    // reading the patrol's records needs the reading rule in the
+    // same runbook the close contract lives in.
+    expect(runbook).toContain('settled debt versus a fresh')
+    expect(runbook).toContain('`AUDIT_BASELINE_VIOLATIONS`, default `6`')
+    expect(runbook).toContain('"baseline":6,"breach":0')
+    expect(runbook).toContain('any `breach > 0`) is a NEW')
+    expect(runbook).toContain('lower\n  `AUDIT_BASELINE_VIOLATIONS` in the same change')
+    expect(runbook).toContain('a malformed value is refused')
+    const slo = readFileSync(SLO, 'utf8')
+    expect(slo).toContain('breach leg (issue #4229')
+    expect(slo).toContain('"violations":6,"baseline":6,"breach":0')
+    expect(slo).toContain('"breach":1` at the error level')
   })
 })

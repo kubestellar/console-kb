@@ -439,7 +439,16 @@ had no human-close arm, so it reported that close as a standing
 false VIOLATION on every patrol run until the classifier learned
 the closer-actor read (the human-close arm, landed 2026-12-11 in
 #4158: the audit now reads the close event's own actor, and a
-`User` close is its own evidence). The durable
+`User` close is its own evidence). The six real violations #4158
+deliberately left standing - every bot close on #4095 from the
+ten-close war - are settled debt, not fresh signal, so the audit's
+summary record now reports them against a committed baseline with a
+breach leg (issue #4229, the badge-ratchet shape): the steady state
+reads `"violations":6,"baseline":6,"breach":0` at the warn level,
+and a NEW collateral close - the one event the audit exists to
+catch - reads `"breach":1` at the error level instead of the
+indistinguishable `violations: 7` the bare count reported. The
+durable
 window facts are unchanged: zero in-class `startup_failure` runs
 in this repository since 2026-12-09T13:39:36Z.
 

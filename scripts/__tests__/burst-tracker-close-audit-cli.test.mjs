@@ -143,12 +143,17 @@ describe('check-burst-tracker-closes.mjs CLI (stubbed gh)', () => {
       expect(out).toContain('#4095 closed 2026-12-08T20:21:38Z: VIOLATION')
       expect(out).toContain('#4090 closed 2026-12-09T09:00:00Z: OK')
       // The walk asked for page 2 (the short page stopped it there).
-      // The structured record lands on stdout after the verdict lines.
+      // The structured record lands on stdout after the verdict lines,
+      // with the baseline/breach legs the #4229 port added (one
+      // violation under the committed six: breach 0, the warn shape).
       expect(out).toContain('"event":"burst-tracker-close-audit-summary"')
       expect(out).toContain('"status":"violations"')
       expect(out).toContain('"trackers":2')
       expect(out).toContain('"closes":2')
       expect(out).toContain('"violations":1')
+      expect(out).toContain('"baseline":6')
+      expect(out).toContain('"breach":0')
+      expect(out).toContain('"level":"warn"')
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
@@ -170,6 +175,137 @@ describe('check-burst-tracker-closes.mjs CLI (stubbed gh)', () => {
       writeGhStub(dir, [['state=closed&per_page=100&page=1', fullPage]])
       const code = runCliExit(['--audit', 'kubestellar/console-kb'], { GH: join(dir, 'gh') })
       expect(code).toBe(1)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('reads the live census at its committed baseline: the steady state, breach 0, warn level (#4229)', () => {
+    // The exact shape every patrol run reports over the recorded war
+    // debt: two trackers (#4143 owner-closed OK, #4095 finally
+    // closed), seven closes judged, six violations - all on #4095,
+    // all immutable. At the committed baseline of six the record
+    // reads warn/breach 0, distinguishable at one read from a fresh
+    // breach.
+    const dir = mkdtempSync(join(tmpdir(), 'burst-audit-census-'))
+    try {
+      const trackers = [
+        { number: 4143, title: BURST_TITLE, state: 'closed', closed_at: '2026-12-10T14:34:56Z' },
+        { number: 4095, title: BURST_TITLE, state: 'closed', closed_at: '2026-12-09T17:03:22Z' },
+      ]
+      // #4095's six recorded closes: the ten-close war's bot closes,
+      // every one without an all-clear (reopened each time until the
+      // tenth stood).
+      const warCloseEvents = [
+        '2026-12-08T14:07:19Z',
+        '2026-12-08T20:21:38Z',
+        '2026-12-08T22:38:39Z',
+        '2026-12-08T23:48:13Z',
+        '2026-12-09T00:06:43Z',
+        '2026-12-09T17:03:22Z',
+      ].map(at => ({ event: 'closed', created_at: at, actor: { type: 'Bot' } }))
+      const ownerCloseEvents = [
+        { event: 'closed', created_at: '2026-12-10T14:34:56Z', actor: { type: 'User' } },
+      ]
+      writeGhStub(dir, [
+        ['state=closed&per_page=100&page=1', trackers],
+        ['state=open&per_page=100&page=1', []],
+        ['issues/4143/comments', VIOLATION_COMMENTS],
+        ['issues/4095/comments', VIOLATION_COMMENTS],
+        ['issues/4143/events', ownerCloseEvents],
+        ['issues/4095/events', warCloseEvents],
+      ])
+      const out = runCli(['--audit', 'kubestellar/console-kb'], { GH: join(dir, 'gh') })
+      expect(out).toContain('"level":"warn"')
+      expect(out).toContain('"status":"violations"')
+      expect(out).toContain('"trackers":2')
+      expect(out).toContain('"closes":7')
+      expect(out).toContain('"violations":6')
+      expect(out).toContain('"baseline":6')
+      expect(out).toContain('"breach":0')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('reads a fresh breach: a seventh bot close beyond the settled six carries the error level (#4229)', () => {
+    // Red-first against the pristine CLI: the same census plus one
+    // more bot close reads level warn - byte-identical to the steady
+    // state except the bare count, the exact indistinguishable shape
+    // the port exists to fix. With the breach leg, the same census
+    // reads error/breach 1.
+    const dir = mkdtempSync(join(tmpdir(), 'burst-audit-breach-'))
+    try {
+      const trackers = [
+        { number: 4095, title: BURST_TITLE, state: 'closed', closed_at: '2026-12-09T17:03:22Z' },
+      ]
+      const sevenBotCloses = [
+        '2026-12-08T14:07:19Z',
+        '2026-12-08T20:21:38Z',
+        '2026-12-08T22:38:39Z',
+        '2026-12-08T23:48:13Z',
+        '2026-12-09T00:06:43Z',
+        '2026-12-09T17:03:22Z',
+        '2026-12-14T09:00:00Z',
+      ].map(at => ({ event: 'closed', created_at: at, actor: { type: 'Bot' } }))
+      writeGhStub(dir, [
+        ['state=closed&per_page=100&page=1', trackers],
+        ['state=open&per_page=100&page=1', []],
+        ['issues/4095/comments', VIOLATION_COMMENTS],
+        ['issues/4095/events', sevenBotCloses],
+      ])
+      const out = runCli(['--audit', 'kubestellar/console-kb'], { GH: join(dir, 'gh') })
+      expect(out).toContain('"level":"error"')
+      expect(out).toContain('"violations":7')
+      expect(out).toContain('"baseline":6')
+      expect(out).toContain('"breach":1')
+      // The verdict lines stay complete: the seventh close prints its
+      // own line like the settled six.
+      expect(out).toContain('#4095 closed 2026-12-14T09:00:00Z: VIOLATION')
+      // Exit 0 unchanged: a fresh breach is the detected state, not
+      // a gate regression (the tap's #897 ruling the port keeps).
+      expect(runCliExit(['--audit', 'kubestellar/console-kb'], { GH: join(dir, 'gh') })).toBe(0)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('exits 1 on a malformed AUDIT_BASELINE_VIOLATIONS, verdict lines still printed (#4229)', () => {
+    // A broken comparison must not read as an at-baseline pass: the
+    // refusal records the query_error shape and exits 1, after the
+    // verdict lines so the recorded facts stay complete.
+    const dir = mkdtempSync(join(tmpdir(), 'burst-audit-malformed-'))
+    try {
+      const tracker = [
+        { number: 4095, title: BURST_TITLE, state: 'closed', closed_at: '2026-12-09T17:03:22Z' },
+      ]
+      writeGhStub(dir, [
+        ['state=closed&per_page=100&page=1', tracker],
+        ['state=open&per_page=100&page=1', []],
+        ['issues/4095/comments', VIOLATION_COMMENTS],
+        ['issues/4095/events', NO_EVENTS],
+      ])
+      let stderrText = ''
+      let stdoutText = ''
+      try {
+        execFileSync(process.execPath, [CLI, '--audit', 'kubestellar/console-kb'], {
+          encoding: 'utf8',
+          env: { ...process.env, GH: join(dir, 'gh'), AUDIT_BASELINE_VIOLATIONS: 'six' },
+          stdio: ['ignore', 'pipe', 'pipe'],
+        })
+      } catch (err) {
+        stdoutText = err.stdout?.toString() || ''
+        stderrText = err.stderr?.toString() || ''
+      }
+      expect(stderrText).toContain('AUDIT_BASELINE_VIOLATIONS must be a non-negative integer')
+      expect(stdoutText).toContain('#4095 closed 2026-12-09T17:03:22Z: VIOLATION')
+      expect(stdoutText).toContain('"status":"query_error"')
+      expect(
+        runCliExit(['--audit', 'kubestellar/console-kb'], {
+          GH: join(dir, 'gh'),
+          AUDIT_BASELINE_VIOLATIONS: 'six',
+        }),
+      ).toBe(1)
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

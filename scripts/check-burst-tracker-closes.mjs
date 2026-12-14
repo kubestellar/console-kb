@@ -31,9 +31,16 @@
  *     tracker matches either listing. Historical violations are
  *     reported and exit 0 (recorded facts, not gate regressions -
  *     the tap's ruling, kept identical); only a failed query exits 1,
- *     so a dead query can never read as a clean audit. Emits the
- *     `burst-tracker-close-audit-summary` structured record plus the
- *     $GITHUB_STEP_SUMMARY table on every path.
+ *     so a dead query can never read as a clean audit. The record's
+ *     breach leg (the console-marketplace #1365 port, that
+ *     repository's #1334 badge-ratchet shape) separates the settled
+ *     war debt (the committed AUDIT_BASELINE_VIOLATIONS census of
+ *     close-event violations whose all-clear can never arrive) from
+ *     a NEW uncontracted close - the one event the mode exists to
+ *     catch - so a fresh breach reads error-level with breach > 0
+ *     while the settled census stays warn-level with breach 0.
+ *     Emits the `burst-tracker-close-audit-summary` structured
+ *     record plus the $GITHUB_STEP_SUMMARY table on every path.
  *   node scripts/check-burst-tracker-closes.mjs --selftest
  *     Prints the pure classification verdicts for a built-in fixture
  *     timeline (no network), so the contract is checkable in one
@@ -44,10 +51,15 @@
  *                     --audit argument names the repository)
  * Optional:
  *   GH              - override the gh binary (used by tests)
+ *   AUDIT_BASELINE_VIOLATIONS - override the committed
+ *                     settled-violation census for a by-hand
+ *                     re-audit; a malformed value is refused
+ *                     (exit 1), never read as an at-baseline pass
  *
  * Exit status: 0 on a successful audit (clean or with historical
  * violations), 1 on a failed query (a dead query must never read as a
- * clean audit), 2 on a usage error (no mode given).
+ * clean audit) or a malformed AUDIT_BASELINE_VIOLATIONS, 2 on a
+ * usage error (no mode given).
  *
  * Stdout-only structured output: no exporter, metrics backend, or
  * off-box data flow is added. The query uses `gh api` with the same
@@ -73,6 +85,7 @@ import {
   selectBurstTrackers,
   buildAuditSummaryRecord,
   auditStatus,
+  resolveAuditBaseline,
   AUDIT_SUMMARY_ROWS,
   LISTING_PAGE_CAP,
   LISTING_PAGE_SIZE,
@@ -339,17 +352,17 @@ export function runCli({
     return 2
   }
 
-  let verdicts
-  let trackersAudited
-  try {
-    const auditResult = audit(ghBin, repository)
-    verdicts = auditResult.verdicts
-    trackersAudited = auditResult.trackers
-  } catch (err) {
-    // A dead query must fail the audit, never read as a clean one.
-    // The record is emitted first (level error, status query_error,
-    // counts unknown-shaped) so the failure stays grep-able, then the
-    // exit status carries it.
+  /**
+   * Emits the refusal record (level error, status query_error, counts
+   * unknown-shaped, the table's query_error rows) and returns exit 1.
+   *
+   * Shared by both refusal paths so their records cannot drift apart:
+   * a dead query and a malformed baseline are the same refusal shape
+   * - a broken audit must never read as a clean or at-baseline one -
+   * and the record is emitted before the exit so the failure stays
+   * grep-able on every refusal path (#4023).
+   */
+  const refuse = message => {
     logger.summary('burst-tracker-close-audit-summary', {
       level: 'error',
       status: 'query_error',
@@ -365,8 +378,19 @@ export function runCli({
       ]),
       { env, appendFile },
     )
-    stderr.write(`burst-tracker close audit: query failed: ${err.message}\n`)
+    stderr.write(`burst-tracker close audit: ${message}\n`)
     return 1
+  }
+
+  let verdicts
+  let trackersAudited
+  try {
+    const auditResult = audit(ghBin, repository)
+    verdicts = auditResult.verdicts
+    trackersAudited = auditResult.trackers
+  } catch (err) {
+    // A dead query must fail the audit, never read as a clean one.
+    return refuse(`query failed: ${err.message}`)
   }
 
   if (verdicts.length === 0) {
@@ -381,6 +405,21 @@ export function runCli({
     )
   }
 
+  // The settled-violation baseline (the console-marketplace #1365
+  // port): resolved AFTER the verdict loop so the verdict lines above
+  // print even when the baseline is malformed - the recorded facts
+  // stay complete - but before the summary record, because a broken
+  // comparison must not read as an at-baseline pass (exit 1, the
+  // malformed-POLICY_CUTOFF refusal shape). A fresh breach (breach >
+  // 0) carries the error level; the settled census keeps the warn
+  // shape (the record builder holds the split).
+  let auditBaseline
+  try {
+    auditBaseline = resolveAuditBaseline(env)
+  } catch (err) {
+    return refuse(err.message)
+  }
+
   // Structured record + step-summary table on every path (#4023): a
   // clean run leaves "0 trackers" in the summary, so "the audit ran"
   // is distinguishable from "the audit never ran". The event name
@@ -392,6 +431,7 @@ export function runCli({
     trackers: trackersAudited,
     closes: verdicts.length,
     violations,
+    baseline: auditBaseline,
   })
   logger.summary('burst-tracker-close-audit-summary', {
     level: record.level,
@@ -399,6 +439,7 @@ export function runCli({
     trackers: record.trackers,
     closes: record.closes,
     violations: record.violations,
+    ...(record.baseline !== undefined ? { baseline: record.baseline, breach: record.breach } : {}),
   })
   appendStepSummaryTable(
     'Burst Tracker Close Audit',

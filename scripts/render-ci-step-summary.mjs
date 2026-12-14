@@ -276,11 +276,16 @@ export const KNOWN_EVENTS = {
     fields: AUDIT_SUMMARY_ROWS,
     // `violations` is the audit detecting historical collateral closes
     // of the burst tracker - recorded facts reported at warn level,
-    // not an audit failure (the exit code stays 0); `query_error` is
-    // the audit's own query failing and must never read as a clean
-    // `pass` audit.
+    // not an audit failure (the exit code stays 0); `breach` beyond
+    // the committed baseline (issue #4229, the #1365 port) is a NEW
+    // uncontracted close, the one event the audit exists to catch, and
+    // reads the error-level result the record's own level carries; the
+    // settled census keeps the warn result nothing reading this table
+    // today depends on; `query_error` is the audit's own query failing
+    // and must never read as a clean `pass` audit.
     result: s =>
       (s.status === 'query_error' ? '❌ query_error'
+        : Number(s.breach) > 0 ? '❌ breach'
         : s.status === 'violations' ? '⚠️ violations'
         : '✅ pass'),
   },
