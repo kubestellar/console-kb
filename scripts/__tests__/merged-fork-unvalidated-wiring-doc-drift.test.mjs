@@ -216,20 +216,19 @@ describe('merged-fork-unvalidated-count wiring doc drift', () => {
 
   // The unvalidated arm's ACTION leg (issue #4234, the #4197
   // stuck-action convention one window later): the workflow step
-  // already writes `unvalidated_action` to $GITHUB_OUTPUT on each of
-  // its three non-error exit paths (none/comment/issue, landed with
-  // #4217), but the summary step binds no UNVALIDATED_ACTION, so
-  // every record today carries the honest unknown while a filing
-  // reads as an idle run. The script half is landed here (the record
-  // leg, the vocabulary, the validation); the workflow half - one
-  // env binding in the summary step - is specced in Prevention spec
-  // 14's update for a workflows-capable lane. These two pins hold
-  // both halves to the same change (the #25697 recorded-broken-state
-  // convention the stuck suite's action pins follow): the constant
-  // flips to true in the same change that lands the binding, and
-  // fails in both directions until then.
+  // writes `unvalidated_action` to $GITHUB_OUTPUT on each of its
+  // three non-error exit paths (none/comment/issue, landed with
+  // #4217), and the summary step binds UNVALIDATED_ACTION to it (the
+  // #4234 workflow half, landed from Prevention spec 14's update),
+  // so a filing reads as the filing it is in the one grep-able line.
+  // The script half landed first (the record leg, the vocabulary,
+  // the validation). These two pins hold both halves to the same
+  // change (the #25697 recorded-broken-state convention the stuck
+  // suite's action pins follow): the constant stays true in the same
+  // change that lands the binding, and fails in both directions - a
+  // landing without the flip, or a flip without the binding.
   it('records whether the summary step binds UNVALIDATED_ACTION, matching the workflow state', () => {
-    const SUMMARY_STEP_BINDS_UNVALIDATED_ACTION = false
+    const SUMMARY_STEP_BINDS_UNVALIDATED_ACTION = true
     const wf = readFileSync(join(WORKFLOWS_DIR, 'startup-failure-patrol.yml'), 'utf8')
     // walk the workflow's steps the way the engine does: split on the
     // step bullet at 6-space indent
@@ -251,7 +250,7 @@ describe('merged-fork-unvalidated-count wiring doc drift', () => {
       SUMMARY_STEP_BINDS_UNVALIDATED_ACTION,
       binds
         ? 'the summary step binds UNVALIDATED_ACTION but SUMMARY_STEP_BINDS_UNVALIDATED_ACTION is false; flip the constant in the same change (issue #4234)'
-        : 'the summary step does not yet bind UNVALIDATED_ACTION (the unvalidated-action record PR left the workflow half to a workflows-capable lane): when that lane lands the env line, it must flip SUMMARY_STEP_BINDS_UNVALIDATED_ACTION to true in the same change (issue #4234)',
+        : 'the summary step dropped its UNVALIDATED_ACTION binding (#4234 landed it): restore the env line or flip SUMMARY_STEP_BINDS_UNVALIDATED_ACTION to false in the same change (issue #4234)',
     )
   })
 
