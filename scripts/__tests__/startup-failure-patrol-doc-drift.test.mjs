@@ -200,6 +200,48 @@ describe('startup-failure-patrol clean-window/summary doc drift guards', () => {
     }
   })
 
+  it('the spec 8 banner in prevention-specs.md matches the wiring state (both directions)', () => {
+    // Issue #4223: PR #4096 flipped the Scope table row and the
+    // slo.md paragraph when the two steps landed, but missed the
+    // spec's own opening banner in prevention-specs.md, which read
+    // "Not yet landed" for six days while the steps ran on every
+    // patrol run. Neither suite read the banner: this suite's flip
+    // assertions slice detection-and-response.md and slo.md, and
+    // workflow-half-tracker-drift's umbrella skips a section whose
+    // banner says Landed (the stale banner kept the section out of
+    // the skip, but its per-half arm only asserts the mode string).
+    // This pin reads the banner itself, in both directions:
+    const prevention = readFileSync(
+      join(RUNBOOK_DIR, 'prevention-specs.md'),
+      'utf8',
+    )
+    const heading =
+      "### Spec 8: `startup-failure-patrol.yml` clean-window and patrol-summary steps (the patrol's two silent modes)"
+    const start = prevention.indexOf(heading)
+    if (start === -1) {
+      throw new Error(
+        'spec 8 heading missing from prevention-specs.md; update this test when the section moves',
+      )
+    }
+    // The banner region: the heading plus the first 400 characters
+    // that follow it. The opening banner paragraph is what must match
+    // the wiring state; the numbered gap list and the YAML blocks
+    // that follow carry history, not status, so the slice stops well
+    // before them (both the stale "Not yet landed" wording and the
+    // landed note sit inside the first 400 characters).
+    const banner = prevention.slice(start, start + 400)
+    if (!cleanWindowWired && !summaryWired) {
+      // Unwired again (steps removed): the banner must say so.
+      expect(banner).toContain('Not yet landed')
+    } else {
+      // Wired: the banner must not claim the modes are uninvoked.
+      expect(banner).not.toContain('Not yet landed')
+      expect(banner).not.toContain(
+        'No executed line of any workflow invokes either mode yet',
+      )
+    }
+  })
+
   it('the summary event stays registered in the renderer the record feeds', () => {
     // The registry-drift suite (render-ci-step-summary-registry-drift)
     // already fails on an unregistered emitter; this pins the pairing
