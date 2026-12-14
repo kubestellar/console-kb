@@ -991,6 +991,109 @@ describe('startup-failure-patrol.mjs main() — patrol-summary', () => {
       "UNVALIDATED_RUN_COUNT '12' does not match UNVALIDATED_STATUS 'clean' (expected 0)",
     )
   })
+
+  it('exits 1 on an unknown UNVALIDATED_STATUS riding a numeric UNVALIDATED_RUN_COUNT', async () => {
+    // The one pair the mode itself can never produce (a successful
+    // unvalidated query prints status=clean|detected, a dead query
+    // exits before any output), so its only source is a broken
+    // binding - the same fail-fast class the stuck arm's twin test
+    // holds on its own leg. Only the fallback pair unknown/unknown
+    // reads as the absent measurement.
+    const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => undefined)
+    const { main } = await loadModule()
+    main(
+      'patrol-summary',
+      {
+        ...BASE_ENV,
+        PATROL_STATUS: 'pass',
+        RUN_COUNT: '0',
+        UNVALIDATED_STATUS: 'unknown',
+        UNVALIDATED_RUN_COUNT: '3',
+      },
+      capturedStdout().stdout,
+    )
+
+    expect(exitSpy).toHaveBeenCalledWith(1)
+    const errText = stderrSpy.mock.calls.map(([chunk]) => String(chunk)).join('')
+    expect(errText).toContain("UNVALIDATED_RUN_COUNT '3' does not match UNVALIDATED_STATUS 'unknown' (expected unknown)")
+    // nothing was emitted: a partial record is worse than none
+    const stdoutCalls = process.stdout.write.mock.calls.map(([chunk]) => String(chunk))
+    expect(stdoutCalls.join('')).not.toContain('PATROL_SUMMARY:')
+  })
+
+  it('exits 1 on a numeric UNVALIDATED_RUN_COUNT with no UNVALIDATED_STATUS bound', async () => {
+    // The same broken binding through the absent arm: half-bound
+    // legs are not a measurement either.
+    const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => undefined)
+    const { main } = await loadModule()
+    main(
+      'patrol-summary',
+      {
+        ...BASE_ENV,
+        PATROL_STATUS: 'pass',
+        RUN_COUNT: '0',
+        UNVALIDATED_RUN_COUNT: '3',
+      },
+      capturedStdout().stdout,
+    )
+
+    expect(exitSpy).toHaveBeenCalledWith(1)
+    const errText = stderrSpy.mock.calls.map(([chunk]) => String(chunk)).join('')
+    expect(errText).toContain("UNVALIDATED_RUN_COUNT '3' does not match UNVALIDATED_STATUS 'unknown' (expected unknown)")
+  })
+
+  it('records the unknown/unknown unvalidated fallback pair as the absent measurement', async () => {
+    // The workflow binding's own fallback arms (`|| 'unknown'` on
+    // both legs when the unvalidated step was skipped or died before
+    // publishing) must read exactly like leaving both unbound.
+    const cap = capturedStdout()
+    const { main } = await loadModule()
+    const code = main(
+      'patrol-summary',
+      {
+        ...BASE_ENV,
+        PATROL_STATUS: 'pass',
+        RUN_COUNT: '0',
+        UNVALIDATED_STATUS: 'unknown',
+        UNVALIDATED_RUN_COUNT: 'unknown',
+      },
+      cap.stdout,
+    )
+    expect(code).toBe(0)
+    const stdoutCalls = process.stdout.write.mock.calls.map(([chunk]) => String(chunk))
+    const recordLine = [...stdoutCalls].reverse().find((l) => l.includes('startup-failure-patrol-summary'))
+    expect(JSON.parse(recordLine)).toMatchObject({
+      unvalidated_status: 'unknown',
+      unvalidated_run_count: 'unknown',
+      level: 'info',
+    })
+  })
+
+  it('exits 1 on a fractional UNVALIDATED_RUN_COUNT under a detected status', async () => {
+    // countZeroJobRuns only ever emits digit-only counts, so a bound
+    // 1.5 is a broken capture; the diagnostic itself says "a
+    // positive integer" and the guard must mean it (the stuck arm's
+    // twin test holds the same digit-only rule on its own leg).
+    const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => undefined)
+    const { main } = await loadModule()
+    main(
+      'patrol-summary',
+      {
+        ...BASE_ENV,
+        PATROL_STATUS: 'pass',
+        RUN_COUNT: '0',
+        UNVALIDATED_STATUS: 'detected',
+        UNVALIDATED_RUN_COUNT: '1.5',
+      },
+      capturedStdout().stdout,
+    )
+
+    expect(exitSpy).toHaveBeenCalledWith(1)
+    const errText = stderrSpy.mock.calls.map(([chunk]) => String(chunk)).join('')
+    expect(errText).toContain(
+      "UNVALIDATED_RUN_COUNT '1.5' does not match UNVALIDATED_STATUS 'detected' (expected a positive integer)",
+    )
+  })
 })
 
 describe('startup-failure-patrol.mjs main() — unknown mode', () => {

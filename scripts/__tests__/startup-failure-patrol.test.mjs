@@ -904,6 +904,100 @@ describe('CLI patrol-summary', () => {
     expect(result.stdout || '').not.toContain('startup-failure-patrol-summary')
   })
 
+  // ── the unvalidated arm's count cross-check (the #4224 twin of the
+  // stuck arm's unknown-pair and fractional arms above): the
+  // merged-without-validation step publishes both legs to
+  // $GITHUB_OUTPUT before its alarm branch, so the only source of a
+  // mixed unknown/numeric pair or a fractional count is a broken env
+  // binding - the same class the fail-fast rule exists for. The
+  // unvalidated arm skipped both checks the stuck arm carries (its
+  // guard ran only when the status was NOT the literal unknown, and
+  // it delegated the count check to runCountStatus, which accepts
+  // any positive finite number), so both pairs below emitted a
+  // record and exited 0 before this suite's arms landed.
+  it('an unknown UNVALIDATED_STATUS riding a numeric UNVALIDATED_RUN_COUNT is rejected', () => {
+    // The one pair the mode itself can never produce: a successful
+    // unvalidated query prints status=clean|detected, a dead query
+    // exits before any output. unknown/3 is a broken binding, not a
+    // measurement, and must fail fast like every other disagreeing
+    // pair - the same silent-pass class the stuck arm's twin (above)
+    // closes on its own leg.
+    const result = spawnSync(process.execPath, [CLI, 'patrol-summary'], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        REPOSITORY: 'kubestellar/console-kb',
+        PATROL_STATUS: 'pass',
+        RUN_COUNT: '0',
+        UNVALIDATED_STATUS: 'unknown',
+        UNVALIDATED_RUN_COUNT: '3',
+      },
+    })
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain("UNVALIDATED_RUN_COUNT '3' does not match UNVALIDATED_STATUS 'unknown' (expected unknown)")
+    // fail-fast before any emission
+    expect(result.stdout || '').not.toContain('startup-failure-patrol-summary')
+  })
+
+  it('a numeric UNVALIDATED_RUN_COUNT with no UNVALIDATED_STATUS bound is rejected', () => {
+    // The same broken binding through the absent arm: only the
+    // fallback pair unknown/unknown (or no bindings at all) reads as
+    // an unmeasured window, never a half-measured one.
+    const result = spawnSync(process.execPath, [CLI, 'patrol-summary'], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        REPOSITORY: 'kubestellar/console-kb',
+        PATROL_STATUS: 'pass',
+        RUN_COUNT: '0',
+        UNVALIDATED_RUN_COUNT: '3',
+      },
+    })
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain("UNVALIDATED_RUN_COUNT '3' does not match UNVALIDATED_STATUS 'unknown' (expected unknown)")
+    expect(result.stdout || '').not.toContain('startup-failure-patrol-summary')
+  })
+
+  it('an unknown UNVALIDATED_STATUS with the unknown UNVALIDATED_RUN_COUNT still records the absent measurement', () => {
+    // The workflow binding's own fallback pair (`steps.unvalidated.
+    // outputs.status || 'unknown'` / `... || 'unknown'` when the
+    // unvalidated step was skipped or died before publishing): the
+    // same absent measurement as leaving both unbound, never an
+    // error, never clean.
+    const out = run(['patrol-summary'], {
+      REPOSITORY: 'kubestellar/console-kb',
+      PATROL_STATUS: 'pass',
+      RUN_COUNT: '0',
+      UNVALIDATED_STATUS: 'unknown',
+      UNVALIDATED_RUN_COUNT: 'unknown',
+    })
+    expect(out).toContain('"unvalidated_status":"unknown"')
+    expect(out).toContain('"unvalidated_run_count":"unknown"')
+  })
+
+  it('a fractional UNVALIDATED_RUN_COUNT is rejected under a detected status', () => {
+    // countZeroJobRuns only ever emits digit-only counts, so a bound
+    // 1.5 is a broken capture; the diagnostic itself says "a
+    // positive integer" and the unvalidated arm's guard must mean
+    // it, the same digit-only shape the stuck arm's twin demands
+    // (runCountStatus accepts any positive finite number, so the
+    // delegation let 1.5 through as detected).
+    const result = spawnSync(process.execPath, [CLI, 'patrol-summary'], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        REPOSITORY: 'kubestellar/console-kb',
+        PATROL_STATUS: 'pass',
+        RUN_COUNT: '0',
+        UNVALIDATED_STATUS: 'detected',
+        UNVALIDATED_RUN_COUNT: '1.5',
+      },
+    })
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain("UNVALIDATED_RUN_COUNT '1.5' does not match UNVALIDATED_STATUS 'detected' (expected a positive integer)")
+    expect(result.stdout || '').not.toContain('startup-failure-patrol-summary')
+  })
+
   it('exits 1 on a stuck query_error AFTER emitting the record', () => {
     // The summary step runs if: always(), so it is the step that can
     // wash the stuck step's own red out; the exit must not let it.
