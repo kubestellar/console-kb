@@ -339,13 +339,27 @@ One further class sits outside that alert's reach:
   belongs to the caller), and exits 1 on a failed or unparsable query
   at any stage, a capped candidate walk, or a malformed
   `UNVALIDATED_WINDOW_HOURS` so a dead query can never read as a
-  clean window. The head comparison is the docs #7953 false-positive
-  fix (issue #4213): a zero-job run at a **superseded** head (the
-  pre-approval pushes of a fork PR approved mid-flight, whose merged
-  content ran green at its final head) and a run whose PR **closed
-  unmerged** (content never landed) do not count, while a dead or
-  empty PR resolution still counts - an unresolved lookup never
-  reads as an exclusion. The
+  clean window - with one carve-out (issue #4220): a dead or
+  unparsable **jobs** query on a run the head comparison already
+  excludes defers to the classification and continues with a stderr
+  warning naming the run and its verdict, because the run cannot
+  count whatever its jobs endpoint would say and the dead endpoint
+  protects nothing there. Measured live: GitHub 502'd one run
+  record's jobs endpoint (`actions/runs/49137140962/jobs`, a Fuzzing
+  run at PR #4212's superseded head) for 40+ minutes while the run
+  record itself, its PR resolution endpoints and its siblings' jobs
+  endpoints all answered; without the carve-out that one corrupt
+  record would have reddened the first wired patrol window. The
+  carve-out is one-sided by construction: a dead jobs query on a
+  final-head run, an unresolved resolution, or a malformed head sha
+  keeps the exit-1 contract, so a dead query on a run that could
+  change the count never reads as clean. The head comparison is the
+  docs #7953 false-positive fix (issue #4213): a zero-job run at a
+  **superseded** head (the pre-approval pushes of a fork PR approved
+  mid-flight, whose merged content ran green at its final head) and
+  a run whose PR **closed unmerged** (content never landed) do not
+  count, while a dead or empty PR resolution still counts - an
+  unresolved lookup never reads as an exclusion. The
   `merged-fork-unvalidated-count` mode is invoked by the patrol
   workflow's `Check for merged-without-validation runs` step in
   `startup-failure-patrol.yml` (Prevention spec 14, landed), and the

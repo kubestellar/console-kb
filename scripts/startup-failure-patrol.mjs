@@ -515,10 +515,23 @@ function resolveCandidatePulls({ ghBin, repository, run }) {
  * total_count projection), then, for each zero-job run, the PR
  * resolution the head comparison needs (issue #4213): the candidate
  * page is bounded by the window's failure count, and a healthy
- * window's candidates are few. A dead or unparsable jobs query on
- * ANY candidate exits 1: one corrupt row must never silently
- * undercount the class (a partial count reads as a smaller
- * detection; a zero read as clean).
+ * window's candidates are few.
+ *
+ * A dead or unparsable jobs query on a candidate that could change
+ * the count exits 1: one corrupt row must never silently undercount
+ * the class (a partial count reads as a smaller detection; a zero
+ * read as clean). A dead jobs query on a candidate the head
+ * comparison already EXCLUDES (issue #4220) defers to the
+ * classification instead: the run at a superseded head or a
+ * closed-unmerged PR cannot count whatever its jobs endpoint would
+ * say, so a dead endpoint there protects nothing - it only converts
+ * a GitHub-side data defect (measured live: one run record whose
+ * jobs endpoint answered 502 for 40+ minutes while its siblings,
+ * its own run record and its PR resolution endpoints all answered)
+ * into a patrol outage. The dead endpoint still logs a stderr
+ * warning naming the run and its verdict, so the skip is visible in
+ * the job log; the fatal exit stands on every can-count path
+ * (final head, unresolved resolution, malformed head sha).
  *
  * The head comparison (docs #7953's false-positive fix): only a
  * zero-job run at the PR's FINAL head counts. A run at a superseded
@@ -542,6 +555,18 @@ function countZeroJobRuns({ ghBin, repository, candidates, env }) {
   let count = 0
   for (const run of candidates) {
     const url = buildRunJobsCountUrl(repository, run.id)
+    // The classification the dead-jobs deferral needs, computed
+    // lazily: only a dead or unparsable jobs query pays for it, so a
+    // healthy window's query count is unchanged (one jobs query per
+    // candidate, resolution only for zero-job ones).
+    let deferredVerdict = null
+    const classifyRun = () => {
+      if (run.head_sha === '') return 'malformed_head'
+      const pulls = resolveCandidatePulls({ ghBin, repository, run })
+      return pulls === null
+        ? 'unresolved'
+        : classifyUnvalidatedCandidate({ headSha: run.head_sha, associated: pulls })
+    }
     let jobs
     try {
       jobs = fetchActions(ghBin, url, MAX_BUFFER_BYTES, '.total_count').trim()
@@ -549,8 +574,21 @@ function countZeroJobRuns({ ghBin, repository, candidates, env }) {
         throw new Error(`unexpected gh output (expected a count, got ${JSON.stringify(jobs)})`)
       }
     } catch (err) {
+      // Issue #4220: the dead jobs query defers to the head
+      // classification before it is fatal. An excluded verdict
+      // (superseded head, closed-unmerged PR) means the jobs count
+      // cannot change this run's contribution, so the dead endpoint
+      // is a warning, not an outage; every can-count verdict keeps
+      // the exit-1 contract.
+      deferredVerdict = classifyRun()
+      if (deferredVerdict === 'superseded_head' || deferredVerdict === 'closed_unmerged') {
+        process.stderr.write(
+          `startup-failure-patrol.mjs: merged-fork-unvalidated-count: jobs query dead for repo=${repository} run=${run.id} (${err.message}); verdict=${deferredVerdict} excludes the run, continuing\n`,
+        )
+        continue
+      }
       process.stderr.write(
-        `startup-failure-patrol.mjs: merged-fork-unvalidated-count: gh api failed for repo=${repository} run=${run.id} jobs count: ${err.message}\n`,
+        `startup-failure-patrol.mjs: merged-fork-unvalidated-count: gh api failed for repo=${repository} run=${run.id} jobs count: ${err.message} (verdict=${deferredVerdict}, the run could count)\n`,
       )
       process.exit(1)
     }
@@ -561,11 +599,7 @@ function countZeroJobRuns({ ghBin, repository, candidates, env }) {
       count++
       continue
     }
-    const pulls = resolveCandidatePulls({ ghBin, repository, run })
-    const verdict =
-      pulls === null
-        ? 'unresolved'
-        : classifyUnvalidatedCandidate({ headSha: run.head_sha, associated: pulls })
+    const verdict = deferredVerdict ?? classifyRun()
     if (verdict === 'superseded_head' || verdict === 'closed_unmerged') continue
     count++
   }

@@ -2088,6 +2088,105 @@ process.exit(${exitCode})
     )
   })
 
+  // Issue #4220: a dead jobs query defers to the head classification
+  // before it is fatal. The three shapes below pin the deferral: an
+  // excluded verdict (the run cannot count whatever its jobs endpoint
+  // would say, so a dead endpoint is a warning and the patrol
+  // continues), and the guard arm - a dead jobs query on a run that
+  // COULD count keeps the exit-1 contract. Measured live: GitHub
+  // 502'd one run record's jobs endpoint for 40+ minutes while its
+  // siblings, its own run record and its PR resolution endpoints all
+  // answered, and the run sat at a superseded head.
+  it('a dead jobs query on a run at a SUPERSEDED head does not red the mode (issue #4220: the run cannot count, so the dead endpoint is a warning)', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'patrol-unvalidated-deadjobs-superseded-'))
+    try {
+      // The exact live shape: run 49137140962's jobs endpoint answers
+      // 502 forever (the stub exits 3 - no jobs fixture), and its PR
+      // resolution answers PR #4212 at its current head 9e8b2e0f,
+      // superseding the run's head 35d0d883. Today this exits 1 and
+      // would red the first wired patrol window; after the fix it
+      // reads clean with the skip visible on stderr.
+      const gh = makeFakeUnvalidatedGh(
+        dir,
+        [{ id: '49137140962', head_branch: 'scanner/fix-4210', head_repo: 'kubestellar/console-kb', head_sha: '35d0d883572cf7c619faee23307e4b05fd75d441', html_url: 'https://github.com/kubestellar/console-kb/actions/runs/49137140962' }],
+        {},
+        0,
+        {
+          '35d0d883572cf7c619faee23307e4b05fd75d441': [
+            { number: '4212', head_sha: '9e8b2e0f7e5c106cebb718ee64baa7d0721087ad', merged_at: '2026-12-13T17:13:41Z' },
+          ],
+        },
+      )
+      const res = runUnvalidatedCli(gh, { REPOSITORY: 'kubestellar/console-kb' })
+      expect(res.status).toBe(0)
+      expect((res.stdout || '').trim()).toBe('run_count=0\nstatus=clean')
+      // the skip is visible on stderr, naming the run and its verdict
+      expect(res.stderr || '').toMatch(
+        /jobs query dead for repo=kubestellar\/console-kb run=49137140962 .*verdict=superseded_head excludes the run, continuing/,
+      )
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('a dead jobs query on a run whose PR closed UNMERGED does not red the mode (issue #4220: content never landed, the run cannot count)', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'patrol-unvalidated-deadjobs-unmerged-'))
+    try {
+      // same dead-endpoint shape, closed-unmerged verdict: the PR
+      // fixture answers merged_at empty, so whatever the dead jobs
+      // endpoint would say, no content landed unvalidated
+      const gh = makeFakeUnvalidatedGh(
+        dir,
+        [{ id: '49053300011', head_branch: 'guide/some-branch', head_repo: 'kubestellar/console-kb', head_sha: '77480ecc00000000000000000000000000000000', html_url: '' }],
+        {},
+        0,
+        {
+          '77480ecc00000000000000000000000000000000': [
+            { number: '7935', head_sha: '77480ecc00000000000000000000000000000000', merged_at: '' },
+          ],
+        },
+      )
+      const res = runUnvalidatedCli(gh, { REPOSITORY: 'kubestellar/console-kb' })
+      expect(res.status).toBe(0)
+      expect((res.stdout || '').trim()).toBe('run_count=0\nstatus=clean')
+      expect(res.stderr || '').toMatch(
+        /jobs query dead for repo=kubestellar\/console-kb run=49053300011 .*verdict=closed_unmerged excludes the run, continuing/,
+      )
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('a dead jobs query on a FINAL-HEAD run still exits 1 (issue #4220: the guard arm - the run could count, so the dead query must never read as clean)', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'patrol-unvalidated-deadjobs-finalhead-'))
+    try {
+      // the resolution answers the PR at the run's own head, so the
+      // verdict is final_head_zero_jobs - a can-count verdict: the
+      // dead jobs endpoint must keep the exit-1 contract, and the
+      // diagnostic names the verdict so a reader sees why it was
+      // fatal
+      const gh = makeFakeUnvalidatedGh(
+        dir,
+        [{ id: '48713608112', head_branch: 'fix/patrol-policy-cutoff', head_repo: 'ChinesePrince07/console-kb', head_sha: '2dea48b418e0b99e693feaa94ac9d279036a085d', html_url: '' }],
+        {},
+        0,
+        {
+          '2dea48b418e0b99e693feaa94ac9d279036a085d': [
+            { number: '4161', head_sha: '2dea48b418e0b99e693feaa94ac9d279036a085d', merged_at: '2026-12-11T13:12:39Z' },
+          ],
+        },
+      )
+      const res = runUnvalidatedCli(gh, { REPOSITORY: 'kubestellar/console-kb' })
+      expect(res.status).toBe(1)
+      expect(res.stdout || '').not.toMatch(/run_count=/)
+      expect(res.stderr || '').toMatch(
+        /gh api failed for repo=kubestellar\/console-kb run=48713608112 jobs count: .*\(verdict=final_head_zero_jobs, the run could count\)/,
+      )
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it('the unknown-mode message lists merged-fork-unvalidated-count', () => {
     const res = spawnSync(process.execPath, [CLI, 'no-such-mode'], {
       encoding: 'utf8',
