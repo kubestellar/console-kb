@@ -790,7 +790,17 @@ prints `run_count=<N>` plus the status vocabulary line `clean` /
 non-zero, since a non-zero count is the detected state and the alarm
 branch belongs to the caller; exit 1 on a failed or unparsable query
 at any stage, a capped candidate walk, or a malformed window, so a
-dead query can never read as a clean window - with the pure helpers
+dead query can never read as a clean window - with one carve-out
+(issue #4220): a dead or unparsable jobs query on a run the head
+comparison already excludes (a superseded head, a closed-unmerged
+PR) defers to the classification and continues with a stderr
+warning, because such a run cannot count whatever its jobs endpoint
+would say (measured live: GitHub 502'd one run record's jobs
+endpoint for 40+ minutes while every sibling endpoint answered, and
+without the carve-out that single corrupt record would have reddened
+the first wired patrol window); the carve-out is one-sided - a dead
+jobs query on a final-head run or an unresolved resolution keeps the
+exit-1 contract - with the pure helpers
 in `scripts/lib/startup-failure-patrol.mjs` and coverage in
 `scripts/__tests__/startup-failure-patrol.test.mjs` and the
 in-process `scripts/__tests__/startup-failure-patrol-main.test.mjs`.
