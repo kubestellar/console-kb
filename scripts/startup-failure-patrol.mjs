@@ -122,7 +122,23 @@
  *   PATROL_ACTION   - patrol-summary only: what the workflow did
  *                     about the window ("none", "issue", "comment",
  *                     "clean_window", "skipped"); defaults to
- *                     "unknown"
+ *                     "unknown". Validated against
+ *                     PATROL_ACTION_VOCABULARY (a fail-fast
+ *                     vocabulary check, the same contract the arm
+ *                     action legs carry, issue #4238) and held
+ *                     coherent with PATROL_STATUS: a "pass" window
+ *                     requires "none"/"clean_window"/"unknown" (the
+ *                     burst steps are gated on run_count != '0' and
+ *                     never ran), a "burst" window requires a filing
+ *                     action ("issue"/"comment") - never "none", the
+ *                     invisible-filing shape - or the absent
+ *                     "unknown", and a "query_error" window (every
+ *                     burst step gated behind the list step's
+ *                     success) requires the absent "unknown" or the
+ *                     documented dead-query word "skipped". An
+ *                     unknown action keeps every status, the
+ *                     one-sided rule the sibling coherence guards
+ *                     carry
  *   STUCK_STATUS    - patrol-summary only: the "Check for stuck
  *                     queued runs" step's stuck-window verdict
  *                     ("clean", "stuck", or "query_error"). Optional:
@@ -251,7 +267,12 @@
  * fallback pair unknown/unknown reads as the absent measurement, a
  * numeric count under the unknown status exits 1 before any
  * emission, and a detected status requires a digit-only positive
- * integer count.
+ * integer count. The run-wide action leg carries the same fail-fast
+ * rule as the arm action legs (issue #4238): an out-of-vocabulary
+ * PATROL_ACTION or a status/action pair the workflow's own step
+ * gating can never produce (pass with a filing word, burst with the
+ * measured did-nothing none, query_error with any action word)
+ * exits 1 before any emission.
  *
  * Stdout-only structured output: no exporter, metrics backend, or
  * off-box data flow is added. The query uses `gh api` with the
@@ -279,6 +300,7 @@ import {
   PATROL_SUMMARY_ROWS,
   STUCK_ACTION_VOCABULARY,
   UNVALIDATED_ACTION_VOCABULARY,
+  PATROL_ACTION_VOCABULARY,
   hasMorePages,
   pageRunCount,
   stuckQueuedStatus,
@@ -959,11 +981,73 @@ export function main(mode, env = process.env, stdout = process.stdout) {
         )
         process.exit(1)
       }
+      // The run-wide action leg (issue #4238, the burst arm's
+      // filings - the one leg the workflow already binds): the same
+      // fail-fast vocabulary guard the two arm action legs carry, on
+      // the same caller-bug class - a typo in the workflow's env
+      // wiring (a renamed word, a sibling's vocabulary carried over)
+      // exits 1 instead of emitting a record nothing can interpret.
+      // The vocabulary is one member wider than the arm legs' because
+      // the burst arm has its own resolution half: `clean_window`
+      // (the clean-window step's all-clear comment) and `skipped`
+      // (the alarm-steps-skipped-after-a-dead-query state the mode's
+      // contract has documented since spec 8). The leg defaults to
+      // "unknown" like the arm legs - never "none", the measured
+      // did-nothing word - though unlike them the binding is live, so
+      // an unknown here means a by-hand run or a dropped env line.
+      const patrolAction = env.PATROL_ACTION === undefined || env.PATROL_ACTION === '' ? 'unknown' : env.PATROL_ACTION
+      if (!PATROL_ACTION_VOCABULARY.includes(patrolAction)) {
+        process.stderr.write(
+          `startup-failure-patrol.mjs: invalid PATROL_ACTION '${patrolAction}' (expected ${PATROL_ACTION_VOCABULARY.join('|')})\n`,
+        )
+        process.exit(1)
+      }
+      // The run-wide status/action pair coherence (issue #4238, the
+      // same broken-hand-off class the stuck and unvalidated pair
+      // checks reject): a measured PATROL_STATUS pins what the
+      // run-wide action leg may say, because the workflow writes
+      // PATROL_ACTION on the exit path the burst window selected -
+      // the burst steps are gated on run_count != '0', the
+      // clean-window step on run_count == '0', and both sit behind
+      // the list step's success. A pass window only reaches the arms
+      // that cannot have filed (none, or clean_window when an open
+      // tracker got its all-clear); a burst window always reaches a
+      // filing arm, so burst/none is the invisible-filing shape (a
+      // run that opened a tracker reading as an idle run in the one
+      // grep-able line) and burst/clean_window is a crossed binding;
+      // a query_error status never reached any burst step at all, so
+      // only the absent-binding unknown describes it - plus the
+      // documented word `skipped`, should a future wiring write it on
+      // the dead-query arm the tap sibling's #855 shape uses (this
+      // workflow writes nothing there today, so the binding's
+      // `|| 'unknown'` arm is what the record carries). An unknown
+      // action keeps every status - the one-sided rule the sibling
+      // coherence guards carry (a caller that binds no PATROL_ACTION
+      // is unmeasured, not wrong), and the polarity that keeps
+      // by-hand runs and pre-binding sibling ports working.
+      if (status === 'pass' && !['none', 'clean_window', 'unknown'].includes(patrolAction)) {
+        process.stderr.write(
+          `startup-failure-patrol.mjs: PATROL_ACTION '${patrolAction}' does not match PATROL_STATUS 'pass' (expected none|clean_window|unknown)\n`,
+        )
+        process.exit(1)
+      }
+      if (status === 'burst' && !['issue', 'comment', 'unknown'].includes(patrolAction)) {
+        process.stderr.write(
+          `startup-failure-patrol.mjs: PATROL_ACTION '${patrolAction}' does not match PATROL_STATUS 'burst' (expected issue|comment|unknown)\n`,
+        )
+        process.exit(1)
+      }
+      if (status === 'query_error' && !['unknown', 'skipped'].includes(patrolAction)) {
+        process.stderr.write(
+          `startup-failure-patrol.mjs: PATROL_ACTION '${patrolAction}' does not match PATROL_STATUS 'query_error' (expected unknown|skipped)\n`,
+        )
+        process.exit(1)
+      }
       const record = buildPatrolSummaryRecord({
         status,
         runCount,
         lookbackHours: lookbackHours(env),
-        action: env.PATROL_ACTION || 'unknown',
+        action: patrolAction,
         stuckStatus,
         stuckRunCount,
         stuckAction,

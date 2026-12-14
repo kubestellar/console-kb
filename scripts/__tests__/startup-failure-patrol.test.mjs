@@ -1162,6 +1162,183 @@ describe('CLI patrol-summary', () => {
     expect(result.stdout || '').not.toContain('startup-failure-patrol-summary')
   })
 
+  // ── the run-wide action leg's guards (issue #4238, the tap #1028
+  // class wired here): PATROL_ACTION is the one leg the workflow
+  // already binds (the summary step's env map reads env.PATROL_ACTION),
+  // and before these guards it was also the only unguarded one - a
+  // typo'd binding emitted verbatim into the one grep-able line at
+  // exit 0, and a status/action pair the workflow's own step gating
+  // can never produce (pass with a filing word, burst with the
+  // measured did-nothing none) emitted the same way ──────────────
+  it('an invalid PATROL_ACTION is rejected before any emission', () => {
+    const result = spawnSync(process.execPath, [CLI, 'patrol-summary'], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        REPOSITORY: 'kubestellar/console-kb',
+        PATROL_STATUS: 'pass',
+        RUN_COUNT: '0',
+        PATROL_ACTION: 'coment',
+      },
+    })
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain(
+      "invalid PATROL_ACTION 'coment' (expected none|issue|comment|clean_window|skipped|unknown)",
+    )
+    // fail-fast before any emission: a plausible-looking typo emitted
+    // as the record's action word is the caller-bug class the arm
+    // action guards exist for
+    expect(result.stdout || '').not.toContain('startup-failure-patrol-summary')
+  })
+
+  it('a pass window rejects a filing PATROL_ACTION (the burst steps never ran)', () => {
+    // The burst steps are gated on run_count != '0', so a pass window
+    // cannot have filed; a pass/issue record is a crossed binding, not
+    // a measurement.
+    const result = spawnSync(process.execPath, [CLI, 'patrol-summary'], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        REPOSITORY: 'kubestellar/console-kb',
+        PATROL_STATUS: 'pass',
+        RUN_COUNT: '0',
+        PATROL_ACTION: 'issue',
+      },
+    })
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain(
+      "PATROL_ACTION 'issue' does not match PATROL_STATUS 'pass' (expected none|clean_window|unknown)",
+    )
+    expect(result.stdout || '').not.toContain('startup-failure-patrol-summary')
+  })
+
+  it('a burst window rejects the measured did-nothing none (the invisible-filing shape)', () => {
+    // A burst window always reaches a filing arm (comment or issue -
+    // one of the two burst steps must have run), so burst/none is the
+    // exact silent-filing shape the arm action legs exist to close: a
+    // run that opened a tracker reading as an idle run in the one
+    // grep-able line.
+    const result = spawnSync(process.execPath, [CLI, 'patrol-summary'], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        REPOSITORY: 'kubestellar/console-kb',
+        PATROL_STATUS: 'burst',
+        RUN_COUNT: '81',
+        PATROL_ACTION: 'none',
+      },
+    })
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain(
+      "PATROL_ACTION 'none' does not match PATROL_STATUS 'burst' (expected issue|comment|unknown)",
+    )
+    expect(result.stdout || '').not.toContain('startup-failure-patrol-summary')
+  })
+
+  it('a burst window rejects clean_window (that word is the clean-window step\'s alone)', () => {
+    // The resolution word belongs to the run_count == '0' step; on a
+    // burst window it is a crossed binding.
+    const result = spawnSync(process.execPath, [CLI, 'patrol-summary'], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        REPOSITORY: 'kubestellar/console-kb',
+        PATROL_STATUS: 'burst',
+        RUN_COUNT: '81',
+        PATROL_ACTION: 'clean_window',
+      },
+    })
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain(
+      "PATROL_ACTION 'clean_window' does not match PATROL_STATUS 'burst' (expected issue|comment|unknown)",
+    )
+    expect(result.stdout || '').not.toContain('startup-failure-patrol-summary')
+  })
+
+  it('a query_error window rejects any filing or resolution PATROL_ACTION', () => {
+    // Every burst step sits behind the list step's success, so a dead
+    // query reached no arm at all; the record's `unknown` (this
+    // workflow writes nothing on that arm) or the documented
+    // dead-query word `skipped` are the only readings.
+    const result = spawnSync(process.execPath, [CLI, 'patrol-summary'], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        REPOSITORY: 'kubestellar/console-kb',
+        PATROL_STATUS: 'query_error',
+        RUN_COUNT: 'unknown',
+        PATROL_ACTION: 'issue',
+      },
+    })
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain(
+      "PATROL_ACTION 'issue' does not match PATROL_STATUS 'query_error' (expected unknown|skipped)",
+    )
+    expect(result.stdout || '').not.toContain('startup-failure-patrol-summary')
+  })
+
+  it('the coherent pairs still emit: pass/none, pass/clean_window, burst/issue, burst/comment, query_error/skipped', () => {
+    // Every status/action pair the workflow's own step gating
+    // produces, plus the tap-shaped dead-query word, must keep
+    // emitting - the guards reject only the crossed bindings.
+    const passNone = run(['patrol-summary'], {
+      REPOSITORY: 'kubestellar/console-kb',
+      PATROL_STATUS: 'pass',
+      RUN_COUNT: '0',
+      PATROL_ACTION: 'none',
+    })
+    expect(passNone).toContain('"action":"none"')
+    const passClean = run(['patrol-summary'], {
+      REPOSITORY: 'kubestellar/console-kb',
+      PATROL_STATUS: 'pass',
+      RUN_COUNT: '0',
+      PATROL_ACTION: 'clean_window',
+    })
+    expect(passClean).toContain('"action":"clean_window"')
+    const burstIssue = run(['patrol-summary'], {
+      REPOSITORY: 'kubestellar/console-kb',
+      PATROL_STATUS: 'burst',
+      RUN_COUNT: '81',
+      PATROL_ACTION: 'issue',
+    })
+    expect(burstIssue).toContain('"action":"issue"')
+    const burstComment = run(['patrol-summary'], {
+      REPOSITORY: 'kubestellar/console-kb',
+      PATROL_STATUS: 'burst',
+      RUN_COUNT: '81',
+      PATROL_ACTION: 'comment',
+    })
+    expect(burstComment).toContain('"action":"comment"')
+    // the query_error pair exits 1 by the mode's own exit rule after
+    // emitting, so assert through the spawn result
+    const deadQuery = spawnSync(process.execPath, [CLI, 'patrol-summary'], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        REPOSITORY: 'kubestellar/console-kb',
+        PATROL_STATUS: 'query_error',
+        RUN_COUNT: 'unknown',
+        PATROL_ACTION: 'skipped',
+      },
+    })
+    expect(deadQuery.status).toBe(1)
+    expect(deadQuery.stdout).toContain('"action":"skipped"')
+  })
+
+  it('an unbound PATROL_ACTION keeps every status (the one-sided rule)', () => {
+    // A caller that binds no PATROL_ACTION (a by-hand run, a sibling
+    // port) is unmeasured, not wrong: the absent binding must not be
+    // refused by the coherence guards - the same one-sided rule the
+    // stuck and unvalidated coherence checks carry.
+    const out = run(['patrol-summary'], {
+      REPOSITORY: 'kubestellar/console-kb',
+      PATROL_STATUS: 'burst',
+      RUN_COUNT: '81',
+    })
+    expect(out).toContain('"action":"unknown"')
+    expect(out).toContain('"status":"burst"')
+  })
+
   it('fails fast on each missing required env var', () => {
     const base = {
       REPOSITORY: 'kubestellar/console-kb',

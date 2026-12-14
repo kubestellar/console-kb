@@ -759,6 +759,25 @@ binds `STUCK_ACTION` from them, so every patrol run whose stuck step
 ran carries the arm's measured action in the one grep-able record
 line (a skipped or dead-before-publish stuck step still records the
 honest `stuck_action: "unknown"`, never a false `none`).
+The run-wide `action` leg beside those measurements is the burst
+arm's own filings, and it is guarded like every other leg (issue
+#4238, the homebrew-tap #1028 class wired here): the workflow binds
+it through `env.PATROL_ACTION` (the burst steps' `comment`/`issue`
+writes, the clean-window step's `clean_window`/`none`), the mode
+validates it against the closed vocabulary
+`none|issue|comment|clean_window|skipped|unknown`, and the
+status/action pair must be one the workflow's own step gating can
+produce - `pass` pairs with `none`/`clean_window`, `burst` pairs
+with a filing word (never the measured did-nothing `none`, the
+invisible-filing shape), and `query_error` pairs with `unknown`
+(this repository's burst steps are gated behind the list step's
+success, so no action word exists on a dead-query run here; the
+vocabulary keeps the tap sibling's `skipped` word for a wiring that
+ever adopts its shape). A by-hand run that binds no `PATROL_ACTION`
+keeps every status and records `unknown`. The wiring pins in
+`scripts/__tests__/startup-failure-patrol-doc-drift.test.mjs` hold
+the binding, the four `PATROL_ACTION` writes and the guards in
+place in both directions.
 The by-hand form still works from any checkout between patrol runs:
 `REPOSITORY=kubestellar/console-kb node
 scripts/startup-failure-patrol.mjs stuck-queued-count`.
