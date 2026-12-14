@@ -213,4 +213,82 @@ describe('merged-fork-unvalidated-count wiring doc drift', () => {
     expect(lib).toContain("['unvalidated_status', 'Unvalidated-merge status']")
     expect(lib).toContain("['unvalidated_run_count', 'Runs merged unvalidated']")
   })
+
+  // The unvalidated arm's ACTION leg (issue #4234, the #4197
+  // stuck-action convention one window later): the workflow step
+  // already writes `unvalidated_action` to $GITHUB_OUTPUT on each of
+  // its three non-error exit paths (none/comment/issue, landed with
+  // #4217), but the summary step binds no UNVALIDATED_ACTION, so
+  // every record today carries the honest unknown while a filing
+  // reads as an idle run. The script half is landed here (the record
+  // leg, the vocabulary, the validation); the workflow half - one
+  // env binding in the summary step - is specced in Prevention spec
+  // 14's update for a workflows-capable lane. These two pins hold
+  // both halves to the same change (the #25697 recorded-broken-state
+  // convention the stuck suite's action pins follow): the constant
+  // flips to true in the same change that lands the binding, and
+  // fails in both directions until then.
+  it('records whether the summary step binds UNVALIDATED_ACTION, matching the workflow state', () => {
+    const SUMMARY_STEP_BINDS_UNVALIDATED_ACTION = false
+    const wf = readFileSync(join(WORKFLOWS_DIR, 'startup-failure-patrol.yml'), 'utf8')
+    // walk the workflow's steps the way the engine does: split on the
+    // step bullet at 6-space indent
+    const steps = wf.split(/^ {6}- /m).slice(1)
+    const summaryStep = steps.find((s) => /Write patrol outcome record/.test(s.split('\n')[0]))
+    expect(summaryStep, 'the patrol workflow has a summary step').toBeDefined()
+    const envHeader = /\n {8}env:\n/.exec(summaryStep)
+    let binds = false
+    if (envHeader !== null) {
+      const envLines = summaryStep.slice(envHeader.index + envHeader[0].length).split('\n')
+      for (const line of envLines) {
+        if (line.trim() === '') continue
+        const indent = line.length - line.trimStart().length
+        if (indent <= 8) break
+        if (/^ {10}UNVALIDATED_ACTION:/.test(line)) { binds = true; break }
+      }
+    }
+    expect(binds).toBe(
+      SUMMARY_STEP_BINDS_UNVALIDATED_ACTION,
+      binds
+        ? 'the summary step binds UNVALIDATED_ACTION but SUMMARY_STEP_BINDS_UNVALIDATED_ACTION is false; flip the constant in the same change (issue #4234)'
+        : 'the summary step does not yet bind UNVALIDATED_ACTION (the unvalidated-action record PR left the workflow half to a workflows-capable lane): when that lane lands the env line, it must flip SUMMARY_STEP_BINDS_UNVALIDATED_ACTION to true in the same change (issue #4234)',
+    )
+  })
+
+  it('the unvalidated step writes unvalidated_action on its non-error exit paths (the wiring the binding reads)', () => {
+    // The writes themselves landed with the step (#4217): this pin
+    // holds them in place so the binding a workflows-capable lane
+    // lands has something to read - a workflow edit dropping any one
+    // of the three writes fails here before the record half can be
+    // blamed for the unknown leg.
+    const wf = readFileSync(join(WORKFLOWS_DIR, 'startup-failure-patrol.yml'), 'utf8')
+    const steps = wf.split(/^ {6}- /m).slice(1)
+    const unvalidatedStep = steps.find((s) => /Check for merged-without-validation runs/.test(s.split('\n')[0]))
+    expect(unvalidatedStep, 'the patrol workflow has an unvalidated step').toBeDefined()
+    const writes = [...unvalidatedStep.matchAll(/^ {10,}echo "unvalidated_action=([a-z_]+)" >> "\$GITHUB_OUTPUT"$/gm)].map((m) => m[1])
+    // none (measured clean window), comment and issue (the alarm
+    // branch's two filings) - the three words the wired arms produce;
+    // cancel_clean joins only if a re-run sweep ever lands here
+    // (reserved vocabulary).
+    const wired = writes.includes('none') && writes.includes('comment') && writes.includes('issue')
+    expect(wired, `expected the three unvalidated_action writes, got: ${JSON.stringify(writes)}`).toBe(true)
+  })
+
+  it('the record the docs describe carries the unvalidated_action leg with the unknown-never-none default', () => {
+    // The script half the pending arm above leaves unwired: the
+    // record leg exists in the lib builder and the CLI emission, so
+    // a workflows-capable lane has somewhere to bind the env - and a
+    // regression that drops the leg fails here (a doc claim with no
+    // record behind it is the citation-rot class this suite exists
+    // for).
+    expect(lib).toContain('unvalidatedAction = \'unknown\'')
+    expect(lib).toContain('unvalidated_action: String(unvalidatedAction)')
+    expect(lib).toContain("['unvalidated_action', 'Unvalidated arm action']")
+    expect(script).toContain('UNVALIDATED_ACTION_VOCABULARY')
+    expect(script).toContain('unvalidated_action: record.unvalidated_action')
+    // and the docs keep claiming the leg and its polarity, anchored
+    // to this entry's own slice (the #4096 collision class)
+    expect(entry).toContain('unvalidated_action')
+    expect(entry).toMatch(/literal `unknown`[^.]*never `none`/)
+  })
 })

@@ -1702,6 +1702,38 @@ Notes for the applier:
   `UNVALIDATED_STATUS: ${{ steps.unvalidated.outputs.status || 'unknown' }}`
   and
   `UNVALIDATED_RUN_COUNT: ${{ steps.unvalidated.outputs.count || 'unknown' }}`.
+- The unvalidated arm's ACTION has its own record leg (issue #4234,
+  the #4197 stuck-action shape one window later): the step above
+  already writes `unvalidated_action` to `$GITHUB_OUTPUT` on each of
+  its three non-error exit paths (`none` on the measured-clean
+  branch, `comment`/`issue` on the alarm branch's two filings, each
+  before the exit it follows), but the summary step binds nothing
+  from it, so a run whose unvalidated arm filed its tracker records
+  `action: "none"` - a filing reads as an idle run in the one
+  grep-able line. The script half is landed (the record leg with the
+  closed vocabulary `none|issue|comment|cancel_clean|unknown`, the
+  vocabulary-validated env `UNVALIDATED_ACTION`, and the
+  `Unvalidated arm action` summary row); the workflow half is ONE
+  edit, in the summary step's `env:` map beside the two
+  measurement bindings:
+
+```yaml
+          # the unvalidated arm's action leg (#4234's workflow half,
+          # the #4197 shape one window later): reads the unvalidated
+          # step's unvalidated_action output when it wrote one,
+          # 'unknown' when it did not - the absent-measurement
+          # default, never the measured did-nothing 'none'.
+          UNVALIDATED_ACTION: ${{ steps.unvalidated.outputs.unvalidated_action || 'unknown' }}
+```
+
+  The same change that lands this binding must flip
+  `SUMMARY_STEP_BINDS_UNVALIDATED_ACTION` from `false` to `true` in
+  `scripts/__tests__/merged-fork-unvalidated-wiring-doc-drift.test.mjs`
+  (the #25697 recorded-broken-state convention; the pin fails in both
+  directions - a landing without the flip, or a flip without the
+  binding). A dead unvalidated query exits the step before any
+  output, which is the correct not-measurement encoding: the leg
+  keeps its `unknown` default.
 - The docs flip in the same change that lands the step: the
   detection section's "The mode is not yet invoked by any workflow"
   caveat and this spec's "Not yet landed" banner drop, exactly as the

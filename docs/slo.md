@@ -834,7 +834,17 @@ literal `unknown` - never `clean`/`"0"` - so an absent measurement
 cannot read as a measured clean window, a bound status is validated
 against the `clean`/`detected`/`query_error` vocabulary and
 cross-checked against its count, and a `query_error` exits 1 after
-emitting (the same rules the stuck legs carry). The by-hand backstop
+emitting (the same rules the stuck legs carry). The unvalidated arm's
+action rides the record beside its measurements too (issue #4234,
+the #4197 stuck-action class one window later): the workflow step
+already writes `unvalidated_action` outputs on its three non-error
+exit paths, but the summary step binds no `UNVALIDATED_ACTION`, so
+until that one env binding lands through a workflows-capable lane
+every record carries the honest `unvalidated_action: "unknown"` -
+the literal `unknown`, never `none` the measured did-nothing word -
+held to that state in both directions by the
+`SUMMARY_STEP_BINDS_UNVALIDATED_ACTION` recorded-state pin in the
+same wiring suite. The by-hand backstop
 works from any checkout between patrol runs:
 `REPOSITORY=kubestellar/console-kb node
 scripts/startup-failure-patrol.mjs merged-fork-unvalidated-count`.
