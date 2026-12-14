@@ -195,6 +195,22 @@
  *                     and a dead query exits before any output (the
  *                     same contract STUCK_RUN_COUNT carries).
  *                     Defaults to "unknown"
+ *   UNVALIDATED_ACTION - patrol-summary only: what the unvalidated
+ *                     arm's alarm branch did about the window the
+ *                     unvalidated legs measured ("none" a MEASURED
+ *                     clean window, "issue"/"comment" the alarm
+ *                     branch's filing, "cancel_clean" reserved for a
+ *                     re-run sweep that validated every detected
+ *                     merge, "unknown" no unvalidated action bound -
+ *                     never "none" - in this run's wiring; issue
+ *                     #4234, the #4197 STUCK_ACTION shape applied to
+ *                     the third window). A set value outside the
+ *                     vocabulary exits 1 before any emission, the
+ *                     same fail-fast contract STUCK_ACTION carries.
+ *                     The workflow half - the summary step's
+ *                     UNVALIDATED_ACTION binding - is specced for a
+ *                     workflows-capable lane; until it lands every
+ *                     record carries the honest "unknown".
  *   UNVALIDATED_WINDOW_HOURS - merged-fork-unvalidated-count only:
  *                     the lookback window over the PR-run history
  *                     (default 26, one daily patrol slot plus
@@ -262,6 +278,7 @@ import {
   buildPatrolSummaryRecord,
   PATROL_SUMMARY_ROWS,
   STUCK_ACTION_VOCABULARY,
+  UNVALIDATED_ACTION_VOCABULARY,
   hasMorePages,
   pageRunCount,
   stuckQueuedStatus,
@@ -920,6 +937,28 @@ export function main(mode, env = process.env, stdout = process.stdout) {
           process.exit(1)
         }
       }
+      // The unvalidated arm's action leg (issue #4234, the #4197
+      // stuck_action shape applied to the third window): what the
+      // unvalidated step's alarm branch did about the window the
+      // unvalidated legs measured. Optional like they are - unset
+      // means no unvalidated action was bound, and the record carries
+      // "unknown", never "none" (an absent binding must not read as
+      // the measured did-nothing; "none" is the measured clean
+      // window's word). A bound value is validated against the
+      // UNVALIDATED_ACTION_VOCABULARY for the same reason the stuck
+      // arm validates its own action: a typo in the workflow's env
+      // wiring fails the step instead of emitting a record nothing
+      // can interpret. The workflow half - the summary step's
+      // UNVALIDATED_ACTION binding - is specced in Prevention spec
+      // 14's update for a workflows-capable lane; until it lands
+      // every record carries the honest "unknown".
+      const unvalidatedAction = env.UNVALIDATED_ACTION === undefined || env.UNVALIDATED_ACTION === '' ? 'unknown' : env.UNVALIDATED_ACTION
+      if (!UNVALIDATED_ACTION_VOCABULARY.includes(unvalidatedAction)) {
+        process.stderr.write(
+          `startup-failure-patrol.mjs: invalid UNVALIDATED_ACTION '${unvalidatedAction}' (expected ${UNVALIDATED_ACTION_VOCABULARY.join('|')})\n`,
+        )
+        process.exit(1)
+      }
       const record = buildPatrolSummaryRecord({
         status,
         runCount,
@@ -930,6 +969,7 @@ export function main(mode, env = process.env, stdout = process.stdout) {
         stuckAction,
         unvalidatedStatus: unvalidatedStatusLeg,
         unvalidatedRunCount,
+        unvalidatedAction,
       })
       // The event name stays a literal so the registry-drift scanner
       // (__tests__/render-ci-step-summary-registry-drift.test.mjs)
@@ -944,6 +984,7 @@ export function main(mode, env = process.env, stdout = process.stdout) {
         stuck_action: record.stuck_action,
         unvalidated_status: record.unvalidated_status,
         unvalidated_run_count: record.unvalidated_run_count,
+        unvalidated_action: record.unvalidated_action,
         lookback_hours: record.lookback_hours,
         action: record.action,
       })

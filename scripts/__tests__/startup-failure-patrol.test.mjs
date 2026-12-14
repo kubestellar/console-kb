@@ -45,6 +45,7 @@ import {
   patrolStatus,
   PATROL_SUMMARY_ROWS,
   STUCK_ACTION_VOCABULARY,
+  UNVALIDATED_ACTION_VOCABULARY,
   hasMorePages,
   pageRunCount,
   stuckQueuedStatus,
@@ -656,15 +657,16 @@ describe('CLI patrol-summary', () => {
       PATROL_ACTION: 'none',
     })
     // The three-legged record (issue #4188 then #4197) plus the
-    // unvalidated legs (the docs #7929 port): the stuck legs default
+    // unvalidated legs (the docs #7929 port) and the unvalidated
+    // arm's action (issue #4234): the stuck legs default
     // to the literal unknown - never clean - when the caller binds no
     // stuck env, the stuck arm's action defaults to unknown too -
     // never none, the measured did-nothing word - and the
-    // unvalidated legs carry the same absent-measurement polarity
-    // (the console #25737/#25768 landed shapes, the docs #7930
-    // shape).
+    // unvalidated legs and the unvalidated arm's action carry the
+    // same absent-measurement polarity (the console #25737/#25768
+    // landed shapes, the docs #7930 shape, one window later).
     expect(out).toBe(
-      '{"event":"startup-failure-patrol-summary","level":"info","status":"pass","run_count":"0","stuck_status":"unknown","stuck_run_count":"unknown","stuck_action":"unknown","unvalidated_status":"unknown","unvalidated_run_count":"unknown","lookback_hours":26,"action":"none"}\n',
+      '{"event":"startup-failure-patrol-summary","level":"info","status":"pass","run_count":"0","stuck_status":"unknown","stuck_run_count":"unknown","stuck_action":"unknown","unvalidated_status":"unknown","unvalidated_run_count":"unknown","unvalidated_action":"unknown","lookback_hours":26,"action":"none"}\n',
     )
   })
 
@@ -1096,6 +1098,70 @@ describe('CLI patrol-summary', () => {
     expect(result.stdout || '').not.toContain('startup-failure-patrol-summary')
   })
 
+  // ── the unvalidated arm's action leg (issue #4234, the #4197
+  // stuck_action class re-landed on the third window): the record's
+  // `action` names only the burst steps' filings, and the unvalidated
+  // step's alarm branch files its own tracker, so without
+  // `unvalidated_action` a filing run records action "none" - the
+  // exact silent-filing shape the stuck arm's leg closed ──────────
+  it('UNVALIDATED_ACTION rides the record when set, beside the unvalidated measurements', () => {
+    // The filing run: a clean burst window whose unvalidated arm
+    // filed the unvalidated-merge tracker. Without the leg this
+    // record reads action "none" on the run that opened a tracker.
+    const out = run(['patrol-summary'], {
+      REPOSITORY: 'kubestellar/console-kb',
+      PATROL_STATUS: 'pass',
+      RUN_COUNT: '0',
+      PATROL_ACTION: 'none',
+      UNVALIDATED_STATUS: 'detected',
+      UNVALIDATED_RUN_COUNT: '12',
+      UNVALIDATED_ACTION: 'issue',
+    })
+    expect(out).toContain('"unvalidated_action":"issue"')
+    // the burst legs stay unchanged: the leg is additive, not a rename
+    expect(out).toContain('"action":"none"')
+    expect(out).toContain('"unvalidated_status":"detected"')
+  })
+
+  it('an unbound UNVALIDATED_ACTION reads unknown, never the measured did-nothing none', () => {
+    // The absent-measurement polarity the measurement legs carry,
+    // applied to the action: "none" is a MEASURED clean window (the
+    // unvalidated arm ran, found zero unvalidated merges, did
+    // nothing); a caller that binds no UNVALIDATED_ACTION (a by-hand
+    // run, the workflow before its binding half lands) must not read
+    // as that measured word.
+    const out = run(['patrol-summary'], {
+      REPOSITORY: 'kubestellar/console-kb',
+      PATROL_STATUS: 'pass',
+      RUN_COUNT: '0',
+      UNVALIDATED_STATUS: 'detected',
+      UNVALIDATED_RUN_COUNT: '12',
+    })
+    expect(out).toContain('"unvalidated_action":"unknown"')
+  })
+
+  it('an invalid UNVALIDATED_ACTION is rejected before any emission', () => {
+    const result = spawnSync(process.execPath, [CLI, 'patrol-summary'], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        REPOSITORY: 'kubestellar/console-kb',
+        PATROL_STATUS: 'pass',
+        RUN_COUNT: '0',
+        UNVALIDATED_STATUS: 'detected',
+        UNVALIDATED_RUN_COUNT: '12',
+        UNVALIDATED_ACTION: 'filed',
+      },
+    })
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain(
+      "invalid UNVALIDATED_ACTION 'filed' (expected none|issue|comment|cancel_clean|unknown)",
+    )
+    // fail-fast before any emission: a partial record is worse than
+    // none - it reads as a run that happened
+    expect(result.stdout || '').not.toContain('startup-failure-patrol-summary')
+  })
+
   it('fails fast on each missing required env var', () => {
     const base = {
       REPOSITORY: 'kubestellar/console-kb',
@@ -1143,6 +1209,7 @@ describe('buildPatrolSummaryRecord', () => {
       stuck_action: 'unknown',
       unvalidated_status: 'unknown',
       unvalidated_run_count: 'unknown',
+      unvalidated_action: 'unknown',
       lookback_hours: 26,
       action: 'issue',
     })
@@ -1331,6 +1398,70 @@ describe('buildPatrolSummaryRecord', () => {
     const record = buildPatrolSummaryRecord({ status: 'pass', runCount: '0' })
     expect(record.unvalidated_status).toBe('unknown')
     expect(record.unvalidated_run_count).toBe('unknown')
+    // and the unvalidated arm's action (issue #4234): unbound reads
+    // unknown, never the measured did-nothing "none"
+    expect(record.unvalidated_action).toBe('unknown')
+  })
+
+  // ── the unvalidated arm's action leg in the record builder (issue
+  // #4234, the #4197 stuck-action shape one window later) ──────────
+  it('carries the unvalidated arm action in the record, defaulting to unknown never none', () => {
+    const record = buildPatrolSummaryRecord({
+      status: 'pass',
+      runCount: '0',
+      lookbackHours: 26,
+      action: 'none',
+      unvalidatedStatus: 'detected',
+      unvalidatedRunCount: '12',
+      unvalidatedAction: 'issue',
+    })
+    expect(record.unvalidated_action).toBe('issue')
+    // the burst arm's own action stays the burst word it was
+    expect(record.action).toBe('none')
+    // and the stuck arm's action is untouched (additive, not a rename)
+    expect(record.stuck_action).toBe('unknown')
+  })
+
+  it('an unvalidated action is descriptive, not a health signal: every word keeps the level rule', () => {
+    // A filing run (unvalidated_action "issue" or "comment") is the
+    // patrol DETECTING its class - the alarm exit belongs to the
+    // unvalidated step that filed the tracker, so the record stays
+    // info-level exactly like a detected burst; only the
+    // unvalidated measurement's own query_error raises the level,
+    // and the action leg never does.
+    const filing = buildPatrolSummaryRecord({
+      status: 'pass',
+      runCount: '0',
+      unvalidatedStatus: 'detected',
+      unvalidatedRunCount: '12',
+      unvalidatedAction: 'issue',
+    })
+    expect(filing.level).toBe('info')
+    const clean = buildPatrolSummaryRecord({
+      status: 'pass',
+      runCount: '0',
+      unvalidatedStatus: 'clean',
+      unvalidatedRunCount: '0',
+      unvalidatedAction: 'none',
+    })
+    expect(clean.level).toBe('info')
+  })
+
+  it('UNVALIDATED_ACTION_VOCABULARY is the closed five-word set the validation reads', () => {
+    // The constant is the one source both the CLI validation and
+    // these assertions read, so a word added to one without the other
+    // fails here (the same drift guard the stuck action vocabulary
+    // carries through STUCK_ACTION_VOCABULARY).
+    expect(UNVALIDATED_ACTION_VOCABULARY).toEqual(['none', 'issue', 'comment', 'cancel_clean', 'unknown'])
+  })
+
+  it('PATROL_SUMMARY_ROWS renders the unvalidated arm action beside the unvalidated measurements', () => {
+    const keys = PATROL_SUMMARY_ROWS.map(([key]) => key)
+    expect(keys).toContain('unvalidated_action')
+    // the action row sits with the unvalidated legs it names, after
+    // the measurements and before the trailer rows
+    expect(keys.indexOf('unvalidated_action')).toBeGreaterThan(keys.indexOf('unvalidated_run_count'))
+    expect(keys.indexOf('lookback_hours')).toBeGreaterThan(keys.indexOf('unvalidated_action'))
   })
 
   it('a query_error unvalidated leg raises the record level; a detection stays info', () => {

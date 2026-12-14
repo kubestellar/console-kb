@@ -537,6 +537,9 @@ describe('startup-failure-patrol.mjs main() — patrol-summary', () => {
       // and the stuck arm's action (issue #4197): unbound reads
       // unknown, never the measured did-nothing "none"
       stuck_action: 'unknown',
+      // and the unvalidated arm's action (issue #4234): unbound
+      // reads unknown, never the measured did-nothing "none"
+      unvalidated_action: 'unknown',
       lookback_hours: 26,
       action: 'clean_window',
     })
@@ -1067,6 +1070,66 @@ describe('startup-failure-patrol.mjs main() — patrol-summary', () => {
       unvalidated_run_count: 'unknown',
       level: 'info',
     })
+  })
+
+  // ── the unvalidated arm's action leg, in-process (issue #4234,
+  // the #4197 stuck_action class re-landed on the third window; the
+  // spawn suite holds the same contracts through a real child
+  // process - these are the lines the per-file coverage floor
+  // measures) ─────────────────────────────────────────────────────
+  it('carries a bound UNVALIDATED_ACTION in the record beside the unvalidated measurements', async () => {
+    const cap = capturedStdout()
+    const { main } = await loadModule()
+    const code = main(
+      'patrol-summary',
+      {
+        ...BASE_ENV,
+        PATROL_STATUS: 'pass',
+        RUN_COUNT: '0',
+        PATROL_ACTION: 'none',
+        UNVALIDATED_STATUS: 'detected',
+        UNVALIDATED_RUN_COUNT: '12',
+        UNVALIDATED_ACTION: 'issue',
+      },
+      cap.stdout,
+    )
+
+    // a filing run stays exit 0 (the alarm exit belongs to the
+    // unvalidated step that filed the tracker); the record names the
+    // filing
+    expect(code).toBe(0)
+    const stdoutCalls = process.stdout.write.mock.calls.map(([chunk]) => String(chunk))
+    const recordLine = stdoutCalls.find((l) => l.includes('startup-failure-patrol-summary'))
+    const record = JSON.parse(recordLine)
+    expect(record).toMatchObject({
+      unvalidated_action: 'issue',
+      unvalidated_status: 'detected',
+      unvalidated_run_count: '12',
+      // the burst arm's own action stays the burst word it was
+      action: 'none',
+      level: 'info',
+    })
+  })
+
+  it('exits 1 on an invalid UNVALIDATED_ACTION before any emission', async () => {
+    const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => undefined)
+    const { main } = await loadModule()
+    main(
+      'patrol-summary',
+      {
+        ...BASE_ENV,
+        PATROL_STATUS: 'pass',
+        RUN_COUNT: '0',
+        UNVALIDATED_STATUS: 'detected',
+        UNVALIDATED_RUN_COUNT: '12',
+        UNVALIDATED_ACTION: 'filed',
+      },
+      capturedStdout().stdout,
+    )
+
+    expect(exitSpy).toHaveBeenCalledWith(1)
+    const errText = stderrSpy.mock.calls.map(([chunk]) => String(chunk)).join('')
+    expect(errText).toContain("invalid UNVALIDATED_ACTION 'filed' (expected none|issue|comment|cancel_clean|unknown)")
   })
 
   it('exits 1 on a fractional UNVALIDATED_RUN_COUNT under a detected status', async () => {

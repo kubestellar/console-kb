@@ -364,7 +364,31 @@ One further class sits outside that alert's reach:
   workflow's `Check for merged-without-validation runs` step in
   `startup-failure-patrol.yml` (Prevention spec 14, landed), and the
   patrol's outcome record carries the measured verdict in its
-  `unvalidated_status`/`unvalidated_run_count` legs. The by-hand
+  `unvalidated_status`/`unvalidated_run_count` legs. The unvalidated
+  arm's *action* has its own leg beside those measurements (issue
+  #4234, the #4197 stuck-action class one window later): the burst
+  arm's `action` leg names only the burst steps' filings, so the
+  unvalidated arm's filing has its own leg, `unvalidated_action`,
+  from the closed vocabulary `none|issue|comment|cancel_clean|unknown`
+  - `none` is a MEASURED clean window, `issue`/`comment` name the
+  alarm branch's filing, `cancel_clean` is reserved for a re-run
+  sweep that validates every detected merge (none is wired here yet),
+  and `unknown` means no unvalidated action was bound in that run's
+  wiring - never `none`, the same absent-measurement polarity the
+  measurement legs carry. The script half is landed (the record leg,
+  the vocabulary validation, the `Unvalidated arm action` summary
+  row); the workflow half is one env binding in the summary step
+  (`UNVALIDATED_ACTION:
+  ${{ steps.unvalidated.outputs.unvalidated_action || 'unknown' }}`,
+  specced in Prevention spec 14's update for a workflows-capable
+  lane - the step's three `unvalidated_action` writes already
+  landed with the step itself), and the
+  `SUMMARY_STEP_BINDS_UNVALIDATED_ACTION` recorded-state pin in
+  `scripts/__tests__/merged-fork-unvalidated-wiring-doc-drift.test.mjs`
+  holds both halves to the same change (the #25697 convention).
+  Until it lands, every record carries
+  `unvalidated_action: "unknown"` - the honest unmeasured word,
+  never a false `none`. The by-hand
   backstop still works between patrol runs:
 
   ```bash

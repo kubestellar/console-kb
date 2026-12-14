@@ -734,6 +734,23 @@ export function patrolStatus(runCount) {
 export const STUCK_ACTION_VOCABULARY = ['none', 'issue', 'comment', 'cancel_clean', 'unknown']
 
 /**
+ * The closed vocabulary of the record's `unvalidated_action` leg
+ * (issue #4234): what the unvalidated arm did about the window it
+ * measured - the #4197 `stuck_action` shape applied to the third
+ * window (the workflow step already writes `unvalidated_action`
+ * outputs on its three non-error exit paths; nothing read them).
+ * The same five words the stuck arm carries, for the same reasons:
+ * `none` is a MEASURED clean window, never an absent measurement
+ * (that is `unknown`), `issue`/`comment` name the alarm branch's two
+ * filings, and `cancel_clean` is reserved vocabulary (a re-run sweep
+ * that validated every detected merge, so the alarm branch never
+ * ran - nothing is wired here yet). Kept as a constant beside the
+ * stuck arm's so the CLI's validation and the tests' vocabulary
+ * assertions cannot drift apart.
+ */
+export const UNVALIDATED_ACTION_VOCABULARY = ['none', 'issue', 'comment', 'cancel_clean', 'unknown']
+
+/**
  * The `patrol-summary` mode's structured outcome record: the bounded
  * field set the CLI emits via `lib/logger.mjs`'s `summary()` and the
  * step-summary table renders. `run_count` stays a string so the
@@ -767,6 +784,18 @@ export const STUCK_ACTION_VOCABULARY = ['none', 'issue', 'comment', 'cancel_clea
  * the measured did-nothing (the same absent-measurement polarity the
  * measurement legs carry).
  *
+ * The unvalidated arm's ACTION carries the same shape on its own
+ * window (issue #4234, the #4197 class re-landed one leg later): the
+ * unvalidated step's alarm branch files or comments on its own
+ * tracker, and without an `unvalidated_action` leg a run whose
+ * unvalidated arm filed records `action: "none"` in the one
+ * grep-able line - the exact silent-filing shape the stuck arm's leg
+ * closed. The leg defaults to the literal `"unknown"` - never
+ * `"none"` - with the same absent-measurement polarity, and the
+ * workflow half (the summary step's `UNVALIDATED_ACTION` binding) is
+ * specced for a workflows-capable lane; until it lands every record
+ * carries the honest `unvalidated_action: "unknown"`.
+ *
  * @param {object} options
  * @param {'pass'|'burst'|'query_error'} options.status - from
  *        {@link patrolStatus}
@@ -796,6 +825,12 @@ export const STUCK_ACTION_VOCABULARY = ['none', 'issue', 'comment', 'cancel_clea
  * @param {string} [options.unvalidatedRunCount] - the unvalidated
  *        window's `run_count` output, or the literal "unknown" after
  *        a failed query; defaults to "unknown"
+ * @param {'none'|'issue'|'comment'|'cancel_clean'|'unknown'} [options.unvalidatedAction] -
+ *        what the unvalidated arm's alarm branch did about the window
+ *        it measured, from {@link UNVALIDATED_ACTION_VOCABULARY};
+ *        defaults to "unknown" (an absent binding must not read as
+ *        the measured did-nothing "none", issue #4234 - the #4197
+ *        shape applied to the third window)
  * @returns {Record<string, string|number>} the bounded record
  */
 export function buildPatrolSummaryRecord({
@@ -808,6 +843,7 @@ export function buildPatrolSummaryRecord({
   stuckAction = 'unknown',
   unvalidatedStatus = 'unknown',
   unvalidatedRunCount = 'unknown',
+  unvalidatedAction = 'unknown',
 } = {}) {
   return {
     level:
@@ -821,6 +857,7 @@ export function buildPatrolSummaryRecord({
     stuck_action: String(stuckAction),
     unvalidated_status: String(unvalidatedStatus),
     unvalidated_run_count: String(unvalidatedRunCount),
+    unvalidated_action: String(unvalidatedAction),
     lookback_hours: lookbackHours,
     action,
   }
@@ -839,7 +876,10 @@ export function buildPatrolSummaryRecord({
  * the stuck measurements it names (issue #4197): a record field
  * without a row is invisible in the one surface a green run leaves
  * behind. The unvalidated legs follow the stuck ones, matching their
- * step's position after the stuck step (the port of docs' #7929).
+ * step's position after the stuck step (the port of docs' #7929), and
+ * the unvalidated action row sits beside the unvalidated measurements
+ * it names (issue #4234, the #4197 convention one window later): a
+ * record field without a row is invisible in the summary tab.
  */
 export const PATROL_SUMMARY_ROWS = [
   ['status', 'Status'],
@@ -849,6 +889,7 @@ export const PATROL_SUMMARY_ROWS = [
   ['stuck_action', 'Stuck arm action'],
   ['unvalidated_status', 'Unvalidated-merge status'],
   ['unvalidated_run_count', 'Runs merged unvalidated'],
+  ['unvalidated_action', 'Unvalidated arm action'],
   ['lookback_hours', 'Lookback (h)'],
   ['action', 'Action'],
 ]
