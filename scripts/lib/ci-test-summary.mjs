@@ -367,6 +367,7 @@ export const CLI_ENTRY_FLOORS = {
   'mission-content-validation.mjs': 94.18, // measured 96.18 (CI + local)
   'mission-executor.mjs': 94.82, // measured 96.82 (CI + local)
   'mission-freshness-audit.mjs': 92.91, // measured 94.91 (CI + local)
+  'mission-safety-catalog-scan.mjs': 93.2, // measured 95.23 (local; the drift suite + in-process main() suite drive it, the spawn suite adds the CLI contract)
   'mission-safety-scan.mjs': 83.71, // measured 85.71 (CI + local)
   'quality-scorer.mjs': 97.25, // measured 99.25 (CI + local)
   'render-ci-step-summary.mjs': 85.5, // measured 87.50 (CI + local)
