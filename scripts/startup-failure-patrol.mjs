@@ -176,13 +176,25 @@
  *                     "unknown", never "clean", so an absent
  *                     measurement cannot read as a measured clean
  *                     window. A bound value outside the vocabulary
- *                     exits 1 before any emission.
+ *                     exits 1 before any emission; the unknown
+ *                     status pairs only with the unknown count (a
+ *                     half-bound leg set is a broken binding, the
+ *                     same contract STUCK_STATUS carries).
  *   UNVALIDATED_RUN_COUNT - patrol-summary only: the unvalidated
  *                     window's run_count output, cross-checked
  *                     against UNVALIDATED_STATUS (clean pairs with
- *                     0, detected with a positive integer,
- *                     query_error with the literal "unknown");
- *                     defaults to "unknown"
+ *                     0, detected with a digit-only positive
+ *                     integer - a fractional or negative value is a
+ *                     broken capture, not a measurement, since
+ *                     countZeroJobRuns emits digit-only counts - and
+ *                     query_error with the literal "unknown"); a
+ *                     disagreeing pair exits 1, including an unknown
+ *                     status riding a numeric count - a pair the
+ *                     unvalidated step itself can never produce,
+ *                     since a successful query prints clean|detected
+ *                     and a dead query exits before any output (the
+ *                     same contract STUCK_RUN_COUNT carries).
+ *                     Defaults to "unknown"
  *   UNVALIDATED_WINDOW_HOURS - merged-fork-unvalidated-count only:
  *                     the lookback window over the PR-run history
  *                     (default 26, one daily patrol slot plus
@@ -218,7 +230,12 @@
  * count is the detected state, the alarm branch is the caller's) and
  * 1 on a failed or unparsable query at either stage, a capped
  * candidate walk, or a malformed UNVALIDATED_WINDOW_HOURS, so a dead
- * query can never read as a clean window.
+ * query can never read as a clean window. The unvalidated legs'
+ * cross-check carries the stuck legs' identical rule: only the
+ * fallback pair unknown/unknown reads as the absent measurement, a
+ * numeric count under the unknown status exits 1 before any
+ * emission, and a detected status requires a digit-only positive
+ * integer count.
  *
  * Stdout-only structured output: no exporter, metrics backend, or
  * off-box data flow is added. The query uses `gh api` with the
@@ -844,10 +861,41 @@ export function main(mode, env = process.env, stdout = process.stdout) {
       // record - with unknown legs, never clean ones. A bound status
       // is validated against unvalidatedStatus's vocabulary and
       // cross-checked against its count for the same reasons the
-      // stuck legs are.
+      // stuck legs are - including the two arms the stuck leg's own
+      // #4189 review gaps forced there (issue #4224): the count
+      // cross-check runs on the unknown-status arm too (only the
+      // fallback pair unknown/unknown reads as the absent
+      // measurement; an unknown status riding a numeric count is a
+      // broken binding the step below can never produce, since a
+      // successful query prints clean|detected and a dead query
+      // exits before any output), and a detected status requires a
+      // digit-only count (unvalidatedStatus delegates to
+      // runCountStatus, which accepts any positive finite number, so
+      // a fractional value like 1.5 passed while the diagnostic
+      // itself said "a positive integer"; countZeroJobRuns only ever
+      // emits digit-only counts).
       const unvalidatedStatusLeg = env.UNVALIDATED_STATUS === undefined || env.UNVALIDATED_STATUS === '' ? 'unknown' : env.UNVALIDATED_STATUS
       const unvalidatedRunCount = env.UNVALIDATED_RUN_COUNT === undefined || env.UNVALIDATED_RUN_COUNT === '' ? 'unknown' : env.UNVALIDATED_RUN_COUNT
-      if (unvalidatedStatusLeg !== 'unknown') {
+      if (unvalidatedStatusLeg === 'unknown') {
+        // The unmeasured window: only the fallback pair unknown/unknown
+        // reads as an absent measurement (the workflow binding's own
+        // `|| 'unknown'` arms, when the unvalidated step was skipped or
+        // its query died before publishing). An unknown status riding a
+        // count is the one pair the step below can never produce - a
+        // successful unvalidated query prints status=clean|detected and
+        // a dead query exits before any output - so it is a broken
+        // binding, and the count cross-check must not be skipped for
+        // it: a record mixing an unmeasured status with a numeric count
+        // is a mixed verdict a log pipeline can misread as an
+        // unvalidated count (the same silent-pass class the stuck
+        // arm's twin guard closes on its own leg).
+        if (unvalidatedRunCount !== 'unknown') {
+          process.stderr.write(
+            `startup-failure-patrol.mjs: UNVALIDATED_RUN_COUNT '${unvalidatedRunCount}' does not match UNVALIDATED_STATUS 'unknown' (expected unknown)\n`,
+          )
+          process.exit(1)
+        }
+      } else {
         const normalizedUnvalidated = unvalidatedStatus(unvalidatedStatusLeg === 'clean' ? 0 : unvalidatedStatusLeg === 'detected' ? 1 : 'unknown')
         if (normalizedUnvalidated !== unvalidatedStatusLeg) {
           process.stderr.write(
@@ -857,9 +905,15 @@ export function main(mode, env = process.env, stdout = process.stdout) {
         }
         // clean pairs with 0, detected with a positive integer, and
         // query_error with the literal unknown - anything else is a
-        // broken binding, not a measurement.
+        // broken binding, not a measurement. The digit-only shape is
+        // what countZeroJobRuns emits (a fractional or negative value
+        // is a broken capture, not a measurement the window made), so
+        // the unvalidated arm checks it directly instead of delegating
+        // to unvalidatedStatus alone, which accepts any positive
+        // finite number while the diagnostic here promises an integer.
         const normalizedUnvalidatedCount = unvalidatedStatus(unvalidatedRunCount)
-        if (normalizedUnvalidatedCount !== unvalidatedStatusLeg) {
+        const unvalidatedCountIsInteger = /^\d+$/.test(unvalidatedRunCount)
+        if (normalizedUnvalidatedCount !== unvalidatedStatusLeg || (unvalidatedStatusLeg === 'detected' && !unvalidatedCountIsInteger)) {
           process.stderr.write(
             `startup-failure-patrol.mjs: UNVALIDATED_RUN_COUNT '${unvalidatedRunCount}' does not match UNVALIDATED_STATUS '${unvalidatedStatusLeg}' (expected ${unvalidatedStatusLeg === 'clean' ? '0' : unvalidatedStatusLeg === 'detected' ? 'a positive integer' : 'unknown'})\n`,
           )
