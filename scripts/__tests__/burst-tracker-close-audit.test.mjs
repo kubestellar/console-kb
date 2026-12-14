@@ -52,6 +52,8 @@ import {
   selectBurstTrackers,
   buildAuditSummaryRecord,
   auditStatus,
+  resolveAuditBaseline,
+  AUDIT_BASELINE_VIOLATIONS_DEFAULT,
   AUDIT_SUMMARY_ROWS,
 } from '../lib/burst-tracker-close-audit.mjs'
 import { runCli } from '../check-burst-tracker-closes.mjs'
@@ -523,12 +525,14 @@ describe('summary record', () => {
   })
 
   it('builds the bounded record with the warn level on violations', () => {
-    expect(buildAuditSummaryRecord({ status: 'violations', trackers: 2, violations: 1, closes: 5 })).toEqual({
+    expect(buildAuditSummaryRecord({ status: 'violations', trackers: 2, violations: 1, closes: 5, baseline: 1 })).toEqual({
       level: 'warn',
       status: 'violations',
       trackers: 2,
       closes: 5,
       violations: 1,
+      baseline: 1,
+      breach: 0,
     })
   })
 
@@ -542,7 +546,107 @@ describe('summary record', () => {
       ['trackers', 'Trackers audited'],
       ['closes', 'Close events judged'],
       ['violations', 'Contract violations'],
+      ['baseline', 'Settled-violation baseline'],
+      ['breach', 'New violations (breach)'],
     ])
+  })
+})
+
+describe('baseline and breach legs (issue #4229, the mp #1365 port)', () => {
+  // The live census every patrol run since the per-close read landed
+  // has reported: trackers 2 (#4143 owner-closed OK, #4095 reopened
+  // then finally closed), 7 closes judged, 6 violations - all six on
+  // #4095, all immutable (the all-clear can only land on an OPEN
+  // tracker). The committed baseline carries exactly that census.
+  it('commits the settled census: six violations, the #4095 war debt', () => {
+    expect(AUDIT_BASELINE_VIOLATIONS_DEFAULT).toBe(6)
+    expect(resolveAuditBaseline({})).toBe(6)
+    expect(resolveAuditBaseline({ AUDIT_BASELINE_VIOLATIONS: '' })).toBe(6)
+  })
+
+  it('reads the steady state: the live census at its baseline, breach 0, warn level', () => {
+    expect(
+      buildAuditSummaryRecord({ status: 'violations', trackers: 2, violations: 6, closes: 7, baseline: 6 }),
+    ).toEqual({
+      level: 'warn',
+      status: 'violations',
+      trackers: 2,
+      closes: 7,
+      violations: 6,
+      baseline: 6,
+      breach: 0,
+    })
+  })
+
+  it('reads a fresh breach: a seventh bot close beyond the settled six carries the error level', () => {
+    // The one event the mode exists to catch. Pre-#4229 this read
+    // level warn, status violations - byte-identical to the steady
+    // state except the bare count, indistinguishable without a
+    // hand-diffed run-over-run comparison.
+    const record = buildAuditSummaryRecord({
+      status: 'violations',
+      trackers: 2,
+      violations: 7,
+      closes: 8,
+      baseline: 6,
+    })
+    expect(record.level).toBe('error')
+    expect(record.breach).toBe(1)
+    expect(record.violations).toBe(7)
+  })
+
+  it('reads a census below the baseline as breach 0, the ratchet-down signal', () => {
+    const record = buildAuditSummaryRecord({
+      status: 'violations',
+      trackers: 2,
+      violations: 4,
+      closes: 7,
+      baseline: 6,
+    })
+    expect(record.level).toBe('warn')
+    expect(record.breach).toBe(0)
+    expect(record.baseline).toBe(6)
+  })
+
+  it('keeps a clean audit at the info/pass shape with the legs present', () => {
+    expect(
+      buildAuditSummaryRecord({ status: 'pass', trackers: 0, violations: 0, closes: 0, baseline: 6 }),
+    ).toEqual({
+      level: 'info',
+      status: 'pass',
+      trackers: 0,
+      closes: 0,
+      violations: 0,
+      baseline: 6,
+      breach: 0,
+    })
+  })
+
+  it('resolves the env override, including the strict zero baseline', () => {
+    expect(resolveAuditBaseline({ AUDIT_BASELINE_VIOLATIONS: '0' })).toBe(0)
+    expect(resolveAuditBaseline({ AUDIT_BASELINE_VIOLATIONS: '12' })).toBe(12)
+    // The strict zero read: every violation is a breach.
+    const record = buildAuditSummaryRecord({
+      status: 'violations',
+      trackers: 2,
+      violations: 6,
+      closes: 7,
+      baseline: 0,
+    })
+    expect(record.level).toBe('error')
+    expect(record.breach).toBe(6)
+  })
+
+  it('refuses a malformed baseline instead of reading it as an at-baseline pass', () => {
+    expect(() => resolveAuditBaseline({ AUDIT_BASELINE_VIOLATIONS: 'xyz' })).toThrow(
+      /AUDIT_BASELINE_VIOLATIONS must be a non-negative integer/,
+    )
+    expect(() => resolveAuditBaseline({ AUDIT_BASELINE_VIOLATIONS: '-1' })).toThrow(
+      /AUDIT_BASELINE_VIOLATIONS must be a non-negative integer/,
+    )
+    expect(() => resolveAuditBaseline({ AUDIT_BASELINE_VIOLATIONS: '2.5' })).toThrow(
+      /AUDIT_BASELINE_VIOLATIONS must be a non-negative integer/,
+    )
   })
 })
 
@@ -596,8 +700,57 @@ describe('runCli wiring', () => {
       audit: COMPLIANT_AUDIT,
     })
     expect(logger.lines[0]).toBe(
-      '{"event":"burst-tracker-close-audit-summary","level":"warn","status":"violations","trackers":2,"closes":2,"violations":1}',
+      '{"event":"burst-tracker-close-audit-summary","level":"warn","status":"violations","trackers":2,"closes":2,"violations":1,"baseline":6,"breach":0}',
     )
+  })
+
+  it('emits the breach legs from the env override: a fresh breach reads the error level (issue #4229)', () => {
+    // Red-first against the pristine CLI: no baseline resolution, no
+    // breach legs, and a census over the baseline reads level warn -
+    // the indistinguishable-from-steady-state shape the port fixes.
+    // The COMPLIANT_AUDIT census carries one violation; a baseline of
+    // zero makes that one violation a fresh breach (the strict read
+    // a by-hand re-audit uses to force the breach arithmetic).
+    const out = capture()
+    const logger = loggerStub()
+    const code = runCli({
+      argv: ['--audit', 'kubestellar/console-kb'],
+      env: { AUDIT_BASELINE_VIOLATIONS: '0' },
+      stdout: out.stdout,
+      stderr: out.stderr,
+      logger,
+      audit: COMPLIANT_AUDIT,
+    })
+    expect(code).toBe(0)
+    expect(logger.lines[0]).toBe(
+      '{"event":"burst-tracker-close-audit-summary","level":"error","status":"violations","trackers":2,"closes":2,"violations":1,"baseline":0,"breach":1}',
+    )
+    // The verdict lines stay complete on the breach path.
+    expect(out.text()).toContain('#4090 closed 2026-12-07T11:23:15Z: VIOLATION')
+    expect(out.text()).toContain('#4091 closed 2026-12-09T09:00:00Z: OK')
+  })
+
+  it('exits 1 on a malformed baseline, after printing the verdict lines, with the refusal record emitted', () => {
+    // A broken comparison must not read as an at-baseline pass: the
+    // record reads query_error-shaped (the malformed-refusal shape),
+    // the verdict lines above it stay complete, and the exit carries
+    // the refusal.
+    const out = capture()
+    const logger = loggerStub()
+    const code = runCli({
+      argv: ['--audit', 'kubestellar/console-kb'],
+      env: { AUDIT_BASELINE_VIOLATIONS: 'not-a-number' },
+      stdout: out.stdout,
+      stderr: out.stderr,
+      logger,
+      audit: COMPLIANT_AUDIT,
+    })
+    expect(code).toBe(1)
+    expect(out.text()).toContain('#4090 closed 2026-12-07T11:23:15Z: VIOLATION')
+    expect(out.text()).toContain('#4091 closed 2026-12-09T09:00:00Z: OK')
+    expect(logger.lines[0]).toContain('"status":"query_error"')
+    expect(logger.lines[0]).toContain('"level":"error"')
+    expect(out.text()).toContain('AUDIT_BASELINE_VIOLATIONS must be a non-negative integer')
   })
 
   it('writes the step-summary table only when GITHUB_STEP_SUMMARY is set', () => {
@@ -616,6 +769,11 @@ describe('runCli wiring', () => {
     expect(appended[0][1]).toContain('## Burst Tracker Close Audit')
     expect(appended[0][1]).toContain('| Status | pass |')
     expect(appended[0][1]).toContain('| Trackers audited | 0 |')
+    // The baseline/breach rows ride the same table (the #4197
+    // convention: a record field without a row is invisible in the
+    // one surface a green run leaves behind).
+    expect(appended[0][1]).toContain('| Settled-violation baseline | 6 |')
+    expect(appended[0][1]).toContain('| New violations (breach) | 0 |')
 
     const out2 = capture()
     const appended2 = []
@@ -805,9 +963,11 @@ describe('helper layer in-process (ghBin stub through runCli)', () => {
       expect(out.text()).toContain('#4095 closed 2026-12-08T20:21:38Z: VIOLATION')
       expect(out.text()).toContain('the tracker was reopened (state: open)')
       // The record distinguishes trackers from closes: 1 tracker, 2
-      // closes judged, 2 violations.
+      // closes judged, 2 violations - below the committed baseline
+      // of six, so the breach reads 0 (the ratchet-down signal, not
+      // a fresh breach).
       expect(lines[0]).toBe(
-        '{"event":"burst-tracker-close-audit-summary","level":"warn","status":"violations","trackers":1,"closes":2,"violations":2}',
+        '{"event":"burst-tracker-close-audit-summary","level":"warn","status":"violations","trackers":1,"closes":2,"violations":2,"baseline":6,"breach":0}',
       )
     } finally {
       rmSync(dir, { recursive: true, force: true })
@@ -850,9 +1010,10 @@ describe('helper layer in-process (ghBin stub through runCli)', () => {
       expect(out.text()).toContain('closed by a human')
       expect(out.text()).not.toContain('#4143 closed 2026-12-10T14:34:56Z: VIOLATION')
       // One tracker, one close judged, zero violations: the standing
-      // false violation is gone from the record too.
+      // false violation is gone from the record too (and the breach
+      // legs stay present at the zero-violation pass).
       expect(lines[0]).toBe(
-        '{"event":"burst-tracker-close-audit-summary","level":"info","status":"pass","trackers":1,"closes":1,"violations":0}',
+        '{"event":"burst-tracker-close-audit-summary","level":"info","status":"pass","trackers":1,"closes":1,"violations":0,"baseline":6,"breach":0}',
       )
     } finally {
       rmSync(dir, { recursive: true, force: true })

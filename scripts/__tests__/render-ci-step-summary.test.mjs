@@ -513,4 +513,39 @@ describe('render-ci-step-summary.mjs renderSummary', () => {
     expect(out).toContain('| Stuck-queued status | clean |')
     expect(out).toContain('| Result | ✅ pass |')
   })
+
+  it('renders the close audit at its baseline as violations-warn, and a fresh breach as the breach result (issue #4229)', () => {
+    // The steady state over the recorded war debt: the settled census
+    // at its committed baseline keeps the warn result nothing reading
+    // this table today depends on.
+    const steady = JSON.stringify({
+      event: 'burst-tracker-close-audit-summary',
+      level: 'warn',
+      status: 'violations',
+      trackers: 2,
+      closes: 7,
+      violations: 6,
+      baseline: 6,
+      breach: 0,
+    })
+    expect(renderSummary(steady)).toContain('| Result | ⚠️ violations |')
+    expect(renderSummary(steady)).toContain('| Settled-violation baseline | 6 |')
+    expect(renderSummary(steady)).toContain('| New violations (breach) | 0 |')
+
+    // The one event the audit exists to catch: a breach beyond the
+    // baseline reads the error-level result, not the steady state's
+    // warn result.
+    const breach = JSON.stringify({
+      event: 'burst-tracker-close-audit-summary',
+      level: 'error',
+      status: 'violations',
+      trackers: 2,
+      closes: 8,
+      violations: 7,
+      baseline: 6,
+      breach: 1,
+    })
+    expect(renderSummary(breach)).toContain('| Result | ❌ breach |')
+    expect(renderSummary(breach)).toContain('| New violations (breach) | 1 |')
+  })
 })

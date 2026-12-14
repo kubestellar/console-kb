@@ -133,6 +133,57 @@ export const EVENTS_PAGE_SIZE = 100
 export const EVENTS_PAGE_CAP = 20
 
 /**
+ * The committed settled-violation census for the close audit (the
+ * console-marketplace #1365 port, that repository's #1334 badge-ratchet
+ * shape applied to this audit's own record): the count of close-event
+ * violations the recorded collateral-close war left behind that can
+ * never be remediated - the all-clear the close contract demands can
+ * only be posted on an OPEN tracker (the patrol's clean-window step
+ * searches open issues only), so a finally-closed bot close without
+ * one is a violation forever. At the constant's landing the census
+ * held exactly six, every one on #4095 (closed 2026-12-08T14:07:19Z,
+ * 20:21:38Z, 22:38:39Z, 23:48:13Z, 2026-12-09T00:06:43Z and
+ * 17:03:22Z, all bot closes from the ten-close war the runbook's
+ * "The close event is audited, not just trusted" section records).
+ * The audit reports the breach leg beside this census leg, so a NEW
+ * uncontracted close - the event the mode exists to catch - is
+ * distinguishable from the settled war debt in the one structured
+ * line every patrol run leaves. A census below the constant (a
+ * reopened-then-human-closed tracker re-auditing OK, or a recount
+ * after GitHub prunes a closed issue) is the recorded state getting
+ * better: lower this constant in the same change (the badge
+ * ratchet's ratchet-down note).
+ */
+export const AUDIT_BASELINE_VIOLATIONS_DEFAULT = 6
+
+/**
+ * Parses the audit's settled-violation baseline from the environment
+ * override, falling back to the committed census constant.
+ *
+ * A malformed value is refused (thrown), never coerced: a broken
+ * comparison must not read as an at-baseline pass (the malformed-
+ * POLICY_CUTOFF / malformed-BADGE_RATCHET_BASELINE refusal shape).
+ *
+ * @param {object} [env] - the environment to read the
+ *        `AUDIT_BASELINE_VIOLATIONS` override from
+ * @returns {number} the baseline, a non-negative integer
+ * @throws {Error} when the override is present and not a non-negative
+ *         integer
+ */
+export function resolveAuditBaseline(env = {}) {
+  const raw = env.AUDIT_BASELINE_VIOLATIONS
+  if (raw === undefined || raw === '') {
+    return AUDIT_BASELINE_VIOLATIONS_DEFAULT
+  }
+  if (!/^\d+$/.test(String(raw))) {
+    throw new Error(
+      `AUDIT_BASELINE_VIOLATIONS must be a non-negative integer (got ${JSON.stringify(String(raw))})`,
+    )
+  }
+  return Number(raw)
+}
+
+/**
  * Classifies one tracker close against the runbook's close contract.
  *
  * The all-clear is not time-ordered against the close: the runbook's
@@ -516,6 +567,16 @@ export function selectBurstTrackers(issues) {
  * `query_error` only when the query itself failed - a dead query must
  * never read as a clean audit.
  *
+ * The baseline/breach legs (the console-marketplace #1365 port): the
+ * settled war debt is carried by the committed census (see
+ * AUDIT_BASELINE_VIOLATIONS_DEFAULT) and the breach is the excess
+ * over it, so a NEW uncontracted close - the one event the mode
+ * exists to catch - reads `breach > 0` at the error level while the
+ * settled census keeps the warn shape nothing reading the record
+ * today depends on. `query_error` stays the error level with
+ * unknown-shaped counts (the caller emits that record before the
+ * baseline is known).
+ *
  * @param {object} options
  * @param {'pass'|'violations'|'query_error'} options.status
  * @param {number} options.trackers - trackers audited (finally
@@ -526,15 +587,31 @@ export function selectBurstTrackers(issues) {
  *        from trackers: a reopened tracker can carry several); the
  *        finally-closed fallback counts one per finally-closed
  *        tracker
+ * @param {number} [options.baseline] - the settled-violation census
+ *        the breach is measured against (omitted on query_error,
+ *        where the counts are unknown-shaped)
  * @returns {Record<string, string|number>}
  */
-export function buildAuditSummaryRecord({ status, trackers, violations, closes }) {
+export function buildAuditSummaryRecord({ status, trackers, violations, closes, baseline }) {
+  const violationCount = Number(violations) || 0
+  const baselineCount = Number(baseline)
+  const breach = Number.isFinite(baselineCount)
+    ? Math.max(0, violationCount - baselineCount)
+    : 0
   return {
-    level: status === 'query_error' ? 'error' : status === 'violations' ? 'warn' : 'info',
+    level:
+      status === 'query_error'
+        ? 'error'
+        : breach > 0
+          ? 'error'
+          : status === 'violations'
+            ? 'warn'
+            : 'info',
     status,
     trackers: Number(trackers) || 0,
     closes: Number(closes) || 0,
-    violations: Number(violations) || 0,
+    violations: violationCount,
+    ...(Number.isFinite(baselineCount) ? { baseline: baselineCount, breach } : {}),
   }
 }
 
@@ -545,13 +622,18 @@ export function buildAuditSummaryRecord({ status, trackers, violations, closes }
  * `lib/generation-run-summary.mjs` / `PATROL_SUMMARY_ROWS`
  * convention) so the in-process table the CLI appends and the
  * registry-driven table `render-ci-step-summary.mjs` posts from a
- * tee'd log cannot drift apart.
+ * tee'd log cannot drift apart. The baseline/breach rows follow the
+ * violations row they shadow (the #4197 convention: a record field
+ * without a row is invisible in the one surface a green run leaves
+ * behind).
  */
 export const AUDIT_SUMMARY_ROWS = [
   ['status', 'Status'],
   ['trackers', 'Trackers audited'],
   ['closes', 'Close events judged'],
   ['violations', 'Contract violations'],
+  ['baseline', 'Settled-violation baseline'],
+  ['breach', 'New violations (breach)'],
 ]
 
 /**

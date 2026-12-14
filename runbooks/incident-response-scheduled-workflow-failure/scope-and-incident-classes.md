@@ -766,6 +766,48 @@ page 1, so the close is never judged on a possibly-truncated timeline.
 Read that tracker's timeline by hand (or raise `COMMENTS_PAGE_SIZE`
 after triage) instead of re-running the audit unchanged.
 
+**How to read the audit's own record: settled debt versus a fresh
+breach (issue #4229).** The audit has carried exactly six standing
+violations since the day its per-close read landed - every close on
+#4095 from the ten-close war recorded above (2026-12-08T14:07:19Z,
+20:21:38Z, 22:38:39Z and 23:48:13Z, 2026-12-09T00:06:43Z and
+17:03:22Z, all bot closes) - and nothing can ever change them: the
+all-clear the contract demands can only be posted on an OPEN tracker,
+so a finally-closed bot close without one is a violation forever. A
+bare count therefore cannot distinguish the recorded war debt from a
+NEW collateral close, the one event the audit exists to catch (a
+seventh close would read `violations: 7` where every run for days has
+read `6`: same level, same status, same exit 0). The
+`burst-tracker-close-audit-summary` record and the Summary-tab table
+therefore carry the settled census in a committed baseline
+(`AUDIT_BASELINE_VIOLATIONS`, default `6` in
+`scripts/lib/burst-tracker-close-audit.mjs`, the badge-ratchet shape
+ruled for exactly this settled-debt class) and report the breach
+beside it:
+
+- `{"level":"warn",...,"violations":6,"baseline":6,"breach":0}` is the
+  recorded war debt: the standing six, unchanged census. Nothing to
+  respond to; this is the audit's steady state over the recorded
+  tracker chain.
+- `{"level":"error",...,"breach":1}` (any `breach > 0`) is a NEW
+  uncontracted close - a bot close without an all-clear beyond the
+  settled six, the class the audit exists to catch. Follow the
+  close-discipline response this section records: reopen the tracker
+  (the established remediation), find the closing vector on its
+  timeline, and record the vector here.
+- `"violations"` below the baseline (a reopened-then-human-closed
+  tracker re-auditing OK, or a recount after GitHub prunes a closed
+  issue) is the recorded state getting better: lower
+  `AUDIT_BASELINE_VIOLATIONS` in the same change, the ratchet-down
+  move the badge ratchet's own note prescribes.
+
+The verdict lines are unchanged by the baseline: every close still
+prints its own `OK`/`VIOLATION` line, so the recorded facts stay
+complete; only the summary record separates settled debt from a fresh
+breach. The baseline is overridable by env for a by-hand re-audit
+(`AUDIT_BASELINE_VIOLATIONS=<n>`), and a malformed value is refused
+(exit 1) rather than read as an at-baseline pass.
+
 ```bash
 gh run list --repo kubestellar/console-kb --workflow=pr-verifier.yml \
   --limit 40 --json conclusion,createdAt,headBranch \
