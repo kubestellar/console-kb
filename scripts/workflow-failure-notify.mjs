@@ -174,6 +174,8 @@ import {
   DEFAULT_WINDOW_HOURS,
   buildCanarySummaryRecord,
   CANARY_SUMMARY_ROWS,
+  canaryActionCoheres,
+  isCanaryActionValue,
   isPatrolLivenessValue,
 } from './lib/alert-canary.mjs'
 import {
@@ -509,11 +511,48 @@ export function main(mode, env = process.env) {
         )
         process.exit(1)
       }
+      // The run-wide action leg (issue #4249's fold, the #4238
+      // PATROL_ACTION class ported to the canary's own record - the
+      // last unguarded leg): CANARY_ACTION carries what the canary
+      // run DID about the windows it measured. The same fail-fast
+      // vocabulary guard the patrol-liveness leg carries: a typo'd
+      // binding (a renamed word, a sibling's vocabulary carried over)
+      // exits 1 without emitting a record that reads as a run that
+      // happened. The leg defaults to "unknown" - never "none", the
+      // measured did-nothing word - and until the workflow half lands
+      // its pass-arm canary_action=none write (specced in the fold
+      // comment on the tracker), "unknown" is the honest reading on
+      // every green run.
+      const canaryAction = env.CANARY_ACTION || 'unknown'
+      if (!isCanaryActionValue(canaryAction)) {
+        process.stderr.write(
+          `workflow-failure-notify.mjs: canary-summary: CANARY_ACTION '${canaryAction}' is not in the action vocabulary (none|issue|comment|skipped|unknown)\n`,
+        )
+        process.exit(1)
+      }
+      // The status/action pair coherence (the same broken-hand-off
+      // class the #4238 PATROL_ACTION pair checks reject), keyed on
+      // the canary workflow's own step gating: a pass window never
+      // reaches the alert window's filing arms (a filing action on a
+      // pass status is the PATROL window's alarm, coherent only with
+      // that step's detected failure outcome), a stale window's alarm
+      // always reached its write (so none/skipped is the
+      // invisible-filing shape), and a dead alert query skips the
+      // patrol step entirely (nothing could have filed). An unknown
+      // action keeps every status - the one-sided rule the sibling
+      // coherence guards carry (a by-hand run that binds nothing is
+      // unmeasured, not wrong).
+      if (!canaryActionCoheres({ status, action: canaryAction, patrolLiveness })) {
+        process.stderr.write(
+          `workflow-failure-notify.mjs: canary-summary: CANARY_ACTION '${canaryAction}' does not cohere with CANARY_STATUS '${status}' (patrol_liveness '${patrolLiveness}')\n`,
+        )
+        process.exit(1)
+      }
       const record = buildCanarySummaryRecord({
         status,
         runCount,
         windowHours: canaryWindowHours(env),
-        action: env.CANARY_ACTION || 'unknown',
+        action: canaryAction,
         patrolLiveness,
       })
       // The event name stays a literal so the registry-drift scanner

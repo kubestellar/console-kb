@@ -378,7 +378,7 @@ export const CLI_ENTRY_FLOORS = {
   'startup-failure-patrol.mjs': 96.06, // measured 96.16 (CI + local; the merged-fork-unvalidated-count mode's case block lowered the file's ratio from 99.28, the #4234 unvalidated-action validation arm lowered it again from 98.06, and the #4238 run-wide action guards lowered it from 96.77 - its spawn + in-process suites hold it)
   'test-kb-quality-ci.mjs': 95.61, // measured 97.61 (CI + local)
   'validate-schema.mjs': 59.4, // measured 61.40 (CI + local)
-  'workflow-failure-notify.mjs': 81.33, // measured 83.33 (CI + local; the canary-summary patrol_liveness leg's suite lifted it from 81.13)
+  'workflow-failure-notify.mjs': 82.25, // measured 84.25 (CI + local; the canary-summary patrol_liveness leg's suite lifted it from 81.13, and the run-wide CANARY_ACTION vocabulary + coherence guards' suite lifted it from 83.33 - the tracker's #4249 fold)
 };
 
 /**

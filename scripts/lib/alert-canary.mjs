@@ -236,6 +236,63 @@ export function isPatrolLivenessValue(value) {
 }
 
 /**
+ * The action vocabulary the record's run-wide `action` leg accepts
+ * (issue #4249's fold, the #4238 `PATROL_ACTION` class ported to the
+ * canary's own record): what the canary run DID about the windows it
+ * measured.
+ *
+ * The members name the workflow's own writing sites (plus the two
+ * reserved words the sibling vocabularies carry):
+ *
+ * - `none` - the measured did-nothing word. The alert-liveness and
+ *   patrol-liveness pass arms write it to `$GITHUB_OUTPUT` in the
+ *   workflow half specced in the fold comment on the tracker: no
+ *   arm writes it today, so the leg reads the honest `unknown` on
+ *   every green run until that half lands (the vocabulary ships the
+ *   word ahead of the write, so the day the `canary_action=none`
+ *   line lands the guard already accepts it - the tap #1029
+ *   sequence's rule).
+ * - `issue` / `comment` - the alarm branches' two filings (an open
+ *   tracker gets the comment, no tracker gets the issue), written
+ *   ahead of the `gh` call each precedes so the write always
+ *   survives a filing failure.
+ * - `skipped` - the alarm-steps-skipped-after-a-dead-query state the
+ *   mode's contract has documented since spec 12 (the tap
+ *   vocabulary's fifth member, same shape here): no arm writes it
+ *   today; reserved so a future dead-query arm is never refused.
+ * - `unknown` - the absent-measurement default, never `none`: an
+ *   unbound leg is unmeasured, not a measured did-nothing.
+ *
+ * A value outside the set is a caller bug (a typo'd binding), and
+ * the CLI's `canary-summary` mode fails fast on it rather than
+ * letting it ride the record as though it were measured - the same
+ * contract `isPatrolLivenessValue` carries for the second window's
+ * outcome leg.
+ */
+export const CANARY_ACTION_VOCABULARY = [
+  'none',
+  'issue',
+  'comment',
+  'skipped',
+  'unknown',
+]
+
+/**
+ * Validates the run-wide `action` leg's value against
+ * {@link CANARY_ACTION_VOCABULARY}. An out-of-vocabulary value is a
+ * caller bug (a mis-bound env var), and the record must not silently
+ * carry it as though it were measured - the same fail-fast contract
+ * `isPatrolLivenessValue` carries for the `patrol_liveness` leg.
+ *
+ * @param {string} value - the raw `CANARY_ACTION` env value, or
+ *        "unknown" when unbound
+ * @returns {boolean} true when the value is in the vocabulary
+ */
+export function isCanaryActionValue(value) {
+  return CANARY_ACTION_VOCABULARY.includes(value)
+}
+
+/**
  * The canary run's bounded outcome record, the shape the CLI's
  * `canary-summary` mode emits through `log.summary` and the
  * `$GITHUB_STEP_SUMMARY` table.
@@ -314,3 +371,70 @@ export const CANARY_SUMMARY_ROWS = [
   ['window_hours', 'Window (h)'],
   ['action', 'Action'],
 ]
+
+/**
+ * Whether the run-wide `action` leg coheres with the record's
+ * `status` (and, for the one pair that needs it, the
+ * `patrol_liveness` leg): the status/action pair check the #4238
+ * `PATROL_ACTION` guard established, keyed on the canary workflow's
+ * OWN step gating so every pair a wired run can produce passes and
+ * every pair it cannot is refused (issue #4249's fold).
+ *
+ * The gating that decides each arm (verified on
+ * `.github/workflows/alert-canary.yml`):
+ *
+ * - the alert-liveness step runs first; a `pass` status means its
+ *   window measured runs and its alarm branch never ran, so the
+ *   only writers a pass run can reach are the pass arm's `none`
+ *   (workflow half pending) and - because the patrol-liveness step
+ *   runs AFTER a successful alert step and its alarm fires
+ *   independently - a filing written by the PATROL window's alarm
+ *   while the alert window stayed green. A filing action on a pass
+ *   status is therefore coherent ONLY with `patrol_liveness:
+ *   failure` (that step's detected state); with any other
+ *   patrol_liveness it is a crossed binding.
+ * - a `stale` status means the alert window measured zero runs and
+ *   its alarm branch ran to its write (the write precedes the `gh`
+ *   call it precedes, so it always lands), so `none` and `skipped`
+ *   are the invisible-filing shape - a run that filed reading as an
+ *   idle run in the one grep-able line.
+ * - a `query_error` status means the alert step died at its count
+ *   query before any alarm branch; GitHub Actions then SKIPS the
+ *   patrol-liveness step (no `if:` gate on it), so nothing in the
+ *   run could have filed and only the absent/reserved words are
+ *   coherent.
+ * - an `unknown` action keeps every status (the one-sided rule
+ *   every sibling coherence guard carries: a by-hand run that binds
+ *   nothing is unmeasured, not wrong).
+ * - a status outside the pass/stale/query_error vocabulary is not
+ *   this check's to judge: the CLI's existing contract passes it
+ *   through to the record and exits 1 after the emission, and the
+ *   coherence check returns true so that behavior is unchanged.
+ *
+ * @param {object} options
+ * @param {string} options.status - the record's status leg
+ *        (`CANARY_STATUS`)
+ * @param {string} options.action - the run-wide action leg
+ *        (`CANARY_ACTION`), already validated against
+ *        {@link CANARY_ACTION_VOCABULARY}
+ * @param {string} [options.patrolLiveness] - the second window's
+ *        outcome leg, for the pass+filing pair's conditioning
+ * @returns {boolean} true when the pair coheres (or the status is
+ *          outside this check's vocabulary)
+ */
+export function canaryActionCoheres({ status, action, patrolLiveness = 'unknown' } = {}) {
+  if (action === 'unknown') return true
+  if (status === 'pass') {
+    if (action === 'none' || action === 'skipped') return true
+    // A filing on a pass status is the patrol window's alarm; only
+    // that step's detected state can have written it.
+    return patrolLiveness === 'failure'
+  }
+  if (status === 'stale') {
+    return action === 'issue' || action === 'comment'
+  }
+  if (status === 'query_error') {
+    return action === 'unknown' || action === 'skipped'
+  }
+  return true
+}
