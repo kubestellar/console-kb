@@ -37,7 +37,7 @@
  * The pure rule seam (`scanFileForSafetyIssues` plus its rule tables)
  * lives in `scripts/lib/mission-safety-rules.mjs` since issue #4248's
  * import-direction inversion: this CLI keeps the I/O and CLI layers
- * (runSafetyScan, parseCliFiles, main) and re-exports the seam so
+ * (runSafetyScan, parseCliFiles, runCli) and re-exports the seam so
  * existing imports keep working. `lib/mission-safety-catalog-scan.mjs`
  * (the catalog-wide coherence check, #4236) imports the seam from the
  * lib leaf too, not from this file — modules under `scripts/`
@@ -104,19 +104,42 @@ export function parseCliFiles(rawArgs) {
   return rawArgs.flatMap(a => a.split(/\r?\n/)).filter(Boolean)
 }
 
-function main() {
-  const startedAt = Date.now()
-  const files = parseCliFiles(process.argv.slice(2))
+/**
+ * CLI entry, exported for in-process testing. Matches the runCli
+ * convention of the sibling scripts rolled out under #3398
+ * (mission-freshness-audit and friends): v8 does not attribute
+ * subprocess coverage back to the parent, so the CLI path (argv
+ * parsing, the `::error`/`::warning` annotation loop, the
+ * `mission-safety-scan-summary` structured event, the final exit
+ * code) has to be importable and injectable before its lines can be
+ * measured — the #4149 per-file floor gate exists because a
+ * spawn-only CLI mode reads as uncovered.
+ *
+ * Behavior is identical to the previous inline main(): returns a
+ * POSIX exit code (1 when any error-level finding fired, 0
+ * otherwise) instead of calling process.exit, so the CLI guard and
+ * the tests share one code path. `argv`, `logger`, `stdout` and
+ * `now` are injectable so tests can drive the CLI without spawning
+ * a process or touching the real clock.
+ */
+export function runCli({
+  argv = process.argv.slice(2),
+  logger = log,
+  stdout = console,
+  now = () => Date.now(),
+} = {}) {
+  const startedAt = now()
+  const files = parseCliFiles(argv)
 
   const { filesScanned, errorCount, warningCount, findings } = runSafetyScan(files)
 
   for (const { level, filePath, message } of findings) {
-    console.log(`::${level} file=${filePath}::${message}`)
+    stdout.log(`::${level} file=${filePath}::${message}`)
   }
 
-  const durationMs = Date.now() - startedAt
+  const durationMs = now() - startedAt
 
-  log.summary('mission-safety-scan-summary', {
+  logger.summary('mission-safety-scan-summary', {
     level: errorCount > 0 ? 'error' : 'info',
     filesScanned,
     errors: errorCount,
@@ -125,13 +148,15 @@ function main() {
   })
 
   if (errorCount > 0) {
-    console.error(`::error::Found ${errorCount} safety issues. Fix before merging.`)
-    process.exit(1)
+    stdout.error(`::error::Found ${errorCount} safety issues. Fix before merging.`)
+    return 1
   }
 
-  console.log('Safety scan passed')
+  stdout.log('Safety scan passed')
+  return 0
 }
 
 if (process.argv[1] && import.meta.url === `file://${process.argv[1]}`) {
-  main()
+  const exitCode = runCli()
+  if (exitCode !== 0) process.exit(exitCode)
 }
