@@ -20,7 +20,7 @@
  * can drive them in-process (the #4149 CLI floor gate: a spawned-only
  * CLI mode measures as uncovered under v8 coverage).
  */
-import { scanFileForSafetyIssues } from '../mission-safety-scan.mjs'
+import { scanFileForSafetyIssues } from './mission-safety-rules.mjs'
 
 /** Trees the catalog scan covers; the PR scan's pathspec minus the
  *  trigger-only distinction (a rule must cohere with the whole catalog,
