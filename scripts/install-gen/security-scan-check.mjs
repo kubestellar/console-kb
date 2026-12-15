@@ -6,7 +6,12 @@
 // Reads the target file path from the FILE env var instead of interpolating
 // it directly into inline JS source, removing a script-injection surface.
 import { readFileSync } from 'fs';
-import { scanMissionFile } from '../scanner.mjs';
+// Points at scripts/scanner/index.mjs (the implementation), not the
+// root-level scripts/scanner.mjs re-export shim: a module in a
+// subdirectory must not name a root-level scripts/*.mjs specifier,
+// the layering rule scripts/__tests__/import-direction-drift.test.mjs
+// enforces (issue #4248).
+import { scanMissionFile } from '../scanner/index.mjs';
 import { createLogger } from '../lib/logger.mjs';
 import { requireFileEnv } from '../lib/cli-file-env.mjs';
 

@@ -369,7 +369,7 @@ export const CLI_ENTRY_FLOORS = {
   'mission-executor.mjs': 94.82, // measured 96.82 (CI + local)
   'mission-freshness-audit.mjs': 92.91, // measured 94.91 (CI + local)
   'mission-safety-catalog-scan.mjs': 93.2, // measured 95.23 (local; the drift suite + in-process main() suite drive it, the spawn suite adds the CLI contract)
-  'mission-safety-scan.mjs': 83.71, // measured 85.71 (CI + local)
+  'mission-safety-scan.mjs': 87.18, // measured 89.18 (local; the #4248 import-direction inversion moved the scanFileForSafetyIssues rule seam down into lib/mission-safety-rules.mjs (measures 100) and gave this CLI a runCli seam — the in-process suite __tests__/mission-safety-scan-runcli.test.mjs now measures the CLI path the spawn suite cannot)
   'quality-scorer.mjs': 97.25, // measured 99.25 (CI + local)
   'render-ci-step-summary.mjs': 85.5, // measured 87.50 (CI + local)
   'scan-pr.mjs': 79.96, // measured 81.96 (CI + local)
