@@ -100,6 +100,7 @@ import {
 import { PATROL_SUMMARY_ROWS } from './lib/startup-failure-patrol.mjs'
 import { AUDIT_SUMMARY_ROWS } from './lib/burst-tracker-close-audit.mjs'
 import { CANARY_SUMMARY_ROWS } from './lib/alert-canary.mjs'
+import { LINT_SUMMARY_ROWS } from './lib/lint-summary.mjs'
 
 /**
  * Known summary events this renderer understands, and how to format them.
@@ -323,6 +324,25 @@ export const KNOWN_EVENTS = {
       (s.status === 'query_error' ? '❌ query_error'
         : s.status === 'stale' ? '🚨 stale'
         : '✅ pass'),
+  },
+  'actionlint-summary': {
+    // The (record key, table label) pairs live in lib/lint-summary.mjs
+    // next to the record builder, so the table this renderer posts
+    // from a tee'd log and the table scripts/lint-summary.mjs appends
+    // in-process cannot drift apart (the generation-run-summary /
+    // PATROL_SUMMARY_ROWS convention).
+    fields: LINT_SUMMARY_ROWS,
+    // `status` keys on the lint JOB's own outcome, never on the job's
+    // log (the log is exactly what the gap leaves empty on a green
+    // run): `fail` covers failure/cancelled/skipped alike because all
+    // three leave the workflows directory unlinter-verified by that
+    // run - a skipped check is no window at all, not a clean one.
+    // `unknown` (the caller's absent-value default) must never read
+    // as a pass.
+    result: s =>
+      (s.status === 'pass' ? '✅ pass'
+        : s.status === 'fail' ? '❌ fail'
+        : '❓ unknown'),
   },
 }
 

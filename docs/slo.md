@@ -1071,6 +1071,46 @@ final `exit 1` with an `::error::` annotation and step-summary warning if
 the loop exhausts), same `workflows`-permission constraint as the
 exceptions above.
 
+An eighth gap of the same family exists on the one repo-local check the
+structured-record convention never reached: `actionlint.yml` ("Lint
+Workflows") is a PR-gated required check (`docs/BRANCH_PROTECTION.md`'s
+required-status-checks row) whose green runs leave nothing
+machine-readable behind - no `*_SUMMARY:` line in the step log, no
+`$GITHUB_STEP_SUMMARY` entry, no scanned-file count. A green run's
+downloaded log carries only the runner's docker-build noise around the
+`rhysd/actionlint` container invocation (verified live on run
+[49391372236](https://github.com/kubestellar/console-kb/actions/runs/49391372236):
+exactly one line between the docker-run command and the post-job
+cleanup). Every other repo-local check workflow already emits a
+structured record (`scripts-test-summary`, `jscpd-ratchet-summary`,
+`exec-sites-ledger-summary`, `schema-validation-summary`,
+`kb-quality-ci-summary`, `mission-safety-scan-summary`,
+`mission-content-validation-summary`, `mission-freshness-audit-summary`,
+`startup-failure-patrol-summary`, `alert-canary-summary`,
+`burst-tracker-close-audit-summary`, `build-index-summary`,
+`mission-scan-summary`, `mission-auto-merge-summary`), and because the
+job is `pull_request`-triggered (not `schedule`), the
+`workflow_run`-watched alert never fires for it either: a red run's
+only observable is the red check icon on the PR itself. The tested
+script half has landed: `scripts/lint-summary.mjs` with its pure
+helpers in `scripts/lib/lint-summary.mjs` emit the bounded
+`actionlint-summary` record (status, job, file_count, repository),
+keyed on the job's own outcome through `LINT_JOB_STATUS` - never on
+the job's log, because the log is exactly what the gap leaves empty -
+with `file_count` derived from the scanned `.github/workflows/`
+directory at run time (the homebrew-tap sibling's landed
+`actionlint_summary.sh` shape, its #712/#810 family: the tap's
+`file_count: 0` instance is what a pasted count produces), the event
+registered in `render-ci-step-summary.mjs`'s `KNOWN_EVENTS`, and
+coverage in `scripts/__tests__/lint-summary.test.mjs` (in-process,
+per the CLI entry coverage floor). No workflow step invokes the
+script yet: the wiring half - one `if: always()` step in
+`.github/workflows/actionlint.yml` - is Prevention spec 15 in the
+scheduled-workflow-failure runbook, waiting for a workflows-capable
+lane. The by-hand form works from any checkout between runs:
+`LINT_JOB_STATUS=success REPOSITORY=kubestellar/console-kb node
+scripts/lint-summary.mjs`.
+
 ## References
 
 
