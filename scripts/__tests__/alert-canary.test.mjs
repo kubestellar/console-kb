@@ -29,9 +29,12 @@ import {
   DEFAULT_WINDOW_HOURS,
   buildCountArgv,
   buildCanarySummaryRecord,
+  CANARY_ACTION_VOCABULARY,
   CANARY_SUMMARY_ROWS,
+  canaryActionCoheres,
   canaryStatus,
   countJq,
+  isCanaryActionValue,
   isPatrolLivenessValue,
   PATROL_LIVENESS_VOCABULARY,
   renderCanaryBody,
@@ -301,5 +304,114 @@ describe('CANARY_SUMMARY_ROWS', () => {
     // `level` is the only record key without a row: the renderer's
     // result icon derives from status, so the table never needs it.
     expect(Object.keys(record).filter((k) => k !== 'level')).toEqual(rowKeys)
+  })
+})
+
+describe('CANARY_ACTION_VOCABULARY / isCanaryActionValue', () => {
+  it('accepts the two filing words, the measured did-nothing word, the reserved dead-query word, and unknown - nothing else', () => {
+    // The run-wide action leg's vocabulary guard (issue #4249's fold,
+    // the #4238 PATROL_ACTION class): the words the workflow's own
+    // writing sites produce (issue/comment from the alarm branches,
+    // none from the pass arm the workflow half will write) plus the
+    // two reserved words (skipped for the alarm-steps-skipped state,
+    // unknown for the absent measurement). A value outside the set
+    // is a typo'd binding and must fail the mode rather than ride
+    // the record as though it were measured.
+    expect(CANARY_ACTION_VOCABULARY).toEqual([
+      'none',
+      'issue',
+      'comment',
+      'skipped',
+      'unknown',
+    ])
+    for (const value of CANARY_ACTION_VOCABULARY) {
+      expect(isCanaryActionValue(value), `value ${value}`).toBe(true)
+    }
+    expect(isCanaryActionValue('comet')).toBe(false)
+    expect(isCanaryActionValue('')).toBe(false)
+    expect(isCanaryActionValue('NONE')).toBe(false)
+    expect(isCanaryActionValue('clean_window')).toBe(false)
+    expect(isCanaryActionValue(undefined)).toBe(false)
+  })
+})
+
+describe('canaryActionCoheres - the status/action pair check keyed on the workflow\'s step gating', () => {
+  // Every pair a wired run can produce, per the alert-canary.yml
+  // gating: the alert-liveness step runs first (a pass status means
+  // its alarm never ran), the patrol-liveness step runs after a
+  // successful alert step (so a filing on a pass status can only be
+  // the patrol window's alarm, which reads patrol_liveness failure),
+  // and a failed alert step skips the patrol step entirely.
+
+  it('pass pairs none, skipped and unknown for any patrol_liveness', () => {
+    for (const action of ['none', 'skipped', 'unknown']) {
+      for (const leg of ['success', 'failure', 'skipped', 'unknown']) {
+        expect(
+          canaryActionCoheres({ status: 'pass', action, patrolLiveness: leg }),
+          `pass+${action}/${leg}`,
+        ).toBe(true)
+      }
+    }
+  })
+
+  it('pass pairs a filing ONLY when the patrol window detected (patrol_liveness failure)', () => {
+    // The one reachable writer of a filing action on a pass-status
+    // run is the patrol-liveness step's alarm; anything else is a
+    // crossed binding.
+    expect(
+      canaryActionCoheres({ status: 'pass', action: 'comment', patrolLiveness: 'failure' }),
+    ).toBe(true)
+    expect(
+      canaryActionCoheres({ status: 'pass', action: 'issue', patrolLiveness: 'failure' }),
+    ).toBe(true)
+    for (const leg of ['success', 'skipped', 'cancelled', 'unknown']) {
+      expect(
+        canaryActionCoheres({ status: 'pass', action: 'comment', patrolLiveness: leg }),
+        `pass+comment/${leg}`,
+      ).toBe(false)
+      expect(
+        canaryActionCoheres({ status: 'pass', action: 'issue', patrolLiveness: leg }),
+        `pass+issue/${leg}`,
+      ).toBe(false)
+    }
+  })
+
+  it('stale pairs the two filings and unknown, never none or skipped (the invisible-filing shape)', () => {
+    // A stale window's alarm branch always reached its write (the
+    // write precedes the gh call it precedes), so none/skipped on a
+    // stale status means a run that filed reading as an idle run.
+    for (const action of ['issue', 'comment', 'unknown']) {
+      expect(canaryActionCoheres({ status: 'stale', action }), `stale+${action}`).toBe(true)
+    }
+    expect(canaryActionCoheres({ status: 'stale', action: 'none' })).toBe(false)
+    expect(canaryActionCoheres({ status: 'stale', action: 'skipped' })).toBe(false)
+  })
+
+  it('query_error pairs unknown and skipped only (the dead alert query skips the patrol step, so nothing could have filed)', () => {
+    expect(canaryActionCoheres({ status: 'query_error', action: 'unknown' })).toBe(true)
+    expect(canaryActionCoheres({ status: 'query_error', action: 'skipped' })).toBe(true)
+    for (const action of ['none', 'issue', 'comment']) {
+      expect(
+        canaryActionCoheres({ status: 'query_error', action }),
+        `query_error+${action}`,
+      ).toBe(false)
+    }
+  })
+
+  it('an unknown action keeps every status (the one-sided rule: unmeasured, not wrong)', () => {
+    for (const status of ['pass', 'stale', 'query_error', 'garbage']) {
+      expect(
+        canaryActionCoheres({ status, action: 'unknown' }),
+        `${status}+unknown`,
+      ).toBe(true)
+    }
+  })
+
+  it('a status outside the vocabulary is not this check\'s to judge (the passthrough contract is unchanged)', () => {
+    // The CLI's existing contract for an unexpected CANARY_STATUS
+    // passes it through to the record and exits 1 after the
+    // emission; the coherence check must not pre-empt it.
+    expect(canaryActionCoheres({ status: 'garbage', action: 'none' })).toBe(true)
+    expect(canaryActionCoheres({ status: 'garbage', action: 'issue' })).toBe(true)
   })
 })

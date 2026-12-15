@@ -275,6 +275,111 @@ describe('workflow-failure-notify.mjs main() — canary-summary', () => {
     expect(appended).toContain('| Window (h) | 24 |')
     expect(appended).toContain('| Action | unknown |')
   })
+
+  it('fails fast on an out-of-vocabulary CANARY_ACTION value, nothing emitted', async () => {
+    // The run-wide action leg's vocabulary guard (issue #4249's fold,
+    // the #4238 PATROL_ACTION class ported to the canary record -
+    // the last unguarded leg): a typo'd binding must not ride the
+    // record as though it were measured. Same fail-fast contract the
+    // PATROL_LIVENESS guard carries in this mode: the guard fires
+    // BEFORE the emission, because a partial record reads as a run
+    // that happened.
+    const { main } = await loadModule()
+    exitSpy.mockImplementation((code) => {
+      throw new Error(`__PROCESS_EXIT_${code}__`)
+    })
+    expect(() =>
+      main('canary-summary', { ...SUMMARY_ENV, CANARY_ACTION: 'comet' }),
+    ).toThrow('__PROCESS_EXIT_1__')
+    expect(stderrSpy).toHaveBeenCalledWith(
+      expect.stringContaining("CANARY_ACTION 'comet' is not in the action vocabulary"),
+    )
+    expect(recordLine(writeSpy)).toBeUndefined()
+  })
+
+  it('refuses the invisible-filing pair: a stale status never records action none', async () => {
+    // The status/action coherence keyed on the workflow's own step
+    // gating: a stale window's alarm branch always reached its write
+    // (the write precedes the gh call it precedes), so stale+none
+    // can only be a crossed binding - a canary that measured a dead
+    // alert and did nothing about it, reading as an idle run in the
+    // one grep-able line.
+    const { main } = await loadModule()
+    exitSpy.mockImplementation((code) => {
+      throw new Error(`__PROCESS_EXIT_${code}__`)
+    })
+    expect(() =>
+      main('canary-summary', {
+        ...SUMMARY_ENV,
+        CANARY_STATUS: 'stale',
+        RUN_COUNT: '0',
+        CANARY_ACTION: 'none',
+      }),
+    ).toThrow('__PROCESS_EXIT_1__')
+    expect(stderrSpy).toHaveBeenCalledWith(
+      expect.stringContaining("CANARY_ACTION 'none' does not cohere with CANARY_STATUS 'stale'"),
+    )
+    expect(recordLine(writeSpy)).toBeUndefined()
+  })
+
+  it('refuses a filing action on a pass status when the patrol window did not detect', async () => {
+    // A filing on a pass status is coherent ONLY as the patrol
+    // window's alarm (patrol_liveness failure); with any other
+    // patrol_liveness it is a crossed binding.
+    const { main } = await loadModule()
+    exitSpy.mockImplementation((code) => {
+      throw new Error(`__PROCESS_EXIT_${code}__`)
+    })
+    expect(() =>
+      main('canary-summary', {
+        ...SUMMARY_ENV,
+        CANARY_ACTION: 'comment',
+        PATROL_LIVENESS: 'success',
+      }),
+    ).toThrow('__PROCESS_EXIT_1__')
+    expect(stderrSpy).toHaveBeenCalledWith(
+      expect.stringContaining("CANARY_ACTION 'comment' does not cohere with CANARY_STATUS 'pass'"),
+    )
+  })
+
+  it('accepts a filing action on a pass status when the patrol window detected (the second window\'s alarm)', async () => {
+    // The one reachable writer of a filing action on a pass-status
+    // run: the patrol-liveness step's alarm, read through the record
+    // as patrol_liveness failure. The record emits at info level and
+    // exit 0 - the alarm belongs to the step that filed it.
+    const { main } = await loadModule()
+    const result = main('canary-summary', {
+      ...SUMMARY_ENV,
+      CANARY_ACTION: 'comment',
+      PATROL_LIVENESS: 'failure',
+    })
+    expect(result).toBe(0)
+    expect(exitSpy).not.toHaveBeenCalled()
+    const record = JSON.parse(recordLine(writeSpy))
+    expect(record).toMatchObject({
+      status: 'pass',
+      action: 'comment',
+      patrol_liveness: 'failure',
+      level: 'info',
+    })
+  })
+
+  it('accepts the pass-arm none write the workflow half will land (vocabulary ships ahead of the write)', async () => {
+    // Until the workflow half lands its pass-arm canary_action=none
+    // write (specced in the fold comment on the tracker), every
+    // green run reads the honest unknown; the day it lands, this is
+    // the record it produces - and the guard already accepts it, the
+    // tap #1029 sequence's rule.
+    const { main } = await loadModule()
+    const result = main('canary-summary', {
+      ...SUMMARY_ENV,
+      CANARY_ACTION: 'none',
+      PATROL_LIVENESS: 'success',
+    })
+    expect(result).toBe(0)
+    const record = JSON.parse(recordLine(writeSpy))
+    expect(record.action).toBe('none')
+  })
 })
 
 describe('workflow-failure-notify.mjs unknown-mode list — canary-summary', () => {

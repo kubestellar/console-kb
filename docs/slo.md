@@ -651,7 +651,35 @@ read as a measured-clean patrol window - validates its vocabulary
 (`success|failure|skipped|cancelled|unknown`) with a fail-fast exit
 before any emission, and keeps a detected patrol window (`failure`,
 the alarm that step filed) at info level and exit 0, the same
-polarity the record's own `stale` status carries. The workflow half
+polarity the record's own `stale` status carries. The run-wide
+`action` leg is guarded the same way (the tracker's #4249 fold, the
+#4238 `PATROL_ACTION` class ported to the canary record - its last
+unguarded leg): `CANARY_ACTION` validates against
+`CANARY_ACTION_VOCABULARY`
+(`none|issue|comment|skipped|unknown`, in
+`scripts/lib/alert-canary.mjs`) with the same fail-fast exit before
+any emission, and a status/action coherence check keyed on the
+canary workflow's own step gating refuses the pairs a wired run can
+never produce - `stale`+`none` (the invisible-filing shape: a stale
+window's alarm branch always reached its write), a filing action on
+a `pass` status unless `patrol_liveness` is `failure` (the patrol
+window's alarm is the one reachable writer of a filing on a
+pass-status run), and any measured action on a `query_error` status
+(the dead alert query skips the patrol-liveness step, so nothing
+could have filed). The `none` word is in the vocabulary ahead of the
+write that will use it: **no pass arm in `alert-canary.yml` writes
+the leg yet** (the two alarm branches write `CANARY_ACTION` to
+`$GITHUB_ENV`, but the `COUNT -gt 0` arms of both liveness steps
+exit without writing anything), so every green canary run reads the
+honest `action:"unknown"` on a measured pass window until the
+workflow half lands its pass-arm `canary_action=none` writes - the
+one-line step outputs, the write-ahead-of-the-gh-call move for the
+alarm arms' writes (kb's current writes sit after the `gh` calls
+they follow, so a `gh` failure under `set -e` loses the write while
+the filing may have landed), and the summary binding reading
+`steps.alert-liveness.outputs.canary_action` are specced in the
+tracker's fold comment for a workflows-capable lane, the tap #1028
+wiring's shape. The workflow half
 - an `if: always()` step in `alert-canary.yml` invoking the mode
 with `PATROL_LIVENESS: ${{ steps.patrol-liveness.outcome || 'unknown' }}`
 among its env bindings, the same final-record shape

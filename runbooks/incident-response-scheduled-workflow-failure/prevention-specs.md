@@ -1329,6 +1329,29 @@ before any emission, and keeps a detected patrol window (`failure`)
 at info level and exit 0: that step files its own alarm, the same
 polarity the record's own `stale` status carries.
 
+The record's run-wide `action` leg is guarded the same way (the
+tracker's #4249 fold, the #4238 `PATROL_ACTION` class ported to the
+canary record - its last unguarded leg): `CANARY_ACTION` validates
+against `CANARY_ACTION_VOCABULARY`
+(`none|issue|comment|skipped|unknown`) with the same fail-fast exit
+before any emission, and a status/action coherence check keyed on
+this workflow's own step gating refuses the pairs a wired run can
+never produce (`stale`+`none` - the invisible-filing shape, a stale
+window's alarm branch always reached its write; a filing on a `pass`
+status unless `patrol_liveness` is `failure`, the patrol window's
+alarm being the one reachable writer; any measured action on a
+`query_error` status, the dead alert query skipping the
+patrol-liveness step). The `none` word ships ahead of its write: no
+pass arm in `alert-canary.yml` writes the leg yet, so every green
+canary run records the honest `action:"unknown"` until the workflow
+half lands the pass-arm `canary_action=none` writes and the summary
+binding reading `steps.alert-liveness.outputs.canary_action` -
+specced in the tracker's fold comment for a workflows-capable lane
+(the homebrew-tap #1028 wiring's shape, which also moves the alarm
+arms' writes ahead of the `gh` calls they follow, so a `gh` failure
+under `set -e` can no longer lose the write while the filing may
+have landed).
+
 Why the step is owed: the canary is the alerting layer's own
 watchdog, and its job log before the step carried only the two
 run-count echo lines - a green window, a detected dead alert or

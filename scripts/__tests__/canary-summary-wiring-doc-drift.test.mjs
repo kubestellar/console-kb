@@ -205,3 +205,67 @@ describe('canary-summary wiring doc drift', () => {
     }
   })
 })
+
+describe('canary-summary run-wide action leg wiring (the tracker fold on #4249)', () => {
+  // The action leg's pass-path write: while no pass arm in
+  // alert-canary.yml writes canary_action (or CANARY_ACTION), every
+  // green canary run records the honest unknown on a measured pass
+  // window - the slo.md entry must say so, and the day the workflow
+  // half lands its writes this suite flips with it (the same
+  // both-directions shape the SUMMARY_STEP_INVOKE constant's suite
+  // holds for the lint-summary half).
+  const canary = readFileSync(join(WORKFLOWS_DIR, 'alert-canary.yml'), 'utf-8')
+  const passArmWritesAction = /canary_action=none/.test(canary)
+  const slo = readFileSync(SLO, 'utf-8')
+  const actionSlice = (() => {
+    const start = slo.indexOf('The run-wide\n`action` leg is guarded the same way')
+    const end = slo.indexOf('The workflow half', start)
+    if (start === -1 || end === -1 || end <= start) {
+      throw new Error(
+        'canary action-leg anchors missing or out of order in docs/slo.md; ' +
+          'update this slice when the entry moves',
+      )
+    }
+    return slo.slice(start, end)
+  })()
+
+  it('records the pass-path write state it pins (the tree and the pin agree)', () => {
+    expect(passArmWritesAction).toBe(false)
+  })
+
+  it('while no pass arm writes the leg, the slo.md entry carries the not-yet wording anchored to the workflow file', () => {
+    if (passArmWritesAction) return // the flip arm below owns the wired state
+    expect(actionSlice).toContain('no pass arm in `alert-canary.yml` writes')
+    expect(actionSlice).toContain('action:"unknown"')
+    // The vocabulary and coherence guards the docs describe must
+    // exist in the lib and the CLI (the citation cannot rot).
+    const lib = readFileSync(
+      join(REPO_ROOT, 'scripts', 'lib', 'alert-canary.mjs'),
+      'utf-8',
+    )
+    const script = readFileSync(SCRIPT, 'utf-8')
+    expect(lib).toContain('CANARY_ACTION_VOCABULARY')
+    expect(lib).toContain('canaryActionCoheres')
+    expect(script).toContain('isCanaryActionValue(canaryAction)')
+    expect(script).toContain('canaryActionCoheres({ status, action: canaryAction, patrolLiveness })')
+  })
+
+  it('once a pass arm writes the leg, the not-yet wording must be gone and the write must exist', () => {
+    if (!passArmWritesAction) return // the pending arm above owns the unwired state
+    expect(actionSlice).not.toContain('no pass arm in `alert-canary.yml` writes')
+    expect(canary).toMatch(/canary_action=none/)
+  })
+
+  it('the alarm branches keep their CANARY_ACTION writes on their filing arms (the coherence guard\'s producers)', () => {
+    // The coherence check keys on the alarm branches' writes: each
+    // filing arm carries its write, so a run that reached an alarm
+    // branch records its action. (kb's writes sit AFTER the gh call
+    // they follow, so a gh failure under set -e can still lose the
+    // write - the fold comment records the write-ahead-of-the-call
+    // move as part of the workflow half's spec; this pin holds the
+    // weaker present guarantee: the writes exist, on the arms the
+    // coherence rule derives from.)
+    expect(canary).toMatch(/gh issue comment[^\n]*\n\s+echo "CANARY_ACTION=comment" >> "\$GITHUB_ENV"/)
+    expect(canary).toMatch(/gh issue create[^\n]*\n[^\n]*\n\s+echo "CANARY_ACTION=issue" >> "\$GITHUB_ENV"/)
+  })
+})
