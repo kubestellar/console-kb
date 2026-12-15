@@ -168,6 +168,16 @@ const SPLIT_HALVES = [
     // part the script must keep defining is the mode's case arm.
     scriptNeedle: "case 'merged-fork-unvalidated-count'",
   },
+  {
+    name: 'lint-workflows observability-summary step',
+    modeString: 'node scripts/lint-summary.mjs',
+    specHeading:
+      '### Spec 15: `actionlint.yml` lint-summary step (the last repo-local check with no structured record)',
+    script: 'scripts/lint-summary.mjs',
+    // The invocation names the script's own file; the load-bearing
+    // part the script must keep defining is the record it emits.
+    scriptNeedle: 'actionlint-summary',
+  },
 ]
 
 describe('workflow-half tracker drift guards', () => {

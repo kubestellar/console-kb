@@ -363,6 +363,7 @@ export const CLI_ENTRY_FLOORS = {
   'generate-cncf-outreach-issues.mjs': 83.71, // measured 85.71 (CI + local)
   'generate-platform-missions.mjs': 94.58, // measured 96.58 (CI + local)
   'jscpd-ratchet.mjs': 83.18, // measured 85.18 (CI + local)
+  'lint-summary.mjs': 93.65, // measured 95.65 (CI + local; only the argv[1] CLI-entry guard line stays un-instrumented, the runCli seam carries the rest)
   'merge-search-state.mjs': 94.42, // measured 96.42 CI / 100 local
   'mission-content-validation.mjs': 94.18, // measured 96.18 (CI + local)
   'mission-executor.mjs': 94.82, // measured 96.82 (CI + local)

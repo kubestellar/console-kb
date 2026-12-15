@@ -1746,3 +1746,83 @@ checkout between patrol runs:
 ```sh
 REPOSITORY=kubestellar/console-kb node scripts/startup-failure-patrol.mjs merged-fork-unvalidated-count
 ```
+
+### Spec 15: `actionlint.yml` lint-summary step (the last repo-local check with no structured record)
+
+Not yet landed. The tested script half exists on `master`:
+`scripts/lint-summary.mjs` with its pure helpers in
+`scripts/lib/lint-summary.mjs` (the
+`actionlint-summary` record - status, job, file_count, repository -
+keyed on the job's own outcome through `LINT_JOB_STATUS`, never on
+the job's log, with `file_count` derived from the scanned
+`.github/workflows/` directory at run time), pinned by
+`scripts/__tests__/lint-summary.test.mjs` and registered in
+`render-ci-step-summary.mjs`'s `KNOWN_EVENTS`. No executed line of
+any workflow invokes the script yet. This spec is the durable
+in-repo home for the step YAML.
+
+The gap this step closes: `actionlint.yml` ("Lint Workflows") is a
+PR-gated required check (`docs/BRANCH_PROTECTION.md`'s
+required-status-checks row) whose green runs leave nothing
+machine-readable behind - no `*_SUMMARY:` line in the step log, no
+`$GITHUB_STEP_SUMMARY` entry, no scanned-file count. A green run's
+downloaded log carries only the runner's docker-build noise around
+the `rhysd/actionlint` container invocation (verified live on run
+[49391372236](https://github.com/kubestellar/console-kb/actions/runs/49391372236):
+exactly one line between the docker-run command and the post-job
+cleanup, both runner plumbing). Every other repo-local check
+workflow already emits a structured record, and the job is
+`pull_request`-triggered (not `schedule`), so the
+`workflow_run`-watched alert never fires for it either: a red run's
+only observable is the red check icon on the PR itself. This is the
+console-kb instance of the class the homebrew-tap sibling closed for
+its own lint workflows (`scripts/actionlint_summary.sh`, its
+#712/#810 family: a `JOB_NAME` arm with no file-counter reported
+`file_count: 0` on every run until a maintainer noticed - the count
+must be derived, never pasted).
+
+Add one step to `.github/workflows/actionlint.yml`, after the
+existing actionlint step (the `if: always()` + `job.status` shape the
+tap sibling's "Emit CI-observability summary" step established):
+
+```yaml
+      - name: Emit CI-observability summary
+        if: always()
+        env:
+          LINT_JOB_STATUS: ${{ job.status }}
+          REPOSITORY: ${{ github.repository }}
+        run: node scripts/lint-summary.mjs
+```
+
+Operational notes:
+
+- `if: always()` is load-bearing: the record must be emitted on the
+  failed path too, because the red check icon is otherwise the only
+  observable a failed run leaves. The step exits 1 on a
+  non-`success` job status after emitting (emit-before-exit), so an
+  `if: always()` step still surfaces the failure through the job
+  conclusion.
+- `LINT_JOB_STATUS` keys on `job.status`, the job's own outcome
+  expression - never on anything parsed from the actionlint log,
+  because the log is exactly what the gap leaves empty on a green
+  run. The vocabulary is GitHub's own job-outcome set
+  (`success|failure|cancelled|skipped`); `failure`, `cancelled` and
+  `skipped` all map to `fail` because each leaves the workflows
+  directory unlinter-verified by that run - a skipped check is no
+  window at all, not a clean one.
+- `file_count` is derived from `.github/workflows/` at run time by
+  the script itself; no count is pasted into the step (the tap #810
+  lesson).
+- When this lands, the wiring doc-drift suite added with this spec
+  (`scripts/__tests__/lint-summary-wiring-doc-drift.test.mjs`) flips
+  in the same change: its wiring assertion detects the
+  `scripts/lint-summary.mjs` invocation in any workflow file and
+  requires this spec's not-yet wording to be replaced by the
+  landed-note shape specs 1, 5, 6, and 14 carry, and the
+  `SUMMARY_STEP_INVOKE` constant in the same suite flips from
+  `false` to `true`.
+- The by-hand form works from any checkout between runs:
+
+```sh
+LINT_JOB_STATUS=success REPOSITORY=kubestellar/console-kb node scripts/lint-summary.mjs
+```
