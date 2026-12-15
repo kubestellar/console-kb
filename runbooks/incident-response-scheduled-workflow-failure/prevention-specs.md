@@ -361,11 +361,13 @@ What is still live from the original spec is its watch-list addition:
 (it does not affect the `failure` arms' scoping; a plain `failure` of
 this workflow stays excluded by the gate's event/name arms). The block
 below is the **current** live list plus that entry — splicing it must
-not drop the six entries added since the spec was written (`Scripts
-Tests`, `Mission Freshness Audit`, `Startup Failure Patrol`, `Alert
-Workflow Canary`, and the four `pull_request_target` names from #3972's
-arm; `scheduled-fleet-inventory-drift.test.mjs` fails the build if any
-scheduled workflow leaves the list):
+not drop the entries added since the spec was written (the eight
+listed by name below the original ten: `Scripts Tests`, `Mission
+Freshness Audit`, `Startup Failure Patrol`, `Alert Workflow Canary`,
+and the four `pull_request_target` names from #3972's arm;
+`scheduled-fleet-inventory-drift.test.mjs` fails the build if any
+scheduled workflow leaves the list, so the safe splice compares names,
+not counts):
 
 ```yaml
     workflows:

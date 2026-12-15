@@ -271,7 +271,7 @@ section, spec 4 (originally filed as
 by its docs-only companion; refreshed by
 [#4070](https://github.com/kubestellar/console-kb/issues/4070), which
 marked the arm half superseded by the patrol and refreshed the
-watch-list block to the live 16-entry list).
+watch-list block to the then-live 18-entry list).
 
 `stale.yml` (daily, `0 0 * * *`) is covered by the same alert for
 job-level `failure` and is
