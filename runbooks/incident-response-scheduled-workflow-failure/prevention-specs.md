@@ -1392,7 +1392,8 @@ final-record position the patrol's summary step takes):
           CANARY_STATUS: ${{ steps.alert-liveness.outcome == 'success' && 'pass' || (steps.alert-liveness.outputs.run_count == '0' && 'stale' || 'query_error') }}
           RUN_COUNT: ${{ steps.alert-liveness.outputs.run_count || 'unknown' }}
           PATROL_LIVENESS: ${{ steps.patrol-liveness.outcome || 'unknown' }}
-          CANARY_ACTION: ${{ env.CANARY_ACTION || 'unknown' }}
+          SCHEDULED_STALENESS: ${{ steps.scheduled-staleness.outcome || 'unknown' }}
+          CANARY_ACTION: ${{ steps.alert-liveness.outputs.canary_action || steps.patrol-liveness.outputs.canary_action || steps.scheduled-staleness.outputs.canary_action || 'unknown' }}
         run: node scripts/workflow-failure-notify.mjs canary-summary
 ```
 
@@ -1414,7 +1415,12 @@ read as `pass` whenever the patrol window is green. The
 `PATROL_LIVENESS` binding requires the patrol-liveness step to carry
 `id: patrol-liveness` - the spec 10 step - and its `|| 'unknown'`
 default is the absent-measurement polarity: a measured `skipped` is
-an outcome, an absent binding is not. A `stale` window - the canary's
+an outcome, an absent binding is not. The `SCHEDULED_STALENESS`
+binding and the three-term `CANARY_ACTION` fall-through chain are
+the #4269 three-writer wiring: the scheduled-staleness step
+(#4261's scheduled-set half) publishes both its outcome and its
+`canary_action` output, so a future fourth writer step must extend
+the chain in the same PR that adds it. A `stale` window - the canary's
 alarm condition - keeps exit 0 here; the alarm branch's issue/comment
 steps are what act on it.)
 
