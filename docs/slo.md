@@ -1176,6 +1176,48 @@ lane. The by-hand form works from any checkout between runs:
 `LINT_JOB_STATUS=success REPOSITORY=kubestellar/console-kb node
 scripts/lint-summary.mjs`.
 
+A ninth blind spot of the same family exists on the alert itself:
+the alert workflow's own job-level `failure` mode has no detector.
+The canary's first step (`Check alert workflow ran in last 24h`)
+answers liveness - "did the alert run at all" - and must count
+conclusions-free to answer it (the alert's runs are overwhelmingly
+`skipped`, so a conclusion filter cannot distinguish ran from dead).
+But that same property makes it blind to health: an alert fleet stuck
+at 100% `failure` reads `run_count=100` and the canary's own outcome
+record prints `status: "pass"` while every job-level failure alert it
+owes the watched workflows is offline. The `patrol_liveness` and
+`scheduled_staleness` legs measure other workflows; the
+`startup_failure` mode is uncovered by physics (a `workflow_run` arm
+never fires for a source run that failed at startup, and the alert
+cannot watch itself - the self-listing boundary spec 5 records); the
+patrol scopes to `pull_request_target` `startup_failure` bursts; and
+the scheduled-set staleness watch reads only run age, which a failing
+run keeps fresh forever. Verified on master @ `b621d3d4`: the alert
+holds zero failures ever (55 `success`, ~2500 `skipped`), which is
+when the detector should land, before the first instance - the same
+reasoning the sixth blind spot's stuck-queued detector used. The
+alert's own job steps are not immune to the classes this repository
+has already recorded on sibling workflows (a failed `npm ci`, the
+dedup query's dead-query exit 1 - by design - and the
+`gh issue create` filing call; the `pr-verifier.yml` postmortem
+records five silent-failure incidents of exactly this family before
+#3441 broke the cycle). **The tested script half has landed**: the
+`alert-canary-failure-count` and `alert-canary-failure-body` modes of
+`scripts/workflow-failure-notify.mjs`, with the pure helpers
+(`healthJq`, `buildHealthArgv`, `alertHealthStatus`,
+`renderAlertHealthBody`) in `scripts/lib/alert-canary.mjs`, covered
+by `scripts/__tests__/alert-canary.test.mjs` and the in-process
+`scripts/__tests__/workflow-failure-notify-alert-health-main.test.mjs`.
+No workflow step invokes `alert-canary-failure-count` yet: the wiring
+half - one `Check the alert workflow's recent runs succeeded` step in
+`alert-canary.yml`, beside the liveness step - is Prevention spec 16
+in the scheduled-workflow-failure runbook, waiting for a
+workflows-capable lane; this lane's token cannot push
+`.github/workflows/**`. The by-hand form works from any checkout
+between canary runs:
+`REPOSITORY=kubestellar/console-kb node
+scripts/workflow-failure-notify.mjs alert-canary-failure-count`.
+
 ## References
 
 

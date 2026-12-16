@@ -278,7 +278,7 @@ describe('workflow-failure-notify.mjs unknown-mode message', () => {
     const result = runScript('no-such-mode', {})
     expect(result.status).toBe(1)
     expect(result.stderr).toContain(
-      'expected comment-body|issue-body|failed-jobs|canary-run-count|canary-body|patrol-canary-run-count|patrol-canary-body',
+      'expected comment-body|issue-body|failed-jobs|canary-run-count|canary-body|alert-canary-failure-count|alert-canary-failure-body|patrol-canary-run-count|patrol-canary-body',
     )
   })
 })

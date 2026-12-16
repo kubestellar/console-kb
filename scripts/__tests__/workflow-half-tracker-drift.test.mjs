@@ -178,6 +178,17 @@ const SPLIT_HALVES = [
     // part the script must keep defining is the record it emits.
     scriptNeedle: 'actionlint-summary',
   },
+  {
+    name: 'alert-canary alert-health step',
+    modeString: 'workflow-failure-notify.mjs alert-canary-failure-count',
+    specHeading:
+      '### Spec 16: `alert-canary.yml` alert-health step (the alert\'s own job-level failure mode, from #4268)',
+    script: 'scripts/workflow-failure-notify.mjs',
+    // The invocation names the script's own file; the load-bearing
+    // part the script must keep defining is the mode's case arm, the
+    // patrol-mode-registry lockstep shape.
+    scriptNeedle: "case 'alert-canary-failure-count'",
+  },
 ]
 
 describe('workflow-half tracker drift guards', () => {

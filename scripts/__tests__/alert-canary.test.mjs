@@ -27,16 +27,20 @@ import { describe, it, expect } from 'vitest'
 import {
   ALERT_WORKFLOW_FILE,
   DEFAULT_WINDOW_HOURS,
+  alertHealthStatus,
   buildCountArgv,
+  buildHealthArgv,
   buildCanarySummaryRecord,
   CANARY_ACTION_VOCABULARY,
   CANARY_SUMMARY_ROWS,
   canaryActionCoheres,
   canaryStatus,
   countJq,
+  healthJq,
   isCanaryActionValue,
   isPatrolLivenessValue,
   PATROL_LIVENESS_VOCABULARY,
+  renderAlertHealthBody,
   renderCanaryBody,
   windowCutoffIso,
 } from '../lib/alert-canary.mjs'
@@ -133,6 +137,122 @@ describe('canaryStatus', () => {
     expect(canaryStatus('NaN')).toBe('query_error')
     expect(canaryStatus('-3')).toBe('query_error')
     expect(canaryStatus('1.5')).toBe('pass')
+  })
+})
+
+describe('healthJq / buildHealthArgv (issue #4268)', () => {
+  it('projects the failure/total pair with the window boundary baked in', () => {
+    const since = '2026-12-06T17:00:00Z'
+    expect(healthJq(since)).toBe(
+      '[.[] | select(.createdAt >= "2026-12-06T17:00:00Z")] ' +
+        'as $w | ([($w[] | select(.conclusion == "failure" or .conclusion == "startup_failure"))] | length | tostring) ' +
+        '+ "/" + ($w | length | tostring)',
+    )
+  })
+
+  it('counts startup_failure beside failure: a run stuck there keeps the liveness count alive', () => {
+    // The exact combination this mode exists for: the alert runs
+    // (liveness pass) but every run concludes startup_failure. The
+    // projection must select both conclusions.
+    expect(healthJq('2026-12-06T17:00:00Z')).toContain('.conclusion == "failure"')
+    expect(healthJq('2026-12-06T17:00:00Z')).toContain('.conclusion == "startup_failure"')
+  })
+
+  it('scopes the health argv to the alert workflow, reading both createdAt and conclusion', () => {
+    const argv = buildHealthArgv('kubestellar/console-kb', '2026-12-06T17:00:00Z')
+    expect(argv[0]).toBe('gh')
+    expect(argv).toEqual(
+      expect.arrayContaining(['run', 'list', '--repo', 'kubestellar/console-kb', '--workflow', 'scheduled-workflow-failure-issue.yml']),
+    )
+    // Both fields the projection consumes: the window boundary and
+    // the conclusion vocabulary.
+    expect(argv).toContain('createdAt,conclusion')
+    expect(argv[argv.length - 1]).toBe(healthJq('2026-12-06T17:00:00Z'))
+    // The same 100-run ceiling the liveness query carries.
+    expect(argv).toContain('100')
+  })
+
+  it('has no windowless legacy arm: the health question is meaningless without a window', () => {
+    expect(buildHealthArgv('kubestellar/console-kb').length).toBe(13)
+  })
+
+  it('honors an explicit workflow override and limit', () => {
+    const argv = buildHealthArgv('kubestellar/console-kb', '2026-12-06T17:00:00Z', 'some-other.yml', 50)
+    expect(argv).toContain('some-other.yml')
+    expect(argv).toContain('50')
+  })
+})
+
+describe('alertHealthStatus - the health verdict vocabulary (issue #4268)', () => {
+  it('maps a positive failure count over a positive total to failing, the detected state', () => {
+    expect(alertHealthStatus('2', '100')).toBe('failing')
+    expect(alertHealthStatus(1, 55)).toBe('failing')
+  })
+
+  it('maps zero failures over a non-zero total to pass: skipped is the alert\'s healthy conclusion', () => {
+    // The alert runs overwhelmingly `skipped`; a window of nothing but
+    // skipped/green runs is the healthy shape, not a failing one.
+    expect(alertHealthStatus('0', '100')).toBe('pass')
+    expect(alertHealthStatus(0, 55)).toBe('pass')
+  })
+
+  it('maps an empty window (total 0) to pass here: zero runs at all is the LIVENESS step\'s alarm', () => {
+    // The polarity split with canaryStatus: an empty window means the
+    // trigger is dead - the existing Check-alert-ran step owns that
+    // alarm. A health alarm on an empty window would double-file that
+    // step's tracker with different wording.
+    expect(alertHealthStatus('0', '0')).toBe('pass')
+  })
+
+  it('maps the literal unknown or a non-numeric pair to query_error, never a pass or failing verdict', () => {
+    expect(alertHealthStatus('unknown', '100')).toBe('query_error')
+    expect(alertHealthStatus('2', 'unknown')).toBe('query_error')
+    expect(alertHealthStatus('', '100')).toBe('query_error')
+    expect(alertHealthStatus('2', '')).toBe('query_error')
+    expect(alertHealthStatus('NaN', '100')).toBe('query_error')
+    expect(alertHealthStatus('-3', '100')).toBe('query_error')
+    expect(alertHealthStatus('2', '-3')).toBe('query_error')
+    expect(alertHealthStatus(undefined, undefined)).toBe('query_error')
+  })
+})
+
+describe('renderAlertHealthBody (issue #4268)', () => {
+  it('names the counts, the running-but-not-filing consequence, the failure modes, both URLs and the runbook', () => {
+    const body = renderAlertHealthBody({ ...BASE, failureCount: '3', totalRuns: '100' })
+    expect(body).toContain('3 of the alert workflow\'s last 100 run(s)')
+    expect(body).toContain('running but NOT filing')
+    expect(body).toContain('self-listing boundary')
+    // The job-level failure modes, never the never-runs modes the
+    // liveness body names: naming "disabled" or "broken trigger list"
+    // here would send an operator hunting for a trigger that is
+    // provably alive (the liveness step counted these runs).
+    expect(body).toContain('npm ci')
+    expect(body).toContain('dedup')
+    expect(body).not.toContain('60 days of repository inactivity')
+    expect(body).not.toContain('broken `on.workflow_run.workflows` list')
+    // The links: the watched workflow's Actions URL and the runbook.
+    expect(body).toContain('https://github.com/kubestellar/console-kb/actions/workflows/scheduled-workflow-failure-issue.yml')
+    expect(body).toContain('runbooks/incident-response-scheduled-workflow-failure.md')
+    // The canary's own run URL.
+    expect(body).toContain('https://github.com/kubestellar/console-kb/actions/runs/47618887175')
+  })
+
+  it('renders a single line, matching the plain --body usage of the alarm branch', () => {
+    const body = renderAlertHealthBody({ ...BASE, failureCount: '1', totalRuns: '4' })
+    expect(body.endsWith('\n')).toBe(true)
+    expect(body.slice(0, -1)).not.toContain('\n')
+  })
+
+  it('carries the given window hours and an explicit workflow file', () => {
+    const body = renderAlertHealthBody({
+      ...BASE,
+      workflowFile: 'some-other.yml',
+      windowHours: '12',
+      failureCount: '1',
+      totalRuns: '2',
+    })
+    expect(body).toContain('last 12h')
+    expect(body).toContain('some-other.yml')
   })
 })
 
