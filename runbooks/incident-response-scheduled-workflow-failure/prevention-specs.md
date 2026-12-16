@@ -1341,19 +1341,20 @@ before any emission, and a status/action coherence check keyed on
 this workflow's own step gating refuses the pairs a wired run can
 never produce (`stale`+`none` - the invisible-filing shape, a stale
 window's alarm branch always reached its write; a filing on a `pass`
-status unless `patrol_liveness` is `failure`, the patrol window's
-alarm being the one reachable writer; any measured action on a
-`query_error` status, the dead alert query skipping the
-patrol-liveness step). The `none` word ships ahead of its write: no
-pass arm in `alert-canary.yml` writes the leg yet, so every green
-canary run records the honest `action:"unknown"` until the workflow
-half lands the pass-arm `canary_action=none` writes and the summary
-binding reading `steps.alert-liveness.outputs.canary_action` -
-specced in the tracker's fold comment for a workflows-capable lane
-(the homebrew-tap #1028 wiring's shape, which also moves the alarm
-arms' writes ahead of the `gh` calls they follow, so a `gh` failure
-under `set -e` can no longer lose the write while the filing may
-have landed).
+status unless `patrol_liveness` is `failure` OR `scheduled_staleness`
+is `failure`, the patrol window's alarm and the scheduled-staleness
+window's alarm being the two reachable writers; any measured action
+on a `query_error` status, the dead alert query skipping both
+steps). The `none` word ships ahead of its write: no pass arm in
+`alert-canary.yml` writes the leg yet, so every green canary run
+records the honest `action:"unknown"` until the workflow half lands
+the pass-arm `canary_action=none` writes and the summary binding
+reading `steps.alert-liveness.outputs.canary_action` - specced in
+the tracker's fold comment for a workflows-capable lane (the
+homebrew-tap #1028 wiring's shape, which also moves the alarm arms'
+writes ahead of the `gh` calls they follow, so a `gh` failure under
+`set -e` can no longer lose the write while the filing may have
+landed).
 
 Why the step is owed: the canary is the alerting layer's own
 watchdog, and its job log before the step carried only the two

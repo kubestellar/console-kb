@@ -667,11 +667,12 @@ any emission, and a status/action coherence check keyed on the
 canary workflow's own step gating refuses the pairs a wired run can
 never produce - `stale`+`none` (the invisible-filing shape: a stale
 window's alarm branch always reached its write), a filing action on
-a `pass` status unless `patrol_liveness` is `failure` (the patrol
-window's alarm is the one reachable writer of a filing on a
-pass-status run), and any measured action on a `query_error` status
-(the dead alert query skips the patrol-liveness step, so nothing
-could have filed). The `none` word is in the vocabulary ahead of the
+a `pass` status unless `patrol_liveness` is `failure` OR
+`scheduled_staleness` is `failure` (the patrol window's alarm and the
+scheduled-staleness window's alarm are the two reachable writers of a
+filing on a pass-status run), and any measured action on a
+`query_error` status (the dead alert query skips both steps, so
+nothing could have filed). The `none` word is in the vocabulary ahead of the
 write that will use it: **no pass arm in `alert-canary.yml` writes
 the leg yet** (the two alarm branches write `CANARY_ACTION` to
 `$GITHUB_ENV`, but the `COUNT -gt 0` arms of both liveness steps
@@ -696,7 +697,7 @@ pinned in both directions by
 tap's `test_canary_summary_wiring_doc_drift.py` shape, its #901
 family). The by-hand form still works from any checkout:
 `REPOSITORY=kubestellar/console-kb CANARY_STATUS=pass RUN_COUNT=<n>
-PATROL_LIVENESS=success
+PATROL_LIVENESS=success SCHEDULED_STALENESS=success
 node scripts/workflow-failure-notify.mjs canary-summary`.
 
 One more blind spot of the same shape, this time a whole set at

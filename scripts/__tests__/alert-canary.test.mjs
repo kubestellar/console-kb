@@ -339,41 +339,59 @@ describe('CANARY_ACTION_VOCABULARY / isCanaryActionValue', () => {
 describe('canaryActionCoheres - the status/action pair check keyed on the workflow\'s step gating', () => {
   // Every pair a wired run can produce, per the alert-canary.yml
   // gating: the alert-liveness step runs first (a pass status means
-  // its alarm never ran), the patrol-liveness step runs after a
-  // successful alert step (so a filing on a pass status can only be
-  // the patrol window's alarm, which reads patrol_liveness failure),
-  // and a failed alert step skips the patrol step entirely.
+  // its alarm never ran), the patrol-liveness step AND the
+  // scheduled-staleness step run after a successful alert step (so a
+  // filing on a pass status can be the patrol window's alarm OR the
+  // scheduled-staleness window's alarm), and a failed alert step
+  // skips both steps entirely.
 
-  it('pass pairs none, skipped and unknown for any patrol_liveness', () => {
+  it('pass pairs none, skipped and unknown for any patrol_liveness and scheduled_staleness', () => {
     for (const action of ['none', 'skipped', 'unknown']) {
-      for (const leg of ['success', 'failure', 'skipped', 'unknown']) {
-        expect(
-          canaryActionCoheres({ status: 'pass', action, patrolLiveness: leg }),
-          `pass+${action}/${leg}`,
-        ).toBe(true)
+      for (const patrol of ['success', 'failure', 'skipped', 'unknown']) {
+        for (const sched of ['success', 'failure', 'skipped', 'unknown']) {
+          expect(
+            canaryActionCoheres({ status: 'pass', action, patrolLiveness: patrol, scheduledStaleness: sched }),
+            `pass+${action}/${patrol}/${sched}`,
+          ).toBe(true)
+        }
       }
     }
   })
 
-  it('pass pairs a filing ONLY when the patrol window detected (patrol_liveness failure)', () => {
-    // The one reachable writer of a filing action on a pass-status
-    // run is the patrol-liveness step's alarm; anything else is a
-    // crossed binding.
+  it('pass pairs a filing when EITHER the patrol window OR the scheduled-staleness window detected', () => {
+    // A filing on a pass status is coherent as the patrol window's
+    // alarm (patrol_liveness failure) OR the scheduled-staleness
+    // window's alarm (scheduled_staleness failure); anything else is
+    // a crossed binding.
     expect(
-      canaryActionCoheres({ status: 'pass', action: 'comment', patrolLiveness: 'failure' }),
+      canaryActionCoheres({ status: 'pass', action: 'comment', patrolLiveness: 'failure', scheduledStaleness: 'success' }),
     ).toBe(true)
     expect(
-      canaryActionCoheres({ status: 'pass', action: 'issue', patrolLiveness: 'failure' }),
+      canaryActionCoheres({ status: 'pass', action: 'issue', patrolLiveness: 'failure', scheduledStaleness: 'success' }),
     ).toBe(true)
-    for (const leg of ['success', 'skipped', 'cancelled', 'unknown']) {
-      expect(
-        canaryActionCoheres({ status: 'pass', action: 'comment', patrolLiveness: leg }),
-        `pass+comment/${leg}`,
-      ).toBe(false)
-      expect(
-        canaryActionCoheres({ status: 'pass', action: 'issue', patrolLiveness: leg }),
-        `pass+issue/${leg}`,
-      ).toBe(false)
+    expect(
+      canaryActionCoheres({ status: 'pass', action: 'comment', patrolLiveness: 'success', scheduledStaleness: 'failure' }),
+    ).toBe(true)
+    expect(
+      canaryActionCoheres({ status: 'pass', action: 'issue', patrolLiveness: 'success', scheduledStaleness: 'failure' }),
+    ).toBe(true)
+    expect(
+      canaryActionCoheres({ status: 'pass', action: 'comment', patrolLiveness: 'failure', scheduledStaleness: 'failure' }),
+    ).toBe(true)
+    expect(
+      canaryActionCoheres({ status: 'pass', action: 'issue', patrolLiveness: 'failure', scheduledStaleness: 'failure' }),
+    ).toBe(true)
+    for (const patrol of ['success', 'skipped', 'cancelled', 'unknown']) {
+      for (const sched of ['success', 'skipped', 'cancelled', 'unknown']) {
+        expect(
+          canaryActionCoheres({ status: 'pass', action: 'comment', patrolLiveness: patrol, scheduledStaleness: sched }),
+          `pass+comment/${patrol}/${sched}`,
+        ).toBe(false)
+        expect(
+          canaryActionCoheres({ status: 'pass', action: 'issue', patrolLiveness: patrol, scheduledStaleness: sched }),
+          `pass+issue/${patrol}/${sched}`,
+        ).toBe(false)
+      }
     }
   })
 

@@ -247,7 +247,7 @@ describe('canary-summary run-wide action leg wiring (the tracker fold on #4249)'
     expect(lib).toContain('CANARY_ACTION_VOCABULARY')
     expect(lib).toContain('canaryActionCoheres')
     expect(script).toContain('isCanaryActionValue(canaryAction)')
-    expect(script).toContain('canaryActionCoheres({ status, action: canaryAction, patrolLiveness })')
+    expect(script).toContain('canaryActionCoheres({ status, action: canaryAction, patrolLiveness, scheduledStaleness })')
   })
 
   it('once a pass arm writes the leg, the not-yet wording must be gone and the write must exist', () => {

@@ -649,17 +649,18 @@ export function main(mode, env = process.env) {
       // class the #4238 PATROL_ACTION pair checks reject), keyed on
       // the canary workflow's own step gating: a pass window never
       // reaches the alert window's filing arms (a filing action on a
-      // pass status is the PATROL window's alarm, coherent only with
-      // that step's detected failure outcome), a stale window's alarm
-      // always reached its write (so none/skipped is the
-      // invisible-filing shape), and a dead alert query skips the
-      // patrol step entirely (nothing could have filed). An unknown
-      // action keeps every status - the one-sided rule the sibling
-      // coherence guards carry (a by-hand run that binds nothing is
-      // unmeasured, not wrong).
-      if (!canaryActionCoheres({ status, action: canaryAction, patrolLiveness })) {
+      // pass status is the PATROL window's alarm OR the scheduled-
+      // staleness window's alarm, coherent only with those steps'
+      // detected failure outcomes), a stale window's alarm always
+      // reached its write (so none/skipped is the invisible-filing
+      // shape), and a dead alert query skips the patrol step entirely
+      // (nothing could have filed). An unknown action keeps every
+      // status - the one-sided rule the sibling coherence guards
+      // carry (a by-hand run that binds nothing is unmeasured, not
+      // wrong).
+      if (!canaryActionCoheres({ status, action: canaryAction, patrolLiveness, scheduledStaleness })) {
         process.stderr.write(
-          `workflow-failure-notify.mjs: canary-summary: CANARY_ACTION '${canaryAction}' does not cohere with CANARY_STATUS '${status}' (patrol_liveness '${patrolLiveness}')\n`,
+          `workflow-failure-notify.mjs: canary-summary: CANARY_ACTION '${canaryAction}' does not cohere with CANARY_STATUS '${status}' (patrol_liveness '${patrolLiveness}', scheduled_staleness '${scheduledStaleness}')\n`,
         )
         process.exit(1)
       }

@@ -369,6 +369,76 @@ describe('workflow-failure-notify.mjs main() — canary-summary', () => {
     })
   })
 
+  it('accepts a filing action on a pass status when the scheduled-staleness window detected (the third window\'s alarm)', async () => {
+    // The NEW reachable writer (issue #4256): the scheduled-staleness
+    // step's alarm, read through the record as scheduled_staleness
+    // failure. The record emits at info level and exit 0 - the alarm
+    // belongs to the step that filed it.
+    const { main } = await loadModule()
+    const result = main('canary-summary', {
+      ...SUMMARY_ENV,
+      CANARY_ACTION: 'comment',
+      PATROL_LIVENESS: 'success',
+      SCHEDULED_STALENESS: 'failure',
+    })
+    expect(result).toBe(0)
+    expect(exitSpy).not.toHaveBeenCalled()
+    const record = JSON.parse(recordLine(writeSpy))
+    expect(record).toMatchObject({
+      status: 'pass',
+      action: 'comment',
+      patrol_liveness: 'success',
+      scheduled_staleness: 'failure',
+      level: 'info',
+    })
+  })
+
+  it('accepts a filing action on a pass status when BOTH windows detected', async () => {
+    // Both the patrol-liveness step and the scheduled-staleness step
+    // filed; either one makes the filing coherent.
+    const { main } = await loadModule()
+    const result = main('canary-summary', {
+      ...SUMMARY_ENV,
+      CANARY_ACTION: 'comment',
+      PATROL_LIVENESS: 'failure',
+      SCHEDULED_STALENESS: 'failure',
+    })
+    expect(result).toBe(0)
+    expect(exitSpy).not.toHaveBeenCalled()
+    const record = JSON.parse(recordLine(writeSpy))
+    expect(record).toMatchObject({
+      status: 'pass',
+      action: 'comment',
+      patrol_liveness: 'failure',
+      scheduled_staleness: 'failure',
+      level: 'info',
+    })
+  })
+
+  it('refuses a filing action on a pass status when NEITHER window detected', async () => {
+    // A filing on a pass status is coherent ONLY as one of the two
+    // windows' alarms; with both patrol_liveness and
+    // scheduled_staleness not failure, it is a crossed binding.
+    const { main } = await loadModule()
+    exitSpy.mockImplementation((code) => {
+      throw new Error(`__PROCESS_EXIT_${code}__`)
+    })
+    expect(() =>
+      main('canary-summary', {
+        ...SUMMARY_ENV,
+        CANARY_ACTION: 'comment',
+        PATROL_LIVENESS: 'success',
+        SCHEDULED_STALENESS: 'success',
+      }),
+    ).toThrow('__PROCESS_EXIT_1__')
+    expect(stderrSpy).toHaveBeenCalledWith(
+      expect.stringContaining("CANARY_ACTION 'comment' does not cohere with CANARY_STATUS 'pass'"),
+    )
+    expect(stderrSpy).toHaveBeenCalledWith(
+      expect.stringContaining("scheduled_staleness 'success'"),
+    )
+  })
+
   it('accepts the pass-arm none write the workflow half will land (vocabulary ships ahead of the write)', async () => {
     // Until the workflow half lands its pass-arm canary_action=none
     // write (specced in the fold comment on the tracker), every
