@@ -50,7 +50,13 @@ describe('workflow-failure-notify.mjs main() — scheduled-staleness', () => {
   beforeEach(() => {
     writeSpy = vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
     stderrSpy = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
-    exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => undefined)
+    // The exit spy throws the sentinel so execution STOPS at the exit
+    // the way a real process.exit does (the patrol-canary-main
+    // convention): the mode's later statements must not run after a
+    // fail-fast exit, and an assertion can observe the sentinel.
+    exitSpy = vi.spyOn(process, 'exit').mockImplementation((code) => {
+      throw new Error(`__PROCESS_EXIT_${code}__`)
+    })
     execFileSyncMock.mockReset()
   })
   afterEach(() => {
@@ -123,8 +129,9 @@ describe('workflow-failure-notify.mjs main() — scheduled-staleness', () => {
       throw new Error('gh: connection refused')
     })
     const { main } = await loadModule()
-    main('scheduled-staleness', { ...COUNT_ENV })
-    expect(exitSpy).toHaveBeenCalledWith(1)
+    expect(() => main('scheduled-staleness', { ...COUNT_ENV })).toThrow(
+      '__PROCESS_EXIT_1__',
+    )
     const output = writeSpy.mock.calls.map(([chunk]) => chunk).join('')
     expect(output).not.toContain('late_count=')
     const stderrOutput = stderrSpy.mock.calls.map(([chunk]) => chunk).join('')
@@ -134,8 +141,7 @@ describe('workflow-failure-notify.mjs main() — scheduled-staleness', () => {
   it('fails fast on a missing REPOSITORY', async () => {
     execFileSyncMock.mockReturnValue('\n')
     const { main } = await loadModule()
-    main('scheduled-staleness', {})
-    expect(exitSpy).toHaveBeenCalledWith(1)
+    expect(() => main('scheduled-staleness', {})).toThrow('__PROCESS_EXIT_1__')
   })
 })
 
@@ -146,7 +152,9 @@ describe('workflow-failure-notify.mjs main() — scheduled-staleness-body', () =
   beforeEach(() => {
     writeSpy = vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
     stderrSpy = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
-    exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => undefined)
+    exitSpy = vi.spyOn(process, 'exit').mockImplementation((code) => {
+      throw new Error(`__PROCESS_EXIT_${code}__`)
+    })
   })
   afterEach(() => {
     vi.restoreAllMocks()
@@ -169,12 +177,13 @@ describe('workflow-failure-notify.mjs main() — scheduled-staleness-body', () =
 
   it('exits 1 naming the file when LATE_FILES names a workflow outside the table', async () => {
     const { main } = await loadModule()
-    main('scheduled-staleness-body', {
-      ...BODY_ENV,
-      LATE_FILES: 'no-such-workflow.yml',
-      LATE_AGES: '1h',
-    })
-    expect(exitSpy).toHaveBeenCalledWith(1)
+    expect(() =>
+      main('scheduled-staleness-body', {
+        ...BODY_ENV,
+        LATE_FILES: 'no-such-workflow.yml',
+        LATE_AGES: '1h',
+      }),
+    ).toThrow('__PROCESS_EXIT_1__')
     const stderrOutput = stderrSpy.mock.calls.map(([chunk]) => chunk).join('')
     expect(stderrOutput).toContain('no-such-workflow.yml')
     expect(stderrOutput).toContain('SCHEDULED_WATCH_TABLE')
@@ -189,8 +198,9 @@ describe('workflow-failure-notify.mjs main() — scheduled-staleness-body', () =
         LATE_AGES: '80.2h',
       }
       delete env[key]
-      main('scheduled-staleness-body', env)
-      expect(exitSpy, `missing ${key}`).toHaveBeenCalledWith(1)
+      expect(() => main('scheduled-staleness-body', env), `missing ${key}`).toThrow(
+        '__PROCESS_EXIT_1__',
+      )
     }
   })
 })
