@@ -27,6 +27,17 @@
  * cadence: any run in the window, whatever its conclusion, proves the
  * trigger is alive.
  *
+ * The HEALTH question is the second blind spot this module closes
+ * (issue #4268): liveness counts conclusions-free, so an alert stuck
+ * at 100% `failure` reads `run_count=100, status: pass` while every
+ * protection it verifies is offline. `healthJq`/`buildHealthArgv`
+ * count `failure`/`startup_failure` conclusions inside the same
+ * window, `alertHealthStatus` classifies the pair (an empty window is
+ * the LIVENESS step's alarm, not this mode's), and
+ * `renderAlertHealthBody` carries the job-level failure-mode wording
+ * a failing alert dies of - never the never-runs modes the liveness
+ * body already names.
+ *
  * This file mirrors the lib-module-plus-thin-CLI convention
  * `workflow-failure-notify.mjs`/`lib/workflow-failure-notify.mjs`
  * established for the alert workflow itself: the pure functions are
@@ -112,6 +123,81 @@ export function buildCountArgv(repository, sinceIso, workflowFile = ALERT_WORKFL
 }
 
 /**
+ * The `--jq` projection for the health query: a single `failure/total`
+ * pair, the counts of runs whose conclusion is `failure` or
+ * `startup_failure` and of all runs in the window.
+ *
+ * The health question is a DIFFERENT question from the liveness one
+ * (`countJq`): liveness asks "did the alert run at all" and cannot
+ * filter on conclusion (the alert's runs are overwhelmingly
+ * `skipped`, so a conclusion filter cannot answer it), while health
+ * asks "of the runs the liveness window already counted, how many
+ * concluded failing". The window comparison is the same load-bearing
+ * `>=` boundary `countJq` carries (#4077): without it the count is
+ * the newest page's and a workflow with 100 historical failures reads
+ * `total=100` forever, alive or dead.
+ *
+ * `startup_failure` is counted alongside `failure` because it is the
+ * other mode the alert's own job gate can never report for itself
+ * (a `workflow_run` arm never fires for a source run that failed at
+ * startup - the runbook's dead-arm record), and because a run stuck
+ * at `startup_failure` still produces fresh `createdAt` values that
+ * keep the LIVENESS count non-zero: the exact combination where the
+ * existing canary reads `run_count=100, status: pass` while every
+ * protection it verifies is offline.
+ *
+ * Output contract: one line `<failures>/<total>`, both integers, so
+ * the CLI's single-output contract (one line the alarm branch
+ * consumes) holds for both counts.
+ *
+ * @param {string} sinceIso - the window's lower bound, an ISO-8601
+ *   UTC instant at second precision (windowCutoffIso's output)
+ * @returns {string} the jq expression
+ */
+export function healthJq(sinceIso) {
+  return (
+    `[.[] | select(.createdAt >= "${sinceIso}")] ` +
+    'as $w | ([($w[] | select(.conclusion == "failure" or .conclusion == "startup_failure"))] | length | tostring) ' +
+    '+ "/" + ($w | length | tostring)'
+  )
+}
+
+/**
+ * Builds the `gh run list` argv for the canary's health query.
+ *
+ * Same shape as {@link buildCountArgv} (server-side projection, the
+ * same limit ceiling) but reading `conclusion` instead of `createdAt`
+ * alone: the projection needs both fields to count failures inside
+ * the window and the window's total.
+ *
+ * @param {string} repository - e.g. "kubestellar/console-kb"
+ * @param {string} sinceIso - the window's lower bound, REQUIRED (the
+ *   health question is meaningless without a window; there is no
+ *   windowless backward-compat arm here because no caller predates
+ *   the window - the #4077 lesson landed with the liveness twin)
+ * @param {string} [workflowFile] - defaults to ALERT_WORKFLOW_FILE
+ * @param {number} [limit] - the `--limit` ceiling (default 100)
+ * @returns {string[]} the argv, with the `gh` binary as argv[0]
+ */
+export function buildHealthArgv(repository, sinceIso, workflowFile = ALERT_WORKFLOW_FILE, limit = 100) {
+  return [
+    'gh',
+    'run',
+    'list',
+    '--repo',
+    repository,
+    '--workflow',
+    workflowFile,
+    '--limit',
+    String(limit),
+    '--json',
+    'createdAt,conclusion',
+    '--jq',
+    healthJq(sinceIso),
+  ]
+}
+
+/**
  * The ISO-8601 instant `windowHours` before `now`, truncated to whole
  * seconds (GitHub's `createdAt` values carry no sub-second precision
  * for workflow runs, and string comparison against a longer timestamp
@@ -150,6 +236,106 @@ export function windowCutoffIso(windowHours, now = new Date()) {
  */
 export function canaryStatus(runCount) {
   return runCountStatus(runCount, 'pass', 'stale')
+}
+
+/**
+ * The health verdict from a measured failure count over the window's
+ * run total: the second question the canary asks about the alert
+ * workflow, after the liveness one `canaryStatus` answers.
+ *
+ * The polarity split with `canaryStatus` is load-bearing:
+ *   - `failing` is the DETECTED state (at least one alert run in the
+ *     window concluded `failure`/`startup_failure`) - the alarm the
+ *     health step files, not a canary failure - so it maps to exit 0
+ *     for the count step itself;
+ *   - `pass` means every in-window run concluded green or skipped
+ *     (the alert's healthy shape: its `if:` gate skips the vast
+ *     majority of source completions, so `skipped` is the healthy
+ *     conclusion, not a failing one);
+ *   - an EMPTY window (total 0) is `pass` here, not this mode's
+ *     alarm: zero runs at all is the LIVENESS question's detected
+ *     state, and the existing `Check alert workflow ran in last 24h`
+ *     step owns it - a health alarm on an empty window would double-
+ *     file that step's tracker with different wording;
+ *   - `query_error` is the canary's own query failing and must never
+ *     read as a pass or a failing window (the same rule every
+ *     detector record in this repository carries).
+ *
+ * @param {number|string} failureCount - the measured count of
+ *        `failure`/`startup_failure` conclusions in the window
+ * @param {number|string} totalRuns - the window's total run count
+ * @returns {'pass'|'failing'|'query_error'} the status vocabulary
+ */
+export function alertHealthStatus(failureCount, totalRuns) {
+  const failures = Number(failureCount)
+  const total = Number(totalRuns)
+  // The literal failed-query marker or a non-numeric value is a
+  // broken query result, not a zero: only a well-formed pair may read
+  // as a verdict (the runCountStatus rule, applied to both legs -
+  // either one unparsable makes the pair unparsable).
+  if (
+    failureCount === 'unknown' ||
+    totalRuns === 'unknown' ||
+    failureCount === '' ||
+    totalRuns === '' ||
+    failureCount === undefined ||
+    totalRuns === undefined ||
+    failureCount === null ||
+    totalRuns === null
+  ) {
+    return 'query_error'
+  }
+  if (!Number.isFinite(failures) || !Number.isFinite(total)) return 'query_error'
+  if (failures < 0 || total < 0) return 'query_error'
+  return failures > 0 ? 'failing' : 'pass'
+}
+
+/**
+ * The canary's issue/comment body when the alert workflow's own runs
+ * are FAILING (the health mode's alarm; the mirror of
+ * {@link renderCanaryBody}'s never-runs alarm). Single line, the same
+ * plain `--body` usage shape, with the failure-mode wording a FAILING
+ * alert dies of: not the never-runs modes (disabled, broken trigger
+ * list) but the job-level ones (a failing step after the gate
+ * selected a source run - `npm ci`, the dedup query's exit-1, the
+ * `gh issue create` call - or a `startup_failure` of the alert's own
+ * file). Naming the never-runs modes here would send an operator
+ * hunting for a trigger that is provably alive: the liveness step
+ * counted these runs.
+ *
+ * @param {object} args
+ * @param {string} args.repository - e.g. "kubestellar/console-kb"
+ * @param {string} [args.workflowFile] - defaults to ALERT_WORKFLOW_FILE
+ * @param {string} args.githubServerUrl - e.g. "https://github.com"
+ * @param {string} args.canaryRunId - the canary's own run id
+ * @param {string} args.windowHours - rendered into the body
+ * @param {string} args.failureCount - the measured failing count
+ * @param {string} args.totalRuns - the window's total run count
+ * @returns {string} the single-line body
+ */
+export function renderAlertHealthBody({
+  repository,
+  workflowFile = ALERT_WORKFLOW_FILE,
+  githubServerUrl,
+  canaryRunId,
+  windowHours,
+  failureCount,
+  totalRuns,
+}) {
+  return (
+    `${failureCount} of the alert workflow's last ${totalRuns} run(s) in the ` +
+    `last ${windowHours}h concluded \`failure\`/\`startup_failure\`, so the alert ` +
+    'is running but NOT filing: every job-level failure alert it owes the ' +
+    'watched workflows is offline while its runs still count as liveness. ' +
+    'The alert cannot watch itself (the self-listing boundary), the patrol ' +
+    'scopes to `pull_request_target` `startup_failure` bursts, and the ' +
+    'scheduled-set staleness watch reads only run age - a failing run keeps ' +
+    `a fresh timestamp. Check ${githubServerUrl}/${repository}/actions/workflows/${workflowFile} ` +
+    'for the failing run\'s log (commonly a failed `npm ci`, the dedup ' +
+    'query\'s dead-query exit 1, or the `gh issue create` call) and see ' +
+    'runbooks/incident-response-scheduled-workflow-failure.md. Canary ' +
+    `run: ${githubServerUrl}/${repository}/actions/runs/${canaryRunId}\n`
+  )
 }
 
 /**

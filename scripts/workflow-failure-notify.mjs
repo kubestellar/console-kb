@@ -13,6 +13,8 @@
  *   node scripts/workflow-failure-notify.mjs failed-jobs
  *   node scripts/workflow-failure-notify.mjs canary-run-count
  *   node scripts/workflow-failure-notify.mjs canary-body
+ *   node scripts/workflow-failure-notify.mjs alert-canary-failure-count
+ *   node scripts/workflow-failure-notify.mjs alert-canary-failure-body
  *   node scripts/workflow-failure-notify.mjs patrol-canary-run-count
  *   node scripts/workflow-failure-notify.mjs patrol-canary-body
  *   node scripts/workflow-failure-notify.mjs select-tracker
@@ -66,6 +68,27 @@
  *   GITHUB_RUN_ID     - the canary's own run id
  * canary-body prints the single-line issue/comment body used when the
  * alert workflow itself has not run in the window.
+ * alert-canary-failure-count mode uses (to be called from the health
+ * step of alert-canary.yml beside the liveness step; issue #4268):
+ *   REPOSITORY      - e.g. "kubestellar/console-kb"
+ * alert-canary-failure-count optional:
+ *   GH              - override the gh binary (used by tests)
+ *   WINDOW_HOURS    - lookback window in hours (default 24, the same
+ *                     window canary-run-count reads)
+ * alert-canary-failure-count prints one `failure_count=<N>` line and
+ * one `total=<M>` line - the count of the alert workflow's in-window
+ * runs that concluded `failure`/`startup_failure`, over the window's
+ * total run count - and exits 0 whatever the counts (a non-zero
+ * failure count is the DETECTED state, the alarm branch belongs to
+ * the caller) and 1 on a failed or unparsable query so a dead query
+ * can never read as a healthy window.
+ * alert-canary-failure-body also requires:
+ *   GITHUB_SERVER_URL - e.g. "https://github.com"
+ *   GITHUB_RUN_ID     - the canary's own run id
+ *   FAILURE_COUNT     - the count mode's failure_count value
+ *   TOTAL_RUNS        - the count mode's total value
+ * alert-canary-failure-body prints the single-line issue/comment body
+ * used when the alert workflow's own runs are failing.
  * canary-summary mode uses (to be called from an `if: always()` step of
  * .github/workflows/alert-canary.yml once the workflow half lands, the
  * same two-half shape patrol-summary took in startup-failure-patrol.yml;
@@ -169,7 +192,9 @@ import {
 } from './lib/workflow-failure-notify.mjs'
 import {
   buildCountArgv,
+  buildHealthArgv,
   renderCanaryBody,
+  renderAlertHealthBody,
   windowCutoffIso,
   DEFAULT_WINDOW_HOURS,
   buildCanarySummaryRecord,
@@ -208,6 +233,56 @@ function requireEnv(name, env) {
 function nowUtc(env) {
   if (env.NOW) return env.NOW
   return new Date().toISOString().replace('T', ' ').replace(/\.\d+Z$/, ' UTC')
+}
+
+/**
+ * Runs one of the alert-workflow `gh run list` queries (the liveness
+ * count or the health pair) and returns its validated single-line
+ * stdout. Shared by canary-run-count and alert-canary-failure-count so
+ * the two canary questions share one failed-query policy (exit 1 with
+ * a structured error record, never a printed count - a false all-clear
+ * is the failure mode both modes exist to prevent) and one clock
+ * derivation (windowCutoffIso at the call site).
+ *
+ * The argv arrives fully built from the lib half (buildCountArgv /
+ * buildHealthArgv), env-bounded, and is ledgered at each caller's
+ * execFileSync line in .github/exec-sites.txt.
+ *
+ * @param {string} ghBin - the gh binary (env.GH or 'gh')
+ * @param {string[]} argv - the full argv with the binary as argv[0]
+ * @param {RegExp} shape - the validation the single output line must
+ *        satisfy (a bare count, or a failure/total pair)
+ * @param {string} expected - the human wording for the shape, used in
+ *        the error when gh answers something else
+ * @param {{repository: string, windowHours: number, sinceIso: string}} fields
+ *        - the structured-record fields for the failure log
+ * @returns {string} the validated, trimmed stdout line
+ */
+function runAlertQuery(ghBin, argv, shape, expected, fields) {
+  const [, ...ghArgs] = argv
+  let out
+  try {
+    // stdio pipes stderr through to the caller's log (rate-limit and
+    // deprecation warnings must not be swallowed), while stdout stays
+    // the single-line contract the alarm branch consumes.
+    out = execFileSync(ghBin, ghArgs, { encoding: 'utf8' }).trim()
+    if (!shape.test(out)) {
+      throw new Error(`unexpected gh output (expected ${expected}, got ${JSON.stringify(out)})`)
+    }
+  } catch (err) {
+    // A dead query must fail the canary, never read as a clean or a
+    // stale window: exit 1 with a diagnostic, no count line (the
+    // mirror of the patrol's list-runs contract, and of the sibling
+    // repos' canary-run-count: a false all-clear is the failure mode
+    // this canary exists to prevent).
+    log.error('gh run list failed', {
+      workflow: 'scheduled-workflow-failure-issue.yml',
+      ...fields,
+      error: err instanceof Error ? err.message : String(err),
+    })
+    process.exit(1)
+  }
+  return out
 }
 
 /**
@@ -299,35 +374,16 @@ export function main(mode, env = process.env) {
       // runs forever and the canary reads pass while the alert is
       // offline).
       const sinceIso = windowCutoffIso(windowHours)
-      let count
-      try {
-        // stdio pipes stderr through to the caller's log (rate-limit and
-        // deprecation warnings must not be swallowed), while stdout stays
-        // the single `run_count=<N>` line contract the alarm branch
-        // consumes. argv is env-bounded (REPOSITORY plus a constant
-        // projection) and is ledgered at this line in
-        // .github/exec-sites.txt.
-        const argv = buildCountArgv(repository, sinceIso)
-        const [, ...ghArgs] = argv
-        count = execFileSync(ghBin, ghArgs, { encoding: 'utf8' }).trim()
-        if (!/^\d+$/.test(count)) {
-          throw new Error(`unexpected gh output (expected a count, got ${JSON.stringify(count)})`)
-        }
-      } catch (err) {
-        // A dead query must fail the canary, never read as a clean or a
-        // stale window: exit 1 with a diagnostic, no count line (the
-        // mirror of the patrol's list-runs contract, and of the sibling
-        // repos' canary-run-count: a false all-clear is the failure mode
-        // this canary exists to prevent).
-        log.error('gh run list failed', {
-          repository,
-          workflow: 'scheduled-workflow-failure-issue.yml',
-          windowHours,
-          sinceIso,
-          error: err instanceof Error ? err.message : String(err),
-        })
-        process.exit(1)
-      }
+      // argv is env-bounded (REPOSITORY plus a constant projection) and
+      // is ledgered at the shared helper's execFileSync line in
+      // .github/exec-sites.txt.
+      const count = runAlertQuery(
+        ghBin,
+        buildCountArgv(repository, sinceIso),
+        /^\d+$/,
+        'a count',
+        { repository, windowHours, sinceIso },
+      )
       process.stdout.write(`run_count=${count}\n`)
       return 0
     }
@@ -341,6 +397,62 @@ export function main(mode, env = process.env) {
           githubServerUrl,
           canaryRunId,
           windowHours: String(canaryWindowHours(env)),
+        }),
+      )
+      return 0
+    }
+    case 'alert-canary-failure-count': {
+      // The health half of the alert canary (issue #4268): the
+      // liveness mode above counts the alert's runs conclusions-free
+      // (correctly - its runs are overwhelmingly `skipped`, so a
+      // conclusion filter cannot answer "did it run"), which means an
+      // alert stuck failing reads run_count=100 and the canary's own
+      // record prints status: pass while every protection the alert
+      // owes the watched workflows is offline. This mode asks the
+      // complementary question: of the runs the same window counted,
+      // how many concluded `failure`/`startup_failure`. Prints one
+      // `failure_count=<N>` line and one `total=<M>` line; exits 0
+      // whatever the counts (a non-zero failure count is the DETECTED
+      // state - the alarm branch belongs to the caller) and 1 on a
+      // dead or unparsable query so a dead query can never read as a
+      // healthy window.
+      const repository = requireEnv('REPOSITORY', env)
+      const windowHours = canaryWindowHours(env)
+      const ghBin = env.GH || 'gh'
+      // The boundary instant is computed here so the count and any
+      // diagnostics share one clock, the same shape canary-run-count
+      // takes: a run older than the cutoff does not count, so the
+      // window cannot ride yesterday's failures forever (#4077).
+      const sinceIso = windowCutoffIso(windowHours)
+      // argv is env-bounded (REPOSITORY plus a constant projection) and
+      // is ledgered at the shared helper's execFileSync line in
+      // .github/exec-sites.txt.
+      const pair = runAlertQuery(
+        ghBin,
+        buildHealthArgv(repository, sinceIso),
+        /^\d+\/\d+$/,
+        'a failure/total pair',
+        { repository, windowHours, sinceIso },
+      )
+      const [failureCount, totalRuns] = pair.split('/')
+      process.stdout.write(`failure_count=${failureCount}\n`)
+      process.stdout.write(`total=${totalRuns}\n`)
+      return 0
+    }
+    case 'alert-canary-failure-body': {
+      const repository = requireEnv('REPOSITORY', env)
+      const githubServerUrl = requireEnv('GITHUB_SERVER_URL', env)
+      const canaryRunId = requireEnv('GITHUB_RUN_ID', env)
+      const failureCount = requireEnv('FAILURE_COUNT', env)
+      const totalRuns = requireEnv('TOTAL_RUNS', env)
+      process.stdout.write(
+        renderAlertHealthBody({
+          repository,
+          githubServerUrl,
+          canaryRunId,
+          windowHours: String(canaryWindowHours(env)),
+          failureCount,
+          totalRuns,
         }),
       )
       return 0
@@ -711,7 +823,7 @@ export function main(mode, env = process.env) {
     }
     default:
       process.stderr.write(
-        `workflow-failure-notify.mjs: unknown mode '${mode}' (expected comment-body|issue-body|failed-jobs|canary-run-count|canary-body|patrol-canary-run-count|patrol-canary-body|select-tracker|scheduled-staleness|scheduled-staleness-body|canary-summary)\n`,
+        `workflow-failure-notify.mjs: unknown mode '${mode}' (expected comment-body|issue-body|failed-jobs|canary-run-count|canary-body|alert-canary-failure-count|alert-canary-failure-body|patrol-canary-run-count|patrol-canary-body|select-tracker|scheduled-staleness|scheduled-staleness-body|canary-summary)\n`,
       )
       process.exit(1)
   }

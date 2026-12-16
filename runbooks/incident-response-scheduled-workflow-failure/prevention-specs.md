@@ -1856,3 +1856,128 @@ Operational notes:
 ```sh
 LINT_JOB_STATUS=success REPOSITORY=kubestellar/console-kb node scripts/lint-summary.mjs
 ```
+
+### Spec 16: `alert-canary.yml` alert-health step (the alert's own job-level failure mode, from #4268)
+
+Not yet landed. The tested script half exists on `master`:
+`scripts/workflow-failure-notify.mjs`'s `alert-canary-failure-count`
+and `alert-canary-failure-body` modes, with the pure helpers
+(`healthJq`, `buildHealthArgv`, `alertHealthStatus`,
+`renderAlertHealthBody`) in `scripts/lib/alert-canary.mjs`, covered by
+`scripts/__tests__/alert-canary.test.mjs` (the pure helpers) and the
+in-process `main()` suite
+`scripts/__tests__/workflow-failure-notify-alert-health-main.test.mjs`.
+No executed line of any workflow invokes either mode yet. This spec is
+the durable in-repo home for the step YAML.
+
+The gap this step closes: the alert workflow
+(`scheduled-workflow-failure-issue.yml`) is the only automated
+detector for a job-level `failure` of every workflow in this runbook's
+Scope table, and its own three failure modes have three different
+coverage states. The never-runs mode is covered (the canary's
+`Check alert workflow ran in last 24h` step counts its runs
+conclusions-free). The `startup_failure` mode is uncovered by physics
+(a `workflow_run`-triggered arm never fires for a source run that
+failed at startup, and the alert cannot watch itself). The job-level
+`failure` mode - the alert RUNS, its `if:` gate correctly selects a
+failing source run, and the alert's own steps die - was uncovered by
+anything: the liveness count reads `run_count=100` on a fleet stuck at
+100% `failure` (any conclusion proves the trigger is alive, which is
+correct for liveness and blind to health), the patrol scopes to
+`pull_request_target` `startup_failure` bursts only, and the
+scheduled-set staleness watch reads only run age, which a failing run
+keeps fresh forever. Verified on master @ `b621d3d4`: the alert holds
+zero failures ever (55 `success`, ~2500 `skipped`), which is when the
+detector should land, before the first instance.
+
+Add one step to `.github/workflows/alert-canary.yml`, after the
+existing `Check alert workflow ran in last 24h` step (the same
+dedup + alarm shape that step and the patrol-liveness step carry):
+
+```yaml
+      - name: Check the alert workflow's recent runs succeeded
+        id: alert-health
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+        # The health half of the alert canary (issue #4268): the
+        # liveness step above counts the alert's runs conclusions-free
+        # (correctly - its runs are overwhelmingly `skipped`, so a
+        # conclusion filter cannot answer "did it run"), which means
+        # an alert stuck failing reads run_count=100 and this canary
+        # reports pass while every protection the alert owes the
+        # watched workflows is offline. This step asks the
+        # complementary question through the tested
+        # alert-canary-failure-count mode: of the runs the same
+        # window counted, how many concluded
+        # `failure`/`startup_failure`. Zero total runs exits 0 here -
+        # that is the liveness step's alarm, not this one's - and a
+        # dead query exits 1 inside the mode so a broken query reds
+        # this step instead of reading as a healthy window.
+        run: |
+          OUT=$(node scripts/workflow-failure-notify.mjs alert-canary-failure-count)
+          FAILURE_COUNT="$(printf '%s\n' "$OUT" | sed -n 's/^failure_count=//p')"
+          TOTAL_RUNS="$(printf '%s\n' "$OUT" | sed -n 's/^total=//p')"
+          echo "Alert workflow failing runs in window: $FAILURE_COUNT of $TOTAL_RUNS"
+          echo "failure_count=$FAILURE_COUNT" >> "$GITHUB_OUTPUT"
+          echo "total=$TOTAL_RUNS" >> "$GITHUB_OUTPUT"
+          if [ "$FAILURE_COUNT" -eq 0 ]; then
+            exit 0
+          fi
+
+          # Dedup + body rendering: the same check-existing-issue shape
+          # the liveness step above uses, against the alert's own
+          # "Workflow failure: <name>" title shape, so a failing-alert
+          # alarm dedups onto the same tracker a dead-alert alarm or a
+          # failing patrol run already files, instead of opening a
+          # second one. The selection is the tested select-tracker mode
+          # (#4156); the alarm text is the tested
+          # alert-canary-failure-body mode.
+          WORKFLOW_NAME="Open Issue on Scheduled Workflow Failure"
+          TITLE="Workflow failure: $WORKFLOW_NAME"
+          export WORKFLOW_NAME
+          export SEARCH_TITLE="$TITLE"
+          export FAILURE_COUNT
+          export TOTAL_RUNS
+          EXISTING=$(node scripts/workflow-failure-notify.mjs select-tracker)
+          BODY=$(node scripts/workflow-failure-notify.mjs alert-canary-failure-body)
+          if [ -n "$EXISTING" ]; then
+            gh issue comment "$EXISTING" --repo "$REPOSITORY" --body "$BODY"
+            echo "CANARY_ACTION=comment" >> "$GITHUB_ENV"
+          else
+            gh label create workflow-failure --repo "$REPOSITORY" \
+              --description "Automated: scheduled workflow failed" \
+              --color d93f0b 2>/dev/null || true
+            gh issue create --repo "$REPOSITORY" --title "$TITLE" \
+              --label "workflow-failure,kind/bug,lifecycle/frozen" --body "$BODY"
+            echo "CANARY_ACTION=issue" >> "$GITHUB_ENV"
+          fi
+          exit 1
+```
+
+Operational notes:
+
+- The step MUST sit AFTER the liveness step, not before it: an empty
+  window (total 0) is the liveness step's alarm, and this step exits 0
+  on it. The two alarms file onto the same deduplicated tracker title
+  (`Workflow failure: Open Issue on Scheduled Workflow Failure`), so
+  whichever fires first owns the tracker and the other comments.
+- `FAILURE_COUNT -eq 0` is the measured-clean arm; the mode already
+  exits 1 on a dead query before printing any count, so the step's
+  capture cannot read an unmeasured window as clean (the #4263
+  defect-2 class - keep the plain `$(...)` capture, no `|| true`).
+- The exit 1 on a detected window is what reds the canary job; the
+  filing itself is the tracker the triage starts from.
+- `CANARY_ACTION` rides `$GITHUB_ENV` as the existing alarm branches
+  already do; the canary-summary record's action vocabulary already
+  carries `issue`/`comment`.
+- The by-hand form works from any checkout between canary runs:
+
+```sh
+REPOSITORY=kubestellar/console-kb node scripts/workflow-failure-notify.mjs alert-canary-failure-count
+```
+
+- When this lands, flip the recorded-broken-state constant in the
+  wiring doc-drift suite added with this spec (see below) in the same
+  change, exactly as spec 15's landing flips its
+  `SUMMARY_STEP_INVOKE`.
