@@ -296,4 +296,58 @@ describe('render-ci-step-summary.mjs renderSummary - previously unrendered event
     expect(renderSummary(unknown)).toContain('| Result | ❓ unknown |')
     expect(renderSummary(unknown)).not.toContain('| Result | ✅ pass |')
   })
+
+  it('renders the scan-summary status split: pass, fail, and unknown (the nineteenth registered event, wired by issue #4282)', () => {
+    // Shape buildScanSummaryRecord() in lib/scan-summary.mjs emits
+    // through the thin CLI's logger.summary() call - now wired into
+    // codeql.yml, scorecard.yml and stale.yml by the workflow half of
+    // issue #4282 (run 49835957154 and 49835957751 already carry the
+    // record). `status` keys on the scan JOB's own outcome, never on
+    // the job's log.
+    const pass = JSON.stringify({
+      event: 'scan-summary',
+      level: 'info',
+      status: 'pass',
+      workflow: 'codeql',
+      job: 'analyze-javascript',
+      matrix: 1,
+      repository: 'kubestellar/console-kb',
+    })
+    expect(renderSummary(pass)).toContain('| Status | pass |')
+    expect(renderSummary(pass)).toContain('| Workflow | codeql |')
+    expect(renderSummary(pass)).toContain('| Job | analyze-javascript |')
+    expect(renderSummary(pass)).toContain('| Matrix jobs | 1 |')
+    expect(renderSummary(pass)).toContain('| Repository | kubestellar/console-kb |')
+    expect(renderSummary(pass)).toContain('| Result | ✅ pass |')
+
+    // failure/cancelled/skipped job outcomes all map to `fail` via
+    // scanStatus(): all three leave the scanned surface unverified by
+    // that run - a skipped check is no window at all, not a clean one.
+    const fail = JSON.stringify({
+      event: 'scan-summary',
+      level: 'error',
+      status: 'fail',
+      workflow: 'stale',
+      job: 'stale',
+      matrix: 1,
+      repository: 'kubestellar/console-kb',
+    })
+    expect(renderSummary(fail)).toContain('| Status | fail |')
+    expect(renderSummary(fail)).toContain('| Result | ❌ fail |')
+
+    // `unknown` (the caller's absent-value default) must never read
+    // as a pass.
+    const unknown = JSON.stringify({
+      event: 'scan-summary',
+      level: 'error',
+      status: 'unknown',
+      workflow: 'unknown',
+      job: 'unknown',
+      matrix: 0,
+      repository: 'unknown',
+    })
+    expect(renderSummary(unknown)).toContain('| Status | unknown |')
+    expect(renderSummary(unknown)).toContain('| Result | ❓ unknown |')
+    expect(renderSummary(unknown)).not.toContain('| Result | ✅ pass |')
+  })
 })
