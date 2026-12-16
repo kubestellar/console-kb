@@ -377,6 +377,43 @@ describe('buildCanarySummaryRecord', () => {
     expect(detected.level).toBe('info')
     expect(detected.patrol_liveness).toBe('failure')
   })
+
+  it('defaults both magnitude legs to the literal unknown, never a number (issue #4299)', () => {
+    // The absent-measurement polarity applied to the counts: the
+    // patrol-liveness and scheduled-staleness steps each publish a
+    // count to $GITHUB_OUTPUT, and an unbound magnitude leg must read
+    // as unmeasured - the literal "unknown", never a clean zero - so
+    // a future workflow edit that drops the binding surfaces as
+    // "unknown" instead of converting every canary run into an
+    // all-clear magnitude.
+    const record = buildCanarySummaryRecord({ status: 'pass', runCount: '100' })
+    expect(record.patrol_run_count).toBe('unknown')
+    expect(record.late_count).toBe('unknown')
+    // And they stay strings: "unknown" must never parse as a number.
+    expect(typeof record.patrol_run_count).toBe('string')
+    expect(typeof record.late_count).toBe('string')
+  })
+
+  it('carries measured magnitude legs through to the record, keeping their textual form', () => {
+    // A bound count keeps its caller-given form through String(...):
+    // the digit-only shape the steps' -gt 0 / -eq 0 guards publish,
+    // so the record's magnitude matches the step log's own number.
+    const record = buildCanarySummaryRecord({
+      status: 'pass',
+      runCount: '100',
+      patrolLiveness: 'success',
+      patrolRunCount: '2',
+      scheduledStaleness: 'failure',
+      lateCount: '3',
+    })
+    expect(record.patrol_run_count).toBe('2')
+    expect(record.late_count).toBe('3')
+    // A detected third window (the scheduled-staleness step's failure
+    // - that step filed its tracker and exited 1) keeps the record at
+    // info level: the alarm belongs to the step that filed it, the
+    // same distinction the patrol_liveness leg carries.
+    expect(record.level).toBe('info')
+  })
 })
 
 describe('isPatrolLivenessValue', () => {
@@ -414,6 +451,8 @@ describe('CANARY_SUMMARY_ROWS', () => {
       ['run_count', 'Runs in window'],
       ['patrol_liveness', 'Patrol liveness'],
       ['scheduled_staleness', 'Scheduled-set staleness'],
+      ['late_count', 'Overdue workflows'],
+      ['patrol_run_count', 'Patrol runs in window'],
       ['window_hours', 'Window (h)'],
       ['action', 'Action'],
     ])

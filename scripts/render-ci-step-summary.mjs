@@ -100,6 +100,7 @@ import {
 import { PATROL_SUMMARY_ROWS } from './lib/startup-failure-patrol.mjs'
 import { AUDIT_SUMMARY_ROWS } from './lib/burst-tracker-close-audit.mjs'
 import { CANARY_SUMMARY_ROWS } from './lib/alert-canary.mjs'
+import { SCHEDULED_STALENESS_ROWS } from './lib/scheduled-set-staleness.mjs'
 import { LINT_SUMMARY_ROWS } from './lib/lint-summary.mjs'
 import { SCAN_SUMMARY_ROWS } from './lib/scan-summary.mjs'
 
@@ -324,6 +325,25 @@ export const KNOWN_EVENTS = {
     result: s =>
       (s.status === 'query_error' ? '❌ query_error'
         : s.status === 'stale' ? '🚨 stale'
+        : '✅ pass'),
+  },
+  'scheduled-staleness-summary': {
+    // The (record key, table label) pairs live in
+    // lib/scheduled-set-staleness.mjs next to the record builder
+    // (issue #4299), so the table this renderer posts from a tee'd
+    // log and the table the scheduled-staleness-summary mode appends
+    // in-process cannot drift apart (the CANARY_SUMMARY_ROWS
+    // convention).
+    fields: SCHEDULED_STALENESS_ROWS,
+    // `late` is the staleness window DETECTING its class - a watched
+    // scheduled workflow overdue beyond its period plus grace, the
+    // alarm condition the canary's staleness step files on, not a
+    // record failure; `query_error` is the count query failing and
+    // must never read as a clean `pass` window (late_count is the
+    // literal "unknown" there, never zero).
+    result: s =>
+      (s.status === 'query_error' ? '❌ query_error'
+        : s.status === 'late' ? '🚨 late'
         : '✅ pass'),
   },
   'actionlint-summary': {

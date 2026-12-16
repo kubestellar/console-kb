@@ -127,3 +127,54 @@ export const SCHEDULED_STALENESS_ROWS = Object.freeze([
   ['late_count', 'Overdue workflows'],
   ['status', 'Staleness verdict'],
 ])
+
+/**
+ * The scheduled-set staleness window's bounded outcome record (issue
+ * #4299): the shape the CLI's `scheduled-staleness-summary` mode emits
+ * through `log.summary` and the `$GITHUB_STEP_SUMMARY` table
+ * SCHEDULED_STALENESS_ROWS renders.
+ *
+ * Before this builder the window's only surviving record was the
+ * canary record's `scheduled_staleness` verdict leg - a bare outcome
+ * with no magnitude, because the canary record step binds the step's
+ * outcome and not its published `late_count` - and this module's
+ * SCHEDULED_STALENESS_ROWS described a record no emitter produced
+ * (the citation-rot class). This builder is the emitter those rows
+ * always described, mirroring `buildCanarySummaryRecord`'s polarity
+ * rules:
+ *
+ * - `status` is the caller-derived verdict, never the count alone:
+ *   "pass" for a clean window, "late" for the DETECTED state (an
+ *   overdue workflow - the alarm branch belongs to the caller's
+ *   step, exactly the way the canary's `stale` carries no exit-1 arm
+ *   of its own), "query_error" for a dead query.
+ * - `late_count` keeps its caller-given form through `String(...)`:
+ *   the literal "unknown" after a dead query must never be read as a
+ *   clean zero by anything parsing the record numerically.
+ * - `watched` is the watch table's own size - a green window cannot
+ *   otherwise prove how many workflows it actually measured against
+ *   how many it skipped in the landing-to-first-cron window (the
+ *   count mode's `queried=` line already prints that split to
+ *   stdout; this leg carries it into the record).
+ *
+ * @param {object} options
+ * @param {'pass'|'late'|'query_error'} options.status - the window's
+ *        verdict
+ * @param {string} options.lateCount - the count mode's late_count
+ *        value, or the literal "unknown" after a failed query
+ * @param {number} [options.watched] - the watch table's size (default
+ *        SCHEDULED_WATCH_TABLE.length)
+ * @returns {Record<string, string|number>} the bounded record
+ */
+export function buildScheduledStalenessSummaryRecord({
+  status,
+  lateCount,
+  watched = SCHEDULED_WATCH_TABLE.length,
+} = {}) {
+  return {
+    level: status === 'query_error' ? 'error' : 'info',
+    watched,
+    late_count: String(lateCount),
+    status,
+  }
+}

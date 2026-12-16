@@ -632,7 +632,8 @@ exits 1), and a dead query were indistinguishable from the log
 alone. The tested script half:
 `scripts/workflow-failure-notify.mjs` gained the
 `canary-summary` mode (one bounded `alert-canary-summary` record
-line - status, run_count, patrol_liveness, window_hours, action -
+line - status, run_count, patrol_liveness, scheduled_staleness,
+late_count, patrol_run_count, window_hours, action -
 keyed on `CANARY_STATUS`, never the count alone, with `run_count`
 carrying the literal `unknown` after a failed query so the record can
 never read as a clean zero; exit 0 on `pass` and `stale` - a stale
@@ -656,7 +657,26 @@ a THIRD detector window the same way (issue #4256, the scheduled-set
 staleness leg): `scheduled_staleness` binds the
 `Check scheduled workflows ran within their cadence` step's outcome,
 defaults to the literal `unknown`, and the canary-summary emission
-and step-summary table both name it. The run-wide
+and step-summary table both name it. The second and third windows
+also carry their magnitudes now (issue #4299, the script half
+landed): `patrol_run_count` and `late_count` read the two steps'
+published `run_count` / `late_count` outputs - counts that were
+written to `$GITHUB_OUTPUT` and consumed by nothing, so a
+detected-then-cleared window was indistinguishable from a
+still-firing one in the one grep-able line - each optional with the
+literal-`unknown` absent-measurement default and a polarity-only
+cross-check (a bound count must be a non-negative integer; a count
+bound while its status leg reads `unknown` is a broken binding).
+The staleness window also has its own record emitter now, the
+`scheduled-staleness-summary` mode: the `watched`/`late_count`/
+`status` record `SCHEDULED_STALENESS_ROWS` has described since #4256
+with no mode producing it, registered in
+`render-ci-step-summary.mjs`'s `KNOWN_EVENTS` and covered in
+`scripts/__tests__/workflow-failure-notify-scheduled-staleness-summary-main.test.mjs`.
+Both halves' workflow wiring - binding the two counts into the
+canary record step's env, and the `if: always()` step invoking the
+new mode - needs a workflows-capable lane (spec 12's step-update in
+the runbook). The run-wide
 `action` leg is guarded the same way (the tracker's #4249 fold, the
 #4238 `PATROL_ACTION` class ported to the canary record - its last
 unguarded leg): `CANARY_ACTION` validates against

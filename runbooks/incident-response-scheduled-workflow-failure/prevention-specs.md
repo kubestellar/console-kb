@@ -1326,10 +1326,20 @@ mode of `scripts/workflow-failure-notify.mjs` emits the canary run's
 bounded outcome record (the spec 8 "Write patrol outcome record"
 shape): one `alert-canary-summary` JSON
 line - status (`pass`/`stale`/`query_error`), run_count,
-patrol_liveness, window_hours, action - keyed on `CANARY_STATUS`,
+patrol_liveness, scheduled_staleness, late_count, patrol_run_count,
+window_hours, action - keyed on `CANARY_STATUS`,
 never the count alone, with `run_count` carrying the literal
 `unknown` after a failed query so the record can never read as a
-clean zero. Exit 0 on `pass` and `stale` (a stale window is the canary
+clean zero. The two magnitude legs (issue #4299, the script half
+landed) carry the second and third windows' published counts
+(`PATROL_RUN_COUNT` reads the patrol-liveness step's `run_count`
+output, `LATE_COUNT` its `late_count`), each optional with the same
+literal-`unknown` absent-measurement default and a polarity-only
+cross-check against its status leg (a bound count must be a
+non-negative integer, and a count bound while its status leg reads
+`unknown` is a broken binding) - the workflow half that binds them
+into the record step's env is the step-update below, waiting for a
+workflows-capable lane. Exit 0 on `pass` and `stale` (a stale window is the canary
 DETECTING its class - the alarm branch belongs to the workflow's
 issue/comment steps, the same distinction `patrol-summary` draws for
 `burst`), 1 on `query_error` or any other value, the record emitted
