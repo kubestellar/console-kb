@@ -188,6 +188,11 @@ import {
   parseSelectResult,
   DEFAULT_LABEL,
 } from './lib/tracker-select.mjs'
+import {
+  SCHEDULED_WATCH_TABLE,
+  isStalenessStatus,
+  renderScheduledStalenessBody,
+} from './lib/scheduled-set-staleness.mjs'
 
 const log = createLogger('workflow-failure-notify')
 
@@ -481,6 +486,103 @@ export function main(mode, env = process.env) {
       }
       return 0
     }
+    case 'scheduled-staleness': {
+      // The never-runs liveness coverage for the scheduled workflow
+      // set (issue #4256, the mcp #1636/#1660 shape): for every entry
+      // in the lib-pinned SCHEDULED_WATCH_TABLE, query the workflow's
+      // NEWEST run and compare its created_at age to the entry's
+      // period plus grace. A workflow whose newest run is older than
+      // period + grace is late - either not triggering at all (the
+      // class this detects) or running so far off its cron that its
+      // consumers cannot rely on the cadence. Prints one
+      // `late <file> <age>h` line per late workflow and a final
+      // `late_count=<N>` line; exits 0 whether or not any workflow is
+      // late (late workflows are this mode's OUTPUT, the alarm branch
+      // belongs to the caller) and 1 on a failed query so a dead
+      // query can never read as a clean window.
+      const repository = requireEnv('REPOSITORY', env)
+      const ghBin = env.GH || 'gh'
+      const nowHours = () => Date.now() / 3_600_000
+      const lateEntries = []
+      let queried = 0
+      for (const entry of SCHEDULED_WATCH_TABLE) {
+        let newestCreatedAt
+        try {
+          // The newest run's createdAt, projected server-side. The
+          // argv is env-bounded (REPOSITORY plus the lib-pinned table
+          // entry's file) and is ledgered at this line in
+          // .github/exec-sites.txt.
+          const out = execFileSync(
+            ghBin,
+            [
+              'run',
+              'list',
+              '--repo',
+              repository,
+              '--workflow',
+              entry.file,
+              '--limit',
+              '1',
+              '--json',
+              'createdAt',
+              '--jq',
+              '.[0].createdAt // empty',
+            ],
+            { encoding: 'utf8', maxBuffer: 1024 * 1024 },
+          ).trim()
+          newestCreatedAt = out
+        } catch (err) {
+          log.error('gh run list failed', {
+            repository,
+            workflow: entry.file,
+            error: err instanceof Error ? err.message : String(err),
+          })
+          process.exit(1)
+        }
+        // A workflow with zero runs ever is late only once its first
+        // cron slot has passed (the console #25594 landing-to-first-cron
+        // window); with no run to age, skip it rather than paging on
+        // every canary slot between landing and first cron.
+        if (newestCreatedAt === '') {
+          process.stderr.write(`no runs yet for ${entry.file}; skipping (landing-to-first-cron window)\n`)
+          continue
+        }
+        queried += 1
+        const ageHours = ((Date.now() - Date.parse(newestCreatedAt)) / 3_600_000).toFixed(1)
+        if (Number(ageHours) > entry.periodHours + entry.graceHours) {
+          lateEntries.push({ ...entry, ageHours })
+          process.stdout.write(`late ${entry.file} ${ageHours}h\n`)
+        }
+      }
+      process.stdout.write(`late_count=${lateEntries.length}\n`)
+      process.stdout.write(`queried=${queried}\n`)
+      return 0
+    }
+    case 'scheduled-staleness-body': {
+      // The alarm body for the overdue workflows, the lib's
+      // renderScheduledStalenessBody through the CLI env contract:
+      // LATE_FILES and LATE_AGES are the space-separated parallel
+      // lists the count mode's caller collected from its late lines.
+      const repository = requireEnv('REPOSITORY', env)
+      const githubServerUrl = requireEnv('GITHUB_SERVER_URL', env)
+      const canaryRunId = requireEnv('GITHUB_RUN_ID', env)
+      const lateFiles = (env.LATE_FILES || '').split(/\s+/).filter(Boolean)
+      const lateAges = (env.LATE_AGES || '').split(/\s+/).filter(Boolean)
+      const late = lateFiles.map((file, i) => {
+        const entry = SCHEDULED_WATCH_TABLE.find((e) => e.file === file)
+        if (!entry) {
+          process.stderr.write(
+            `workflow-failure-notify.mjs: scheduled-staleness-body: '${file}' is not in the lib-pinned SCHEDULED_WATCH_TABLE (scripts/lib/scheduled-set-staleness.mjs); update the table and the step together\n`,
+          )
+          process.exit(1)
+        }
+        return { file, ageHours: lateAges[i] || 'unknown', periodHours: entry.periodHours, graceHours: entry.graceHours }
+      })
+      process.stdout.write(
+        renderScheduledStalenessBody({ repository, githubServerUrl, canaryRunId, late }),
+      )
+      return 0
+    }
     case 'canary-summary': {
       // The canary run's outcome record (the patrol-summary shape
       // applied one workflow short): the canary is the alerting
@@ -508,6 +610,19 @@ export function main(mode, env = process.env) {
       if (!isPatrolLivenessValue(patrolLiveness)) {
         process.stderr.write(
           `workflow-failure-notify.mjs: canary-summary: PATROL_LIVENESS '${patrolLiveness}' is not in the step-outcome vocabulary (success|failure|skipped|cancelled) or 'unknown'\n`,
+        )
+        process.exit(1)
+      }
+      // The scheduled-set staleness leg (issue #4256, the third
+      // detector window): SCHEDULED_STALENESS carries the
+      // scheduled-staleness step's outcome with the same
+      // absent-measurement default - "unknown", never "success" - so
+      // a dropped binding cannot read as a measured-clean cadence
+      // window for the scheduled set.
+      const scheduledStaleness = env.SCHEDULED_STALENESS || 'unknown'
+      if (!isPatrolLivenessValue(scheduledStaleness)) {
+        process.stderr.write(
+          `workflow-failure-notify.mjs: canary-summary: SCHEDULED_STALENESS '${scheduledStaleness}' is not in the step-outcome vocabulary (success|failure|skipped|cancelled) or 'unknown'\n`,
         )
         process.exit(1)
       }
@@ -554,6 +669,7 @@ export function main(mode, env = process.env) {
         windowHours: canaryWindowHours(env),
         action: canaryAction,
         patrolLiveness,
+        scheduledStaleness,
       })
       // The event name stays a literal so the registry-drift scanner
       // (render-ci-step-summary-registry-drift.test.mjs) keeps
@@ -564,6 +680,7 @@ export function main(mode, env = process.env) {
         status: record.status,
         run_count: record.run_count,
         patrol_liveness: record.patrol_liveness,
+        scheduled_staleness: record.scheduled_staleness,
         window_hours: record.window_hours,
         action: record.action,
       })
@@ -587,7 +704,7 @@ export function main(mode, env = process.env) {
     }
     default:
       process.stderr.write(
-        `workflow-failure-notify.mjs: unknown mode '${mode}' (expected comment-body|issue-body|failed-jobs|canary-run-count|canary-body|patrol-canary-run-count|patrol-canary-body|select-tracker|canary-summary)\n`,
+        `workflow-failure-notify.mjs: unknown mode '${mode}' (expected comment-body|issue-body|failed-jobs|canary-run-count|canary-body|patrol-canary-run-count|patrol-canary-body|select-tracker|scheduled-staleness|scheduled-staleness-body|canary-summary)\n`,
       )
       process.exit(1)
   }

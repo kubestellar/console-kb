@@ -57,6 +57,32 @@ which indicates the schedule trigger itself stopped firing. A
 `startup_failure` conclusion (not just `failure`) is also a confirmed
 incident — this is exactly how `stale.yml` failed previously (#3057).
 
+**Never-runs coverage map (issue #4256).** The *missing* run check
+above is no longer prose-only arithmetic: `alert-canary.yml`'s
+`Check scheduled workflows ran within their cadence` step (daily
+06:30 UTC, beside the two liveness steps) now measures it for the
+whole scheduled set through the tested `scheduled-staleness` mode of
+`scripts/workflow-failure-notify.mjs` (the watch table pinned in
+`scripts/lib/scheduled-set-staleness.mjs`, both-direction pinned by
+`scripts/__tests__/scheduled-workflow-liveness-doc-drift.test.mjs`).
+Every scheduled workflow in this repository carries the watch:
+`alert-canary.yml` (the exemption - watching the watcher is out of
+scope for the same self-triggering boundary
+`scheduled-workflow-failure-issue.yml` carries, so this one workflow
+keeps the manual history check below as its only detector),
+`cncf-install-gen.yml`, `cncf-mission-gen.yml`, `codeql.yml`,
+`fuzz.yml`, `mission-freshness-audit.yml`, `platform-install-gen.yml`,
+`scan-missions.yml`, `scorecard.yml`, `stale.yml`,
+`startup-failure-patrol.yml`, and `validate-schema.yml`. Each row is
+compared against its cron period plus a grace (36h on daily and
+weekly workflows, 6h on the 4x-daily `platform-install-gen.yml`), so
+a stopped trigger pages within two periods at most; the alarm files
+or comments on one deduplicated
+`Workflow failure: Scheduled Workflow Set` issue. A stale leg or
+staleness entry behind the map fails the drift suite in the same PR
+that lands it. The manual history check below remains the triage
+fallback for a firing canary.
+
 ## Immediate mitigation
 
 1. Open the failed run's log (`url` field above) and identify the failing

@@ -293,6 +293,7 @@ describe('CANARY_SUMMARY_ROWS', () => {
       ['status', 'Status'],
       ['run_count', 'Runs in window'],
       ['patrol_liveness', 'Patrol liveness'],
+      ['scheduled_staleness', 'Scheduled-set staleness'],
       ['window_hours', 'Window (h)'],
       ['action', 'Action'],
     ])

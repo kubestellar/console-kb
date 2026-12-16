@@ -162,6 +162,66 @@ jobs:
           fi
           exit 1
 
+      - name: Check scheduled workflows ran within their cadence
+        id: scheduled-staleness
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+        # The never-runs liveness coverage for the scheduled set
+        # (issue #4256, the mcp #1636/#1660 shape): the two steps above
+        # watch the alerting layer's own two workflows; this step
+        # watches the other eleven schedule:-bearing workflows, each
+        # against its cron period plus a 36h grace (6h on the 4x-daily
+        # platform-install-gen, the console #25436 two-periods rule).
+        # A scheduled workflow that stops triggering entirely produces
+        # zero workflow_run events, so no event-driven layer can see
+        # it - this is the only detector for that class. The count
+        # query is delegated to the tested scheduled-staleness mode of
+        # scripts/workflow-failure-notify.mjs (the table pinned in
+        # scripts/lib/scheduled-set-staleness.mjs, pinned in both
+        # directions by
+        # scripts/__tests__/scheduled-workflow-liveness-doc-drift.test.mjs):
+        # it prints one `late <file> <age>h` line per overdue workflow
+        # plus a `late_count=<N>` summary, exits 0 whether or not any
+        # workflow is late (the alarm branch belongs to this step) and
+        # 1 on a dead query so a failed query reds this step instead
+        # of reading as a clean window.
+        run: |
+          LATE=$(node scripts/workflow-failure-notify.mjs scheduled-staleness | tee /dev/stderr || true)
+          LATE_COUNT=$(printf '%s\n' "$LATE" | grep -oE 'late_count=[0-9]+' | grep -oE '[0-9]+' || echo 0)
+          echo "late_count=$LATE_COUNT" >> "$GITHUB_OUTPUT"
+          if [ "$LATE_COUNT" -eq 0 ]; then
+            exit 0
+          fi
+
+          # Dedup + body rendering: the same check-existing-issue shape
+          # the steps above use, against the alert's own
+          # "Workflow failure: <name>" title shape with the scheduled
+          # set's own name - so a dead-schedule alarm dedups onto one
+          # tracker rather than one issue per workflow per day.
+          WORKFLOW_NAME="Scheduled Workflow Set"
+          TITLE="Workflow failure: $WORKFLOW_NAME"
+          export WORKFLOW_NAME
+          export SEARCH_TITLE="$TITLE"
+          LATE_FILES=$(printf '%s\n' "$LATE" | grep -E '^late ' | awk '{print $2}' | tr '\n' ' ')
+          LATE_AGES=$(printf '%s\n' "$LATE" | grep -E '^late ' | awk '{print $3}' | tr '\n' ' ')
+          export LATE_FILES
+          export LATE_AGES
+          EXISTING=$(node scripts/workflow-failure-notify.mjs select-tracker)
+          BODY=$(node scripts/workflow-failure-notify.mjs scheduled-staleness-body)
+          if [ -n "$EXISTING" ]; then
+            gh issue comment "$EXISTING" --repo "$REPOSITORY" --body "$BODY"
+            echo "CANARY_ACTION=comment" >> "$GITHUB_ENV"
+          else
+            gh label create workflow-failure --repo "$REPOSITORY" \
+              --description "Automated: scheduled workflow failed" \
+              --color d93f0b 2>/dev/null || true
+            gh issue create --repo "$REPOSITORY" --title "$TITLE" \
+              --label "workflow-failure,kind/bug,lifecycle/frozen" --body "$BODY"
+            echo "CANARY_ACTION=issue" >> "$GITHUB_ENV"
+          fi
+          exit 1
+
       - name: Write canary outcome record
         # The canary run's outcome record (the patrol's spec 8 shape,
         # one workflow short): the canary is the alerting layer's own
@@ -194,5 +254,6 @@ jobs:
           CANARY_STATUS: ${{ steps.alert-liveness.outcome == 'success' && 'pass' || (steps.alert-liveness.outputs.run_count == '0' && 'stale' || 'query_error') }}
           RUN_COUNT: ${{ steps.alert-liveness.outputs.run_count || 'unknown' }}
           PATROL_LIVENESS: ${{ steps.patrol-liveness.outcome || 'unknown' }}
+          SCHEDULED_STALENESS: ${{ steps.scheduled-staleness.outcome || 'unknown' }}
           CANARY_ACTION: ${{ env.CANARY_ACTION || 'unknown' }}
         run: node scripts/workflow-failure-notify.mjs canary-summary
