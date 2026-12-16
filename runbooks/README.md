@@ -8,7 +8,7 @@ Unlike the community-contributed `fixes/` (which resolve Kubernetes issues), run
 
 - Is idempotent — safe to re-run at any point
 - Includes validation after every critical step
-- Uses `kubectl wait` instead of `sleep`
+- Uses `kubectl wait` instead of `sleep` for new submissions (a small grandfathered set of pre-bar runbooks still carries bounded `sleep` waits — see the note under "Contributing a Runbook")
 - Provides explicit failure handling and remediation
 - Is compatible with KubeStellar Console's Mission Control agent
 
@@ -66,10 +66,12 @@ _All originally planned runbooks have been delivered. Future additions tracked v
 
 Runbooks must pass the following quality bar before merge:
 
-1. **No `sleep` commands** — use `kubectl wait --for=condition=... --timeout=Xs`
+1. **No new `sleep` commands** — use `kubectl wait --for=condition=... --timeout=Xs`, or a bounded poll loop with a hard timeout (`SECONDS < N` guard) where `kubectl wait` cannot express the wait
 2. **Every step has `validation`** — a deterministic command that exits 0 on success
 3. **Every step has `failureHandling`** — actionable remediation, not "check the docs"
 4. **All commands are namespace-explicit** — never rely on the default namespace
 5. **All commands are idempotent** — `helm upgrade --install`, not `helm install`
+
+> **Grandfathered `sleep` sites.** Four runbooks shipped before the bar was enforced carry bounded `sleep` waits (`disaster-recovery.json`, `restore-etcd-snapshot.json`, `install-kubestellar-controller.json`, `verify-cnpg-backup.json` — 7 commands total, each bounded at 5–30 seconds). The etcd-family sleeps wait on kubelet's static-pod reconciliation, which `kubectl wait --for=delete pod/...` or a condition on the pod can target; `install-kubestellar-controller.json`'s stability-guard sleeps pace three API-server probes; `verify-cnpg-backup.json`'s sleep paces a poll iteration inside a 40-minute bounded wait. Modernizing them is welcome but was never a merge blocker. The ratchet (`scripts/__tests__/runbook-sleep-ratchet.test.mjs`) baselines exactly these sites: a new `sleep` in any other runbook (or a new site in these four) fails CI.
 
 See [CONTRIBUTING.md](../CONTRIBUTING.md) for submission guidelines.
