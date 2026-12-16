@@ -1234,7 +1234,7 @@ only runner noise (verified live 2026-12-16 on runs 49741680316,
 the three, while the newest Fuzzing run carries fourteen distinct
 structured records; the homebrew-tap and console-marketplace siblings
 closed the same three-workflow class for themselves, #1059/#1060 and
-#1391/#1392). The tested script half has landed:
+#1391/#1392). Both halves have landed. The tested script half:
 `scripts/scan-summary.mjs` with its pure helpers in
 `scripts/lib/scan-summary.mjs` emit the bounded `scan-summary` record
 (status, workflow, job, matrix, repository), keyed on the job's own
@@ -1243,14 +1243,18 @@ log is exactly what the gap leaves empty - with the per-workflow legs
 derived from the `SCAN_WORKFLOW_JOBS` table rather than pasted, the
 event registered in `render-ci-step-summary.mjs`'s `KNOWN_EVENTS`, and
 coverage in `scripts/__tests__/scan-summary.test.mjs` (in-process, per
-the CLI entry coverage floor). No workflow step invokes the script yet:
-the wiring half - one `if: always()` summary step per workflow in
-`.github/workflows/codeql.yml` and one `needs`-reading summary job per
-reusable-caller workflow in `scorecard.yml`/`stale.yml` - is
-Prevention spec 17 in the scheduled-workflow-failure runbook, waiting
-for a workflows-capable lane; this lane's token cannot push
-`.github/workflows/**`. The by-hand form works from any checkout
-between runs: `SCAN_JOB_STATUS=success SCAN_WORKFLOW=stale
+the CLI entry coverage floor). The workflow half has landed too: an
+`if: always()` summary step inside `codeql.yml`'s `analyze-javascript`
+job reading `job.status`, and a `needs`-reading `if: always()` summary
+job beside each reusable-caller workflow in `scorecard.yml` and
+`stale.yml`, each invoking `node scripts/scan-summary.mjs` with the
+job's own outcome expression - every scheduled, push and dispatch run
+of the three workflows now emits the record, and the drift suite
+(`scripts/__tests__/scan-summary-wiring-doc-drift.test.mjs`) holds the
+wired state in both directions: a workflow that drops its step goes
+red there while this entry says the record is wired. The by-hand form
+still works from any checkout between runs:
+`SCAN_JOB_STATUS=success SCAN_WORKFLOW=stale
 REPOSITORY=kubestellar/console-kb node scripts/scan-summary.mjs`.
 
 ## References

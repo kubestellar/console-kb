@@ -1997,16 +1997,17 @@ REPOSITORY=kubestellar/console-kb node scripts/workflow-failure-notify.mjs alert
 
 ### Spec 17: `codeql.yml` / `scorecard.yml` / `stale.yml` scan-summary steps (the last Scope-table workflows with no structured record)
 
-Not yet landed. The tested script half exists on `master`:
+**Landed.** The tested script half exists on `master`:
 `scripts/scan-summary.mjs` with its pure helpers in
 `scripts/lib/scan-summary.mjs` (the `scan-summary` record - status,
 workflow, job, matrix, repository - keyed on the job's own outcome
 through `SCAN_JOB_STATUS`, never on the job's log, with the
 per-workflow legs derived from the `SCAN_WORKFLOW_JOBS` table rather
 than pasted), pinned by `scripts/__tests__/scan-summary.test.mjs` and
-registered in `render-ci-step-summary.mjs`'s `KNOWN_EVENTS`. No
-executed line of any workflow invokes the script yet. This spec is the
-durable in-repo home for the step YAML.
+registered in `render-ci-step-summary.mjs`'s `KNOWN_EVENTS`. The step
+YAML below is the form that landed in the three workflow files; it is
+kept verbatim as the reference for the shape any future
+Scope-workflow summary step follows.
 
 The gap these steps close: `codeql.yml` ("CodeQL Security Analysis"),
 `scorecard.yml` ("OpenSSF Scorecard") and `stale.yml` ("Stale Issues")
@@ -2111,9 +2112,10 @@ Operational notes:
   `SCAN_WORKFLOW_JOBS` and fails fast on anything else, so a copy-
   pasted step into a fourth workflow cannot emit a record describing
   a check this repository does not run.
-- When these land, flip the recorded-broken-state constants in the
+- The landing PR flipped the recorded-broken-state constant in the
   wiring doc-drift suite added with this spec (see below) in the same
-  change, exactly as spec 15's landing flips its `SUMMARY_STEP_INVOKE`.
+  change, exactly as spec 15's landing flipped its
+  `SUMMARY_STEP_INVOKE`.
 - The by-hand form works from any checkout between runs:
 
 ```sh

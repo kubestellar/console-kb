@@ -66,13 +66,12 @@ const SCRIPT = join(REPO_ROOT, 'scripts', 'scan-summary.mjs')
 const SCAN_WORKFLOW_FILES = ['codeql.yml', 'scorecard.yml', 'stale.yml']
 
 /**
- * Records the wiring state this suite pins: `false` while no workflow
- * step invokes scripts/scan-summary.mjs (the recorded-broken-state
- * convention, #25697's shape). The same PR that lands a step flips
- * this constant to `true` AND drops the not-yet wording; either half
- * landing alone fails this suite.
+ * Records the wiring state this suite pins: `true` since the three
+ * workflow steps landed (the recorded-broken-state convention,
+ * #25697's shape; the flip PR changed both this constant and the
+ * not-yet wording in the same change).
  */
-export const SUMMARY_STEP_INVOKE = false
+export const SUMMARY_STEP_INVOKE = true
 
 /**
  * The tenth-gap entry's own slice of docs/slo.md: from the entry's
