@@ -98,7 +98,7 @@ describe('scheduled-set-staleness lib', () => {
       githubServerUrl: 'https://github.com',
       canaryRunId: '123',
       late: [
-        { file: 'fuzz.yml', ageHours: '80.2', periodHours: 24, graceHours: 36 },
+        { file: 'fuzz.yml', ageHours: '80.2h', periodHours: 24, graceHours: 36 },
       ],
     })
     expect(body).toContain('fuzz.yml')

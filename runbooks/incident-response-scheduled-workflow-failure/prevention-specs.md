@@ -1280,8 +1280,9 @@ report-counter pairs, unrelated to the dedup class) print as
 green release window. The suite's landing census pins the sites
 invoking the mode (five at the rewiring, six since spec 13's
 stuck-queued step added the patrol's third, seven since spec 14's
-merged-without-validation step added the patrol's fourth) and no
-workflow carrying
+merged-without-validation step added the patrol's fourth, eight
+since #4256's scheduled-staleness step added the canary's third) and
+no workflow carrying
 either filter variant of the inline jq shape anymore.
 
 ### Spec 12: `alert-canary.yml` canary outcome-record step (the canary's own silent modes)

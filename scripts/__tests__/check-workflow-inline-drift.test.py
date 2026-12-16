@@ -614,15 +614,16 @@ class LandingInvariants(unittest.TestCase):
             f"{patrol_invocations} select-tracker invocation(s); "
             f"a patrol step lost its dedup",
         )
-        # alert-canary.yml carries two sites (the alert-liveness leg
-        # and the patrol-liveness leg).
+        # alert-canary.yml carries three sites (the alert-liveness
+        # leg, the patrol-liveness leg, and the #4256
+        # scheduled-staleness leg).
         canary_invocations = (
             workflow_dir / "alert-canary.yml"
         ).read_text(encoding="utf-8").count(
             "workflow-failure-notify.mjs select-tracker"
         )
         self.assertEqual(
-            canary_invocations, 2,
+            canary_invocations, 3,
             f"alert-canary.yml carries only "
             f"{canary_invocations} select-tracker invocation(s); a "
             f"canary leg lost its dedup",
