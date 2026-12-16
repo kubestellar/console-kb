@@ -247,7 +247,15 @@ describe('canary-summary run-wide action leg wiring (the tracker fold on #4249)'
     expect(lib).toContain('CANARY_ACTION_VOCABULARY')
     expect(lib).toContain('canaryActionCoheres')
     expect(script).toContain('isCanaryActionValue(canaryAction)')
-    expect(script).toContain('canaryActionCoheres({ status, action: canaryAction, patrolLiveness })')
+    // The coherence call conditions on BOTH independent alarm
+    // writers (the patrol window's and the scheduled-set window's
+    // outcomes), the shape widened after the #4256 landing: a
+    // patrol-only condition would refuse the first real staleness
+    // detection's own record.
+    expect(script).toContain('scheduledStaleness,')
+    expect(script).toMatch(
+      /canaryActionCoheres\(\{\s*status,\s*action: canaryAction,\s*patrolLiveness,\s*scheduledStaleness,\s*\}\)/,
+    )
   })
 
   it('once a pass arm writes the leg, the not-yet wording must be gone and the write must exist', () => {

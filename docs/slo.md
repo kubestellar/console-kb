@@ -667,9 +667,14 @@ any emission, and a status/action coherence check keyed on the
 canary workflow's own step gating refuses the pairs a wired run can
 never produce - `stale`+`none` (the invisible-filing shape: a stale
 window's alarm branch always reached its write), a filing action on
-a `pass` status unless `patrol_liveness` is `failure` (the patrol
-window's alarm is the one reachable writer of a filing on a
-pass-status run), and any measured action on a `query_error` status
+a `pass` status unless `patrol_liveness` is `failure` or
+`scheduled_staleness` is `failure` (the patrol window's and the
+scheduled-set window's alarms are the two reachable writers of a
+filing on a pass-status run; the third leg was conditioned into the
+pair check in the same landing's follow-up, because the first shape
+- patrol-only conditioning - would have refused the first real
+staleness detection's own record), and any measured action on a
+`query_error` status
 (the dead alert query skips the patrol-liveness step, so nothing
 could have filed). The `none` word is in the vocabulary ahead of the
 write that will use it: **no pass arm in `alert-canary.yml` writes

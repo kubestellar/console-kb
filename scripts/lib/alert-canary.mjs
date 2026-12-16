@@ -384,11 +384,11 @@ export const CANARY_SUMMARY_ROWS = [
 
 /**
  * Whether the run-wide `action` leg coheres with the record's
- * `status` (and, for the one pair that needs it, the
- * `patrol_liveness` leg): the status/action pair check the #4238
- * `PATROL_ACTION` guard established, keyed on the canary workflow's
- * OWN step gating so every pair a wired run can produce passes and
- * every pair it cannot is refused (issue #4249's fold).
+ * `status` (and, for the pairs that need them, the `patrol_liveness`
+ * and `scheduled_staleness` legs): the status/action pair check the
+ * #4238 `PATROL_ACTION` guard established, keyed on the canary
+ * workflow's OWN step gating so every pair a wired run can produce
+ * passes and every pair it cannot is refused (issue #4249's fold).
  *
  * The gating that decides each arm (verified on
  * `.github/workflows/alert-canary.yml`):
@@ -396,13 +396,17 @@ export const CANARY_SUMMARY_ROWS = [
  * - the alert-liveness step runs first; a `pass` status means its
  *   window measured runs and its alarm branch never ran, so the
  *   only writers a pass run can reach are the pass arm's `none`
- *   (workflow half pending) and - because the patrol-liveness step
- *   runs AFTER a successful alert step and its alarm fires
- *   independently - a filing written by the PATROL window's alarm
- *   while the alert window stayed green. A filing action on a pass
- *   status is therefore coherent ONLY with `patrol_liveness:
- *   failure` (that step's detected state); with any other
- *   patrol_liveness it is a crossed binding.
+ *   (workflow half pending) and - because the patrol-liveness and
+ *   scheduled-staleness steps run AFTER a successful alert step and
+ *   their alarms fire independently - a filing written by EITHER
+ *   window's alarm while the alert window stayed green. A filing
+ *   action on a pass status is therefore coherent ONLY with
+ *   `patrol_liveness: failure` (that step's detected state) OR
+ *   `scheduled_staleness: failure` (the third detector window's,
+ *   issue #4256 - the landing missed the pair's conditioning when
+ *   it widened the record, so the first real staleness detection
+ *   would have refused its own record); with any other pair of legs
+ *   it is a crossed binding.
  * - a `stale` status means the alert window measured zero runs and
  *   its alarm branch ran to its write (the write precedes the `gh`
  *   call it precedes, so it always lands), so `none` and `skipped`
@@ -429,16 +433,26 @@ export const CANARY_SUMMARY_ROWS = [
  *        {@link CANARY_ACTION_VOCABULARY}
  * @param {string} [options.patrolLiveness] - the second window's
  *        outcome leg, for the pass+filing pair's conditioning
+ * @param {string} [options.scheduledStaleness] - the third window's
+ *        outcome leg (issue #4256), for the same pair's
+ *        conditioning: `failure` is that step's detected state, the
+ *        other writer of a filing on a pass status
  * @returns {boolean} true when the pair coheres (or the status is
  *          outside this check's vocabulary)
  */
-export function canaryActionCoheres({ status, action, patrolLiveness = 'unknown' } = {}) {
+export function canaryActionCoheres({
+  status,
+  action,
+  patrolLiveness = 'unknown',
+  scheduledStaleness = 'unknown',
+} = {}) {
   if (action === 'unknown') return true
   if (status === 'pass') {
     if (action === 'none' || action === 'skipped') return true
-    // A filing on a pass status is the patrol window's alarm; only
-    // that step's detected state can have written it.
-    return patrolLiveness === 'failure'
+    // A filing on a pass status is the patrol window's or the
+    // scheduled-set window's alarm; only those steps' detected
+    // states can have written it.
+    return patrolLiveness === 'failure' || scheduledStaleness === 'failure'
   }
   if (status === 'stale') {
     return action === 'issue' || action === 'comment'

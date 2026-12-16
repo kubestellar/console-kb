@@ -377,6 +377,55 @@ describe('canaryActionCoheres - the status/action pair check keyed on the workfl
     }
   })
 
+  it('pass pairs a filing when the scheduled-set window detected (scheduled_staleness failure, the third leg #4256 landed)', () => {
+    // The scheduled-staleness step's alarm is the second independent
+    // writer of a filing on a pass-status run: it runs after a
+    // successful alert step and its alarm fires while the alert
+    // window stays green (issue #4256's detector). Before the third
+    // leg was conditioned into the pair check, the first real
+    // staleness detection would have been refused as a crossed
+    // binding - the record step exiting 1 on the canary's own
+    // successful detection.
+    expect(
+      canaryActionCoheres({
+        status: 'pass',
+        action: 'comment',
+        patrolLiveness: 'success',
+        scheduledStaleness: 'failure',
+      }),
+    ).toBe(true)
+    expect(
+      canaryActionCoheres({
+        status: 'pass',
+        action: 'issue',
+        patrolLiveness: 'success',
+        scheduledStaleness: 'failure',
+      }),
+    ).toBe(true)
+    // A green third window is not a writer: with both liveness legs
+    // green, a filing on a pass status stays a crossed binding.
+    for (const leg of ['success', 'skipped', 'cancelled', 'unknown']) {
+      expect(
+        canaryActionCoheres({
+          status: 'pass',
+          action: 'comment',
+          patrolLiveness: 'failure',
+          scheduledStaleness: leg,
+        }),
+        `pass+comment/failure-${leg}`,
+      ).toBe(true)
+      expect(
+        canaryActionCoheres({
+          status: 'pass',
+          action: 'comment',
+          patrolLiveness: 'success',
+          scheduledStaleness: leg,
+        }),
+        `pass+comment/success-${leg}`,
+      ).toBe(leg === 'failure')
+    }
+  })
+
   it('stale pairs the two filings and unknown, never none or skipped (the invisible-filing shape)', () => {
     // A stale window's alarm branch always reached its write (the
     // write precedes the gh call it precedes), so none/skipped on a
