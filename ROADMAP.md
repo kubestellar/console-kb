@@ -35,15 +35,15 @@ Focus: make the funnel measurable where it already can be measured, and fix the 
 
 ## Mid-Term (Q1–Q2 2027)
 
-Focus: the two decisions the owner's parked calls gate.
+Focus: the generated-catalog scope decision, plus the campaign's declined state and its re-entry condition.
 
-- **The outreach campaign, both branches.** #4033 holds a verified-ready campaign (180 generated outreach issues, wave-1 candidates identified, the label contract fixed by #4034) parked on the owner's public-facing decision. If approved, the waves execute and the community-share number becomes the campaign's success metric; if not approved, the funnel stays organic and the near-term work above carries the load. Either branch needs the roadmap's measurement half in place first, which is why it sits in Near-Term.
+- **The outreach campaign: declined for now, with a stated re-entry bar.** #4033 held a verified-ready campaign (180 generated outreach issues, wave-1 candidates identified, the label contract fixed by #4034). The owner declined it 2026-12-08 (closed NOT_PLANNED): no incident or recurrence justified the cost, and the funnel stays organic with the near-term work above carrying the load. The re-entry condition the ruling named is evidence, not appetite: an incident or repeated instances the campaign would have prevented - for example repeated `ksc_fixer_import_error` spikes on missions whose authors never respond, or a documented drop-off pattern in the submission funnel once the GA4 rows fill. A re-proposal that meets the bar still needs the measurement half in place first, which is why that half sits in Near-Term.
 - **Generated-catalog scope bound.** 1,400+ `cncf-generated` missions from 195 projects means the generator emits ~7 missions per project on average. The catalog's usefulness to a user searching for a fix is a recall problem at this size; a scope decision (which CNCF projects earn generated missions - by landscape maturity, by mission quality score, by install-mission presence - and which are retired) belongs here, informed by the search signals (`ksc_fixer_search` / `ksc_fixer_search_done` carry `found` / `scanned`).
 - **Runbook catalog growth.** The 11 runbooks are the operational half of the same format and the natural home for multi-cluster operational knowledge the generated missions cannot capture (they derive from project issue data, not operational practice).
 
 ## Long-Term (2027+)
 
-- **Community-contribution flywheel at target share.** Once the GA4 rows fill and the campaign question is answered, set and track an explicit community-share target. The number is the repository's reason to exist; the roadmap keeps it visible rather than aspirational by pinning the current split in `docs/slo.md`'s drift test (18 community-authored missions from 3 authors against 1,700+ generated ones, with 9 owner-authored under the `llm-d` partner name counted separately, refreshed by the automation described there; #4087 landed the corrected count that excludes automation and placeholder identities).
+- **Community-contribution flywheel at target share.** Once the GA4 rows fill, set and track an explicit community-share target. The number is the repository's reason to exist; the roadmap keeps it visible rather than aspirational by pinning the current split in `docs/slo.md`'s drift test (18 community-authored missions from 3 authors against 1,700+ generated ones, with 9 owner-authored under the `llm-d` partner name counted separately, refreshed by the automation described there; #4087 landed the corrected count that excludes automation and placeholder identities).
 - **Mission quality as import outcomes, not pre-publish scores.** The 7-gate scorer runs before publish; the long-term quality signal is what happens at import (`ksc_fixer_imported` vs. `ksc_fixer_import_error` per title). Migrating the catalog's quality story from score-at-review to imported-and-working is the end state of the Near-Term curation work.
 
 ## Non-Goals
@@ -55,7 +55,7 @@ Focus: the two decisions the owner's parked calls gate.
 
 ## How to Influence This Roadmap
 
-1. **Upvote issues** using reactions; the campaign decision (#4033) is the highest-leverage one open.
+1. **Upvote issues** using reactions; the submission-funnel drop-off audit (Near-Term) is the highest-leverage open item a contributor can move today - it needs no GA4 rows and no owner action.
 2. **Comment** on the items you depend on, especially if you import missions and can report whether they worked.
 3. **Open a PR** - CONTRIBUTING.md covers the submission flow; the near-term items above are all contribution-shaped.
 4. **Join the community**: [#kubestellar-dev on Slack](https://cloud-native.slack.com/archives/C097094RZ3M).
