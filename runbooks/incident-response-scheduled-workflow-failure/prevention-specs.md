@@ -1341,8 +1341,12 @@ before any emission, and a status/action coherence check keyed on
 this workflow's own step gating refuses the pairs a wired run can
 never produce (`stale`+`none` - the invisible-filing shape, a stale
 window's alarm branch always reached its write; a filing on a `pass`
-status unless `patrol_liveness` is `failure`, the patrol window's
-alarm being the one reachable writer; any measured action on a
+status unless `patrol_liveness` is `failure` or `scheduled_staleness`
+is `failure`, the patrol window's and the scheduled-set window's
+alarms being the two reachable writers - the third leg was
+conditioned into the pair check after the #4256 landing, because the
+patrol-only shape would have refused the first real staleness
+detection's own record; any measured action on a
 `query_error` status, the dead alert query skipping the
 patrol-liveness step). The `none` word ships ahead of its write: no
 pass arm in `alert-canary.yml` writes the leg yet, so every green

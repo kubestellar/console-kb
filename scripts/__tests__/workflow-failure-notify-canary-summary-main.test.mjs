@@ -385,6 +385,35 @@ describe('workflow-failure-notify.mjs main() — canary-summary', () => {
     const record = JSON.parse(recordLine(writeSpy))
     expect(record.action).toBe('none')
   })
+
+  it('accepts a filing on a pass status when the scheduled-set window detected (the third leg\'s alarm, #4256)', async () => {
+    // The record the first real scheduled-staleness detection
+    // produces: the alert window stays green (status pass, the
+    // scheduled-staleness step runs after a successful alert step),
+    // the staleness step's alarm branch files, and CANARY_ACTION
+    // carries the filing. Before the coherence guard was widened to
+    // condition on scheduled_staleness, this exact record was
+    // refused with exit 1 - the canary's own successful detection
+    // reding the record step instead of emitting the record that
+    // names what it did.
+    const { main } = await loadModule()
+    const result = main('canary-summary', {
+      ...SUMMARY_ENV,
+      CANARY_ACTION: 'comment',
+      PATROL_LIVENESS: 'success',
+      SCHEDULED_STALENESS: 'failure',
+    })
+    expect(result).toBe(0)
+    expect(exitSpy).not.toHaveBeenCalled()
+    const record = JSON.parse(recordLine(writeSpy))
+    expect(record).toMatchObject({
+      status: 'pass',
+      action: 'comment',
+      patrol_liveness: 'success',
+      scheduled_staleness: 'failure',
+      level: 'info',
+    })
+  })
 })
 
 describe('workflow-failure-notify.mjs unknown-mode list — canary-summary', () => {
