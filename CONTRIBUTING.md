@@ -441,7 +441,7 @@ KubeStellar uses Prow and GitHub bots to help manage issues and pull requests:
 
 ## Getting Help
 
-- **Slack**: [#kubestellar on CNCF Slack](https://cloud-native.slack.com/archives/C097094RZ3M)
+- **Slack**: [#kubestellar-dev on CNCF Slack](https://cloud-native.slack.com/archives/C097094RZ3M)
 - **Issues**: [GitHub Issues](https://github.com/kubestellar/console-kb/issues)
 - **Documentation**: [Console Documentation](https://github.com/kubestellar/console#readme)
 
