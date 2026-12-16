@@ -20,3 +20,20 @@ jobs:
       contents: read
       actions: read
     uses: kubestellar/infra/.github/workflows/reusable-scorecard.yml@dd836e89cb97c6e433067497ebcb355a01741aad  # main, post-ghcr fix
+
+  summary:
+    name: Emit CI-observability summary
+    if: always()
+    needs: analysis
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Emit CI-observability summary
+        env:
+          SCAN_JOB_STATUS: ${{ needs.analysis.result }}
+          SCAN_WORKFLOW: scorecard
+          REPOSITORY: ${{ github.repository }}
+        run: node scripts/scan-summary.mjs

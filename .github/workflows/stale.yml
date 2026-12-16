@@ -11,3 +11,20 @@ permissions:
 jobs:
   stale:
     uses: kubestellar/infra/.github/workflows/reusable-stale.yml@220beeeb8dae67e2fd8e89338ada8144609fc6ef  # main
+
+  summary:
+    name: Emit CI-observability summary
+    if: always()
+    needs: stale
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Emit CI-observability summary
+        env:
+          SCAN_JOB_STATUS: ${{ needs.stale.result }}
+          SCAN_WORKFLOW: stale
+          REPOSITORY: ${{ github.repository }}
+        run: node scripts/scan-summary.mjs
