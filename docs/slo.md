@@ -1026,14 +1026,14 @@ misclassification PR
 the script), uploads the JSON report as an artifact, and posts the
 `mission-freshness-audit-summary` tier counts to the step summary.
 
-The audit's finding-delivery half is only half-wired. Issue
+The audit's finding-delivery half is wired. Issue
 [#3975](https://github.com/kubestellar/console-kb/issues/3975)'s
 proposed action step 3 asked for "a weekly workflow running the audit
 **and filing one issue per tier when the counts grow**"; the workflow
-that landed runs the audit and stops at the step summary and the report
-artifact - places no one is paged on - and the filing half was left as
-"a future enhancement" with no open tracker when #3975 closed. A
-catalog that rots between two Mondays therefore produces no automated
+that landed first ran the audit and stopped at the step summary and the
+report artifact - places no one is paged on - and the filing half was
+left as "a future enhancement" with no open tracker when #3975 closed.
+A catalog that rots between two Mondays therefore produced no automated
 signal of any kind: the audit always exits 0 by design (it reports, it
 does not gate), and the alert workflow watching it covers the audit
 *dying*, not the audit *finding something*. **The tested script half has landed**:
@@ -1048,11 +1048,14 @@ the calling step instead of filing an empty body), covered by
 workflow half - a step filing or commenting on one deduplicated
 open issue titled with the `Catalog freshness:` prefix, labeled
 `kind/bug,lifecycle/frozen` so `stale.yml` cannot auto-close an
-unresolved rot tracker - is, like the patrol's two modes before they
-were wired, not yet invoked by any workflow; that edit
-needs a workflows-capable lane or a maintainer, the hand-off shape the
-alert-canary's spec 5 and the patrol's spec 1 used before both landed
-2026-12-07. The exact filing-step YAML now lives in the incident-response
+unresolved rot tracker - landed 2026-12-16 (issue
+[#4290](https://github.com/kubestellar/console-kb/issues/4290)): the
+"File or comment the tier-growth issue" step in
+`.github/workflows/mission-freshness-audit.yml` runs the `tier-body`
+render on the report the audit step wrote and comments on the open
+`Catalog freshness:` tracker or creates one, so a growing tier now
+posts a comment a human is notified on instead of dying in the step
+summary. The applied YAML is recorded in the incident-response
 runbook's "Prevention (specs tracked, not implemented by this runbook)"
 section, spec 6 (the durable in-repo spec home the #4065
 closing-keyword drift demanded; before it, the spec was readable only
