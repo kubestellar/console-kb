@@ -573,7 +573,17 @@ every audit run in `.github/workflows/mission-freshness-audit.yml`
 (after `id: audit` was added to the audit step and the job gained
 `issues: write`), so the gap this spec closed - the audit's findings
 reaching only the step summary and the report artifact - is no longer
-live. The banner below records why the spec existed; the YAML block is
+live. The YAML block below is the CORRECTED form (the folded finding
+on #4289, verified against the PR #4291 branch and the real Dec-14
+report artifact before filing): the wiring as it landed reads
+`.counts.broken` - a key no report since the broken tier's
+remediation carries, so the tracker title renders a literal `null`
+and omits `stale-app` - and its dedup capture has no failure check,
+so a dead `gh issue list` query reads as no-open-issue and the create
+branch files a duplicate tracker. A workflows-capable lane must apply
+the block's title and dedup lines to the live workflow step as a
+follow-up; the runbook block is the mechanical spec for that edit.
+The banner below records why the spec existed; the YAML block is
 kept as the record of what runs, the same shape spec 8 keeps. The
 tested script half that landed earlier:
 `scripts/mission-freshness-audit.mjs`'s `tier-body` mode
@@ -611,9 +621,10 @@ existing `contents: read`; the file-level `permissions:` stays
           fi
           node scripts/mission-freshness-audit.mjs tier-body \
             --report /tmp/freshness.json > tier-body.md
-          TITLE="Catalog freshness: broken=$(jq -r '.counts.broken' /tmp/freshness.json) stale-chart=$(jq -r '.counts["stale-chart"]' /tmp/freshness.json) unknown=$(jq -r '.counts.unknown' /tmp/freshness.json)"
-          EXISTING=$(gh issue list --repo "$REPOSITORY" --state open \
-            --search 'in:title "Catalog freshness:"' --json number,title \
+          TITLE="Catalog freshness: stale-chart=$(jq -r '.counts["stale-chart"] // 0' /tmp/freshness.json) stale-app=$(jq -r '.counts["stale-app"] // 0' /tmp/freshness.json) unknown=$(jq -r '.counts.unknown // 0' /tmp/freshness.json)"
+          LISTING=$(gh issue list --repo "$REPOSITORY" --state open \
+            --search 'in:title "Catalog freshness:"' --json number,title) || exit 1
+          EXISTING=$(printf '%s' "$LISTING" \
             | jq -r '.[] | select(.title | startswith("Catalog freshness:")) | .number' | head -n1)
           if [ -n "$EXISTING" ]; then
             gh issue comment "$EXISTING" --repo "$REPOSITORY" --body-file tier-body.md
@@ -640,15 +651,27 @@ Notes for the applier:
 - Dedup is by open-issue title prefix (`Catalog freshness:`), the same
   title-anchored dedup the alert workflow (spec 2's alert) and the
   patrol use, so weekly runs during growth comment one issue instead
-  of filing one per week. Consider posting a clean-window body when a
-  run reports all action tiers zero (the tap patrol's
-  `clean-window-body` is the reference shape) so the tracker gets its
-  all-clear instead of waiting forever.
+  of filing one per week. The listing capture exits 1 on a failed
+  query (the polarity rule the tested `select-tracker` mode carries:
+  a broken dedup must never read as no-open-issue, because the create
+  branch would then file a duplicate tracker); the prefix select
+  cannot delegate to `select-tracker` itself because that mode matches
+  exact titles while this tracker's title embeds the counts. Consider
+  posting a clean-window body when a run reports all action tiers zero
+  (the tap patrol's `clean-window-body` is the reference shape) so the
+  tracker gets its all-clear instead of waiting forever.
 - The `lifecycle/frozen` label keeps `stale.yml` from auto-closing an
   unresolved rot tracker (the tap learned this the hard way,
   homebrew-tap#838).
 - `jq` is preinstalled on `ubuntu-latest`; the counts in the title
   come from the same report the body renders, so they cannot disagree.
+  The title names exactly the action tiers the renderer's body tables
+  can carry (`stale-chart`, `stale-app`, `unknown`), each read with
+  `// 0`: `auditCatalog` builds `counts` only from the tiers that
+  occur, so a tier absent from a report is a zero in the title, never
+  a `jq -r` null (the pre-correction title read `broken=null` on every
+  report since the broken tier's remediation, and omitted `stale-app`,
+  the largest action tier).
 - When this lands, the doc-drift suite added with the script half
   flips in the same change: its wiring assertions detect the
   `tier-body` invocation in any workflow file and require the
