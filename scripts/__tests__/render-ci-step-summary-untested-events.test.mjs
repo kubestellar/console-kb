@@ -2,8 +2,8 @@
  * render-ci-step-summary-untested-events.test.mjs
  *
  * The registry-drift suite (render-ci-step-summary-registry-drift.test.mjs)
- * keeps every emitted event *renderable* — an unregistered emitter fails
- * CI — but nothing kept a registered event's rows and result arm rendering
+ * keeps every emitted event *renderable* - an unregistered emitter fails
+ * CI - but nothing kept a registered event's rows and result arm rendering
  * *correct* once registered (issue #4267): a label rename in a shared
  * *_SUMMARY_ROWS spec, a dropped field, or a result-arm regression in the
  * KNOWN_EVENTS entry would pass every existing suite while posting a wrong
@@ -24,19 +24,19 @@
  * | actionlint-summary | lint-summary.mjs | registry entry object only |
  *
  * Each test below drives renderSummary() directly with records shaped
- * exactly as their emitters build them — buildCanarySummaryRecord and
+ * exactly as their emitters build them - buildCanarySummaryRecord and
  * buildLintSummaryRecord (the lib builders), buildSummaryRecord's shape
  * from check-issue-labels.mjs, and the fuzz/catalog-scan log.summary()
- * literals — asserting every row label and every result arm. The
+ * literals - asserting every row label and every result arm. The
  * riskiest instance is alert-canary-summary: its result arm
  * distinguishes query_error (a dead count query that must read
- * ❌ query_error) from pass — the exact false-all-clear class this
+ * ❌ query_error) from pass - the exact false-all-clear class this
  * suite exists to guard at the render seam.
  */
 import { describe, it, expect } from 'vitest'
 import { renderSummary } from '../render-ci-step-summary.mjs'
 
-describe('render-ci-step-summary.mjs renderSummary — previously unrendered events (issue #4267)', () => {
+describe('render-ci-step-summary.mjs renderSummary - previously unrendered events (issue #4267)', () => {
   it('renders a passing fuzz-json-fixtures-summary as a markdown table', () => {
     // Shape fuzz-json-fixtures.mjs's summary() call emits.
     const input = [
@@ -215,7 +215,7 @@ describe('render-ci-step-summary.mjs renderSummary — previously unrendered eve
     expect(renderSummary(pass)).toContain('| Result | ✅ pass |')
 
     // `stale` is the canary DETECTING its class (a watched workflow
-    // with zero runs in the window) — the alarm condition, not a
+    // with zero runs in the window) - the alarm condition, not a
     // canary failure.
     const stale = JSON.stringify({
       event: 'alert-canary-summary',
