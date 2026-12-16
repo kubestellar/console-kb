@@ -567,15 +567,22 @@ Notes for the applier:
 
 ### Spec 6: `mission-freshness-audit.yml` tier-growth issue-filing step (from #3975 step 3, via #4063)
 
-Not yet landed. The tested script half exists on `master`:
+**Landed 2026-12-16** (issue #4290, applied by a workflows-capable
+lane): the "File or comment the tier-growth issue" step below runs on
+every audit run in `.github/workflows/mission-freshness-audit.yml`
+(after `id: audit` was added to the audit step and the job gained
+`issues: write`), so the gap this spec closed - the audit's findings
+reaching only the step summary and the report artifact - is no longer
+live. The banner below records why the spec existed; the YAML block is
+kept as the record of what runs, the same shape spec 8 keeps. The
+tested script half that landed earlier:
 `scripts/mission-freshness-audit.mjs`'s `tier-body` mode
 (`scripts/__tests__/mission-freshness-audit-tier-body.test.mjs`), which
 renders the per-tier tracking issue/comment body from the JSON report
 the audit workflow already writes (`--report-out /tmp/freshness.json`,
-uploaded as the `mission-freshness-report` artifact). No executed line
-of any workflow invokes the mode yet, so the audit's findings reach
-only the run's step summary and that artifact - places nothing is
-paged on. This spec is the durable in-repo home for the filing-step
+uploaded as the `mission-freshness-report` artifact). The
+filing step below now invokes that mode, so the audit's findings reach
+an open tracker a human is notified on. This spec is the durable in-repo home for the filing-step
 YAML: it was first carried inside issue #4063, which was closed one
 second after its script-half PR #4064 merged (the #4065
 closing-keyword drift class), and a closed issue is not a durable home

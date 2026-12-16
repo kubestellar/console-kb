@@ -66,7 +66,7 @@ const SCRIPT_SUITE = join(
  * exists to prevent).
  */
 function tierBodyParagraph(slo) {
-  const start = slo.indexOf("The audit's finding-delivery half is only half-wired")
+  const start = slo.indexOf("The audit's finding-delivery half is wired")
   const end = slo.indexOf('The startup-failure patrol has the same half-wired shape')
   if (start === -1 || end === -1 || end <= start) {
     throw new Error(
@@ -89,17 +89,19 @@ function workflowsInvokeTierBody() {
 describe('mission-freshness-audit tier-body doc drift guards', () => {
   const slo = readFileSync(SLO, 'utf-8')
 
-  it('docs/slo.md records the half-wired finding-delivery state with the tested-half note', () => {
-    expect(slo).toContain("The audit's finding-delivery half is only half-wired")
+  it('docs/slo.md records the finding-delivery state with the tested-half note', () => {
+    // The filing step landed 2026-12-16 (issue #4290): the paragraph now
+    // opens with the wired state and keeps the historical gap statement
+    // in the past tense, the same record shape spec 8's landing kept.
+    expect(slo).toContain("The audit's finding-delivery half is wired")
     expect(slo).toContain('**The tested script half has landed**')
     expect(slo).toContain('`tier-body` mode')
     expect(slo).toContain('mission-freshness-audit-tier-body.test.mjs')
-    // The gap statement: counts growing between weekly runs produce no
-    // automated signal. Without it a reader assumes the step summary is
-    // the delivery.
-    // Wrapped across lines in the doc, so assert a one-line fragment
-    // (the wrapped-grep lesson the runbook drift tests record).
-    expect(slo).toContain('produces no automated')
+    // The gap statement, kept as history: before the filing step, counts
+    // growing between weekly runs produced no automated signal. Wrapped
+    // across lines in the doc, so assert a one-line fragment (the
+    // wrapped-grep lesson the runbook drift tests record).
+    expect(slo).toContain('produced no automated')
     expect(slo).toContain('covers the audit')
   })
 

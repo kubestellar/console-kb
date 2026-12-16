@@ -35,6 +35,13 @@ jobs:
   audit:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # spec 6 (runbook incident-response-scheduled-workflow-failure/
+    # prevention-specs.md, from #3975 step 3 via #4063): the filing step
+    # below needs issues: write to comment on or create the tier-growth
+    # tracker. The file-level permissions: stays contents: read.
+    permissions:
+      contents: read
+      issues: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
@@ -45,6 +52,7 @@ jobs:
       - name: Install dependencies
         run: cd scripts && npm ci
       - name: Run freshness audit
+        id: audit
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -67,4 +75,29 @@ jobs:
               --event mission-freshness-audit-summary \
               --title 'Mission Freshness Audit Summary' \
               < mission-freshness-audit-output.log >> "$GITHUB_STEP_SUMMARY"
+      - name: File or comment the tier-growth issue
+        if: always() && steps.audit.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          AUDIT_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ ! -f /tmp/freshness.json ]; then
+            echo "no report artifact; skipping"
+            exit 0
+          fi
+          node scripts/mission-freshness-audit.mjs tier-body \
+            --report /tmp/freshness.json > tier-body.md
+          TITLE="Catalog freshness: broken=$(jq -r '.counts.broken' /tmp/freshness.json) stale-chart=$(jq -r '.counts["stale-chart"]' /tmp/freshness.json) unknown=$(jq -r '.counts.unknown' /tmp/freshness.json)"
+          EXISTING=$(gh issue list --repo "$REPOSITORY" --state open \
+            --search 'in:title "Catalog freshness:"' --json number,title \
+            | jq -r '.[] | select(.title | startswith("Catalog freshness:")) | .number' | head -n1)
+          if [ -n "$EXISTING" ]; then
+            gh issue comment "$EXISTING" --repo "$REPOSITORY" --body-file tier-body.md
+          else
+            gh issue create --repo "$REPOSITORY" \
+              --title "$TITLE" \
+              --label "kind/bug,lifecycle/frozen" \
+              --body-file tier-body.md
+          fi
           fi
