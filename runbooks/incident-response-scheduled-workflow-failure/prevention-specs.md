@@ -1357,14 +1357,22 @@ writes moved to `$GITHUB_OUTPUT` ahead of the `gh` calls they
 precede (the homebrew-tap #1028 wiring's shape, so a `gh` failure
 under `set -e` can no longer lose the write while the filing may
 have landed), and the summary binding reads all three writer steps
-- `steps.alert-liveness.outputs.canary_action || steps.patrol-liveness.outputs.canary_action || steps.scheduled-staleness.outputs.canary_action || 'unknown'`
-(the three-writer fall-through chain; the #4249 fold comment's
-two-term spec predated the #4256 landing that added the third
-writer, and a lane applying it verbatim would have read the first
-real staleness detection's filing as `action:"none"` on a
-pass-status run - the invisible-filing shape the coherence guard
-accepts by design, which is why the binding chain, not the guard,
-must carry the third step).
+- `steps.scheduled-staleness.outputs.canary_action || steps.patrol-liveness.outputs.canary_action || steps.alert-liveness.outputs.canary_action || 'unknown'`
+(the three-writer fall-through chain, ordered last-run first per
+issue #4287: the #4249 fold comment's two-term spec predated the
+#4256 landing that added the third writer, and a lane applying it
+verbatim would have read the first real staleness detection's
+filing as `action:"none"` on a pass-status run; a chain of ANY
+length does the same whenever its earlier terms are always-written
+pass arms - the alert-first order the #4269 landing carried read
+the pass arms' `none` writes and left the chain's later terms
+unreachable on exactly the runs where they mattered, the
+invisible-filing shape the coherence guard accepts by design,
+which is why the binding chain's ORDER, not its term count, is
+what carries the fix: read the last-run step - the only one whose
+output can be a filing - before the pass arms that always write
+`none`, and PREPEND a future fourth writer step, never append
+it).
 
 Why the step is owed: the canary is the alerting layer's own
 watchdog, and its job log before the step carried only the two
@@ -1393,7 +1401,7 @@ final-record position the patrol's summary step takes):
           RUN_COUNT: ${{ steps.alert-liveness.outputs.run_count || 'unknown' }}
           PATROL_LIVENESS: ${{ steps.patrol-liveness.outcome || 'unknown' }}
           SCHEDULED_STALENESS: ${{ steps.scheduled-staleness.outcome || 'unknown' }}
-          CANARY_ACTION: ${{ steps.alert-liveness.outputs.canary_action || steps.patrol-liveness.outputs.canary_action || steps.scheduled-staleness.outputs.canary_action || 'unknown' }}
+          CANARY_ACTION: ${{ steps.scheduled-staleness.outputs.canary_action || steps.patrol-liveness.outputs.canary_action || steps.alert-liveness.outputs.canary_action || 'unknown' }}
         run: node scripts/workflow-failure-notify.mjs canary-summary
 ```
 
@@ -1417,10 +1425,12 @@ read as `pass` whenever the patrol window is green. The
 default is the absent-measurement polarity: a measured `skipped` is
 an outcome, an absent binding is not. The `SCHEDULED_STALENESS`
 binding and the three-term `CANARY_ACTION` fall-through chain are
-the #4269 three-writer wiring: the scheduled-staleness step
+the #4269 three-writer wiring, its order corrected by #4287 (read
+the last-run step first): the scheduled-staleness step
 (#4261's scheduled-set half) publishes both its outcome and its
-`canary_action` output, so a future fourth writer step must extend
-the chain in the same PR that adds it. A `stale` window - the canary's
+`canary_action` output, so a future fourth writer step must be
+PREPENDED to the chain in the same PR that adds it - appending it
+re-opens the invisible-filing shape the reversed order closes. A `stale` window - the canary's
 alarm condition - keeps exit 0 here; the alarm branch's issue/comment
 steps are what act on it.)
 
