@@ -1994,3 +1994,128 @@ REPOSITORY=kubestellar/console-kb node scripts/workflow-failure-notify.mjs alert
   wiring doc-drift suite added with this spec (see below) in the same
   change, exactly as spec 15's landing flips its
   `SUMMARY_STEP_INVOKE`.
+
+### Spec 17: `codeql.yml` / `scorecard.yml` / `stale.yml` scan-summary steps (the last Scope-table workflows with no structured record)
+
+Not yet landed. The tested script half exists on `master`:
+`scripts/scan-summary.mjs` with its pure helpers in
+`scripts/lib/scan-summary.mjs` (the `scan-summary` record - status,
+workflow, job, matrix, repository - keyed on the job's own outcome
+through `SCAN_JOB_STATUS`, never on the job's log, with the
+per-workflow legs derived from the `SCAN_WORKFLOW_JOBS` table rather
+than pasted), pinned by `scripts/__tests__/scan-summary.test.mjs` and
+registered in `render-ci-step-summary.mjs`'s `KNOWN_EVENTS`. No
+executed line of any workflow invokes the script yet. This spec is the
+durable in-repo home for the step YAML.
+
+The gap these steps close: `codeql.yml` ("CodeQL Security Analysis"),
+`scorecard.yml` ("OpenSSF Scorecard") and `stale.yml` ("Stale Issues")
+are the last workflows in this runbook's Scope table whose runs leave
+no bounded, machine-readable record. Verified live 2026-12-16: zero
+`SUMMARY` record matches in CodeQL run 49741680316, Scorecard run
+49734549778 (its one grep hit is the docker env passthrough, not a
+record) and the daily stale run 49683484606, while the newest Fuzzing
+run carries fourteen distinct structured records. The alert layer
+(`scheduled-workflow-failure-issue.yml`) tells you a run FAILED;
+nothing tells you a run RAN. This is the console-kb instance of the
+class both sibling repositories closed for the same three workflows
+(kubestellar/homebrew-tap #1059/#1060, `scripts/scan_summary.sh`;
+kubestellar/console-marketplace #1391/#1392, `scripts/scan_summary.py`).
+
+Add one step per workflow. All three run no repo job script today, so
+the step reads the job's own outcome expression directly:
+
+`codeql.yml` (after the `Perform CodeQL Analysis` step, inside the
+`analyze-javascript` job):
+
+```yaml
+      - name: Emit CI-observability summary
+        if: always()
+        env:
+          SCAN_JOB_STATUS: ${{ job.status }}
+          SCAN_WORKFLOW: codeql
+          REPOSITORY: ${{ github.repository }}
+        run: node scripts/scan-summary.mjs
+```
+
+`scorecard.yml` (the workflow delegates its whole job to
+`kubestellar/infra/.github/workflows/reusable-scorecard.yml`, so the
+caller owns no job body to read `job.status` from; the step is a
+separate always-run job whose `needs` reads the reusable job's
+result, beside the existing `analysis` job):
+
+```yaml
+  summary:
+    name: Emit CI-observability summary
+    if: always()
+    needs: analysis
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Emit CI-observability summary
+        env:
+          SCAN_JOB_STATUS: ${{ needs.analysis.result }}
+          SCAN_WORKFLOW: scorecard
+          REPOSITORY: ${{ github.repository }}
+        run: node scripts/scan-summary.mjs
+```
+
+`stale.yml` (same shape: the job body lives in
+`kubestellar/infra/.github/workflows/reusable-stale.yml`, so the
+caller-side summary job reads the reusable job's result through
+`needs`):
+
+```yaml
+  summary:
+    name: Emit CI-observability summary
+    if: always()
+    needs: stale
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Emit CI-observability summary
+        env:
+          SCAN_JOB_STATUS: ${{ needs.stale.result }}
+          SCAN_WORKFLOW: stale
+          REPOSITORY: ${{ github.repository }}
+        run: node scripts/scan-summary.mjs
+```
+
+Operational notes:
+
+- `if: always()` is load-bearing on every step: the record must be
+  emitted on the failed path too, because the alert only fires on
+  `conclusion == 'failure'` and a skipped or cancelled run otherwise
+  leaves nothing behind at all.
+- `SCAN_JOB_STATUS` keys on `job.status` (the direct job) or
+  `needs.<job>.result` (the reusable-caller shapes), the job's own
+  outcome expression - never on anything parsed from a run log,
+  because the log is exactly what the gap leaves empty on a green
+  run. `failure`, `cancelled` and `skipped` all map to `fail` because
+  each leaves the scanned surface unverified by that run - a skipped
+  check is no window at all, not a clean one. The script exits 1 on
+  a non-`pass` status AFTER emitting (emit-before-exit), so the
+  record rides every path and the exit status still carries the
+  failure to the job conclusion.
+- The step exits 0 on `pass`; a wired `if: always()` step therefore
+  does not change the workflow's own conclusion on the green path,
+  and re-reddens it on the failed path the alert already covers.
+- The `SCAN_WORKFLOW` leg names which of the three workflows the
+  record describes; the script validates it against
+  `SCAN_WORKFLOW_JOBS` and fails fast on anything else, so a copy-
+  pasted step into a fourth workflow cannot emit a record describing
+  a check this repository does not run.
+- When these land, flip the recorded-broken-state constants in the
+  wiring doc-drift suite added with this spec (see below) in the same
+  change, exactly as spec 15's landing flips its `SUMMARY_STEP_INVOKE`.
+- The by-hand form works from any checkout between runs:
+
+```sh
+SCAN_JOB_STATUS=success SCAN_WORKFLOW=codeql REPOSITORY=kubestellar/console-kb node scripts/scan-summary.mjs
+```

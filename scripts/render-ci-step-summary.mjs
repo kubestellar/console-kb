@@ -101,6 +101,7 @@ import { PATROL_SUMMARY_ROWS } from './lib/startup-failure-patrol.mjs'
 import { AUDIT_SUMMARY_ROWS } from './lib/burst-tracker-close-audit.mjs'
 import { CANARY_SUMMARY_ROWS } from './lib/alert-canary.mjs'
 import { LINT_SUMMARY_ROWS } from './lib/lint-summary.mjs'
+import { SCAN_SUMMARY_ROWS } from './lib/scan-summary.mjs'
 
 /**
  * Known summary events this renderer understands, and how to format them.
@@ -336,6 +337,25 @@ export const KNOWN_EVENTS = {
     // log (the log is exactly what the gap leaves empty on a green
     // run): `fail` covers failure/cancelled/skipped alike because all
     // three leave the workflows directory unlinter-verified by that
+    // run - a skipped check is no window at all, not a clean one.
+    // `unknown` (the caller's absent-value default) must never read
+    // as a pass.
+    result: s =>
+      (s.status === 'pass' ? '✅ pass'
+        : s.status === 'fail' ? '❌ fail'
+        : '❓ unknown'),
+  },
+  'scan-summary': {
+    // The (record key, table label) pairs live in lib/scan-summary.mjs
+    // next to the record builder, so the table this renderer posts
+    // from a tee'd log and the table scripts/scan-summary.mjs appends
+    // in-process cannot drift apart (the LINT_SUMMARY_ROWS /
+    // PATROL_SUMMARY_ROWS convention).
+    fields: SCAN_SUMMARY_ROWS,
+    // `status` keys on the scan JOB's own outcome, never on the job's
+    // log (the log is exactly what the gap leaves empty on a green
+    // run): `fail` covers failure/cancelled/skipped alike because all
+    // three leave the workflow's scanned surface unverified by that
     // run - a skipped check is no window at all, not a clean one.
     // `unknown` (the caller's absent-value default) must never read
     // as a pass.
