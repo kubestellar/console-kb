@@ -686,13 +686,20 @@ all six alarm-arm writes moved to `$GITHUB_OUTPUT` ahead of the
 `gh` calls they precede (the tap #1028 wiring's shape, so a `gh`
 failure under `set -e` can no longer lose the write while the
 filing may have landed), and the summary binding reads
-`steps.alert-liveness.outputs.canary_action || steps.patrol-liveness.outputs.canary_action || steps.scheduled-staleness.outputs.canary_action || 'unknown'`
+`steps.scheduled-staleness.outputs.canary_action || steps.patrol-liveness.outputs.canary_action || steps.alert-liveness.outputs.canary_action || 'unknown'`
 - the three-writer fall-through chain the #4249 fold comment's
-two-term spec lacked (a two-term chain reads the first real
-staleness detection's filing as `action:"none"` on a pass-status
-run with a red `scheduled_staleness` leg, the invisible-filing
-shape the coherence guard accepts by design), so a green window
-with all three windows green now records the honest
+two-term spec lacked, ordered last-run first (issue #4287): a chain
+of ANY length reads the first real staleness detection's filing as
+`action:"none"` on a pass-status run whenever its earlier terms are
+always-written pass arms (the alert-first order #4269 landed did
+exactly that - every pass arm's `none` write made the chain's later
+terms unreachable on the runs where they mattered), so the chain
+must read the last-run step - the only one whose output can be a
+filing - before the pass arms that always write `none`, and a
+future fourth writer step must be PREPENDED, never appended, the
+invisible-filing shape the coherence guard accepts by design being
+why the order, not the term count, carries the fix, so a green
+window with all three windows green still records the honest
 `action:"none"` instead of `"unknown"`. The workflow half
 - an `if: always()` step in `alert-canary.yml` invoking the mode
 with `PATROL_LIVENESS: ${{ steps.patrol-liveness.outcome || 'unknown' }}`

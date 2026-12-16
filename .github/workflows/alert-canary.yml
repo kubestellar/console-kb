@@ -265,7 +265,15 @@ jobs:
         # measurement (the patrol window rides the PATROL_LIVENESS
         # leg, bound from the patrol-liveness step's outcome with the
         # absent-measurement default: a measured skipped is an
-        # outcome, an absent binding is not).
+        # outcome, an absent binding is not). CANARY_ACTION reads the
+        # three writer steps LAST-RUN FIRST (staleness window, then
+        # patrol, then alert): every pass arm writes canary_action=none,
+        # so an alert-first || chain would return the alert window's
+        # none and hide any later step's filing - the chain must read
+        # the only step whose output can be a filing (the last one
+        # that ran) before the pass arms that always write none
+        # (issue #4287). A future fourth writer step must be PREPENDED
+        # to this chain, never appended.
         if: always()
         env:
           REPOSITORY: ${{ github.repository }}
@@ -273,5 +281,5 @@ jobs:
           RUN_COUNT: ${{ steps.alert-liveness.outputs.run_count || 'unknown' }}
           PATROL_LIVENESS: ${{ steps.patrol-liveness.outcome || 'unknown' }}
           SCHEDULED_STALENESS: ${{ steps.scheduled-staleness.outcome || 'unknown' }}
-          CANARY_ACTION: ${{ steps.alert-liveness.outputs.canary_action || steps.patrol-liveness.outputs.canary_action || steps.scheduled-staleness.outputs.canary_action || 'unknown' }}
+          CANARY_ACTION: ${{ steps.scheduled-staleness.outputs.canary_action || steps.patrol-liveness.outputs.canary_action || steps.alert-liveness.outputs.canary_action || 'unknown' }}
         run: node scripts/workflow-failure-notify.mjs canary-summary
