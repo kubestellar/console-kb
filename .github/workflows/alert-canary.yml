@@ -69,6 +69,7 @@ jobs:
           echo "Alert workflow runs in the last 24h: $COUNT"
           echo "run_count=$COUNT" >> "$GITHUB_OUTPUT"
           if [ "$COUNT" -gt 0 ]; then
+            echo "canary_action=none" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
@@ -90,15 +91,15 @@ jobs:
           EXISTING=$(node scripts/workflow-failure-notify.mjs select-tracker)
           BODY=$(node scripts/workflow-failure-notify.mjs canary-body)
           if [ -n "$EXISTING" ]; then
+            echo "canary_action=comment" >> "$GITHUB_OUTPUT"
             gh issue comment "$EXISTING" --repo "$REPOSITORY" --body "$BODY"
-            echo "CANARY_ACTION=comment" >> "$GITHUB_ENV"
           else
+            echo "canary_action=issue" >> "$GITHUB_OUTPUT"
             gh label create workflow-failure --repo "$REPOSITORY" \
               --description "Automated: scheduled workflow failed" \
               --color d93f0b 2>/dev/null || true
             gh issue create --repo "$REPOSITORY" --title "$TITLE" \
               --label "workflow-failure,kind/bug,lifecycle/frozen" --body "$BODY"
-            echo "CANARY_ACTION=issue" >> "$GITHUB_ENV"
           fi
           exit 1
 
@@ -130,6 +131,7 @@ jobs:
           echo "Patrol runs in the last 24h: $COUNT"
           echo "run_count=$COUNT" >> "$GITHUB_OUTPUT"
           if [ "$COUNT" -gt 0 ]; then
+            echo "canary_action=none" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
@@ -153,12 +155,12 @@ jobs:
           EXISTING=$(node scripts/workflow-failure-notify.mjs select-tracker)
           BODY=$(node scripts/workflow-failure-notify.mjs patrol-canary-body)
           if [ -n "$EXISTING" ]; then
+            echo "canary_action=comment" >> "$GITHUB_OUTPUT"
             gh issue comment "$EXISTING" --repo "$REPOSITORY" --body "$BODY"
-            echo "CANARY_ACTION=comment" >> "$GITHUB_ENV"
           else
+            echo "canary_action=issue" >> "$GITHUB_OUTPUT"
             gh issue create --repo "$REPOSITORY" --title "$TITLE" \
               --label "workflow-failure,kind/bug,lifecycle/frozen" --body "$BODY"
-            echo "CANARY_ACTION=issue" >> "$GITHUB_ENV"
           fi
           exit 1
 
@@ -206,6 +208,7 @@ jobs:
           LATE_COUNT=$(printf '%s\n' "$LATE" | grep -oE 'late_count=[0-9]+' | grep -oE '[0-9]+' || echo 0)
           echo "late_count=$LATE_COUNT" >> "$GITHUB_OUTPUT"
           if [ "$LATE_COUNT" -eq 0 ]; then
+            echo "canary_action=none" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
@@ -225,15 +228,15 @@ jobs:
           EXISTING=$(node scripts/workflow-failure-notify.mjs select-tracker)
           BODY=$(node scripts/workflow-failure-notify.mjs scheduled-staleness-body)
           if [ -n "$EXISTING" ]; then
+            echo "canary_action=comment" >> "$GITHUB_OUTPUT"
             gh issue comment "$EXISTING" --repo "$REPOSITORY" --body "$BODY"
-            echo "CANARY_ACTION=comment" >> "$GITHUB_ENV"
           else
+            echo "canary_action=issue" >> "$GITHUB_OUTPUT"
             gh label create workflow-failure --repo "$REPOSITORY" \
               --description "Automated: scheduled workflow failed" \
               --color d93f0b 2>/dev/null || true
             gh issue create --repo "$REPOSITORY" --title "$TITLE" \
               --label "workflow-failure,kind/bug,lifecycle/frozen" --body "$BODY"
-            echo "CANARY_ACTION=issue" >> "$GITHUB_ENV"
           fi
           exit 1
 
@@ -270,5 +273,5 @@ jobs:
           RUN_COUNT: ${{ steps.alert-liveness.outputs.run_count || 'unknown' }}
           PATROL_LIVENESS: ${{ steps.patrol-liveness.outcome || 'unknown' }}
           SCHEDULED_STALENESS: ${{ steps.scheduled-staleness.outcome || 'unknown' }}
-          CANARY_ACTION: ${{ env.CANARY_ACTION || 'unknown' }}
+          CANARY_ACTION: ${{ steps.alert-liveness.outputs.canary_action || steps.patrol-liveness.outputs.canary_action || steps.scheduled-staleness.outputs.canary_action || 'unknown' }}
         run: node scripts/workflow-failure-notify.mjs canary-summary

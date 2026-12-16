@@ -230,7 +230,7 @@ describe('canary-summary run-wide action leg wiring (the tracker fold on #4249)'
   })()
 
   it('records the pass-path write state it pins (the tree and the pin agree)', () => {
-    expect(passArmWritesAction).toBe(false)
+    expect(passArmWritesAction).toBe(true)
   })
 
   it('while no pass arm writes the leg, the slo.md entry carries the not-yet wording anchored to the workflow file', () => {
@@ -264,16 +264,37 @@ describe('canary-summary run-wide action leg wiring (the tracker fold on #4249)'
     expect(canary).toMatch(/canary_action=none/)
   })
 
-  it('the alarm branches keep their CANARY_ACTION writes on their filing arms (the coherence guard\'s producers)', () => {
+  it('the alarm branches keep their canary_action writes on their filing arms (the coherence guard\'s producers)', () => {
     // The coherence check keys on the alarm branches' writes: each
     // filing arm carries its write, so a run that reached an alarm
-    // branch records its action. (kb's writes sit AFTER the gh call
-    // they follow, so a gh failure under set -e can still lose the
-    // write - the fold comment records the write-ahead-of-the-call
-    // move as part of the workflow half's spec; this pin holds the
-    // weaker present guarantee: the writes exist, on the arms the
-    // coherence rule derives from.)
-    expect(canary).toMatch(/gh issue comment[^\n]*\n\s+echo "CANARY_ACTION=comment" >> "\$GITHUB_ENV"/)
-    expect(canary).toMatch(/gh issue create[^\n]*\n[^\n]*\n\s+echo "CANARY_ACTION=issue" >> "\$GITHUB_ENV"/)
+    // branch records its action. Landed with the #4269 three-writer
+    // wiring: all six filing writes (two alarm arms in each of the
+    // alert-liveness, patrol-liveness and scheduled-staleness steps)
+    // now write `canary_action` to $GITHUB_OUTPUT AHEAD of the gh
+    // calls they precede - the write-ahead-of-the-call move the tap's
+    // #1028 wiring made first, so a gh failure under set -e can no
+    // longer lose the write while the filing may have landed
+    // server-side. After this landing no CANARY_ACTION write to
+    // $GITHUB_ENV remains anywhere in the file; a fourth writer step
+    // cannot silently regress to the env shape.
+    expect(canary).toMatch(/echo "canary_action=comment" >> "\$GITHUB_OUTPUT"\n\s+gh issue comment/)
+    expect(canary).toMatch(/echo "canary_action=issue" >> "\$GITHUB_OUTPUT"\n\s+gh label create/)
+    expect(canary).not.toMatch(/CANARY_ACTION=.*GITHUB_ENV/)
+  })
+
+  it('the summary step binds CANARY_ACTION through all three writer steps, alert-window precedence first', () => {
+    // The #4269 three-writer binding chain: the summary step reads
+    // each liveness/staleness step's canary_action output in
+    // alert-window, then patrol, then staleness precedence, with the
+    // literal unknown last. A future fourth writer step must extend
+    // this chain in the same PR - a two-term chain (the stale #4249
+    // fold-comment spec's shape) makes the first real staleness
+    // detection's filing record as action:"none" on a pass-status
+    // run with a red scheduled_staleness leg, the invisible-filing
+    // shape the coherence guard cannot refuse (pass+none is accepted
+    // with staleness failure by design).
+    expect(canary).toContain(
+      'CANARY_ACTION: ${{ steps.alert-liveness.outputs.canary_action || steps.patrol-liveness.outputs.canary_action || steps.scheduled-staleness.outputs.canary_action || \'unknown\' }}',
+    )
   })
 })

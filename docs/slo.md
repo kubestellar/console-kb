@@ -676,20 +676,24 @@ pair check in the same landing's follow-up, because the first shape
 staleness detection's own record), and any measured action on a
 `query_error` status
 (the dead alert query skips the patrol-liveness step, so nothing
-could have filed). The `none` word is in the vocabulary ahead of the
-write that will use it: **no pass arm in `alert-canary.yml` writes
-the leg yet** (the two alarm branches write `CANARY_ACTION` to
-`$GITHUB_ENV`, but the `COUNT -gt 0` arms of both liveness steps
-exit without writing anything), so every green canary run reads the
-honest `action:"unknown"` on a measured pass window until the
-workflow half lands its pass-arm `canary_action=none` writes - the
-one-line step outputs, the write-ahead-of-the-gh-call move for the
-alarm arms' writes (kb's current writes sit after the `gh` calls
-they follow, so a `gh` failure under `set -e` loses the write while
-the filing may have landed), and the summary binding reading
-`steps.alert-liveness.outputs.canary_action` are specced in the
-tracker's fold comment for a workflows-capable lane, the tap #1028
-wiring's shape. The workflow half
+could have filed). The `none` word is in the vocabulary and now has
+its write: **every pass arm in `alert-canary.yml` writes the leg**
+(issue #4269's three-writer wiring - the `COUNT -gt 0` arm of both
+liveness steps and the `LATE_COUNT -eq 0` arm of the
+scheduled-staleness step each publish
+`canary_action=none` to `$GITHUB_OUTPUT` ahead of their `exit 0`),
+all six alarm-arm writes moved to `$GITHUB_OUTPUT` ahead of the
+`gh` calls they precede (the tap #1028 wiring's shape, so a `gh`
+failure under `set -e` can no longer lose the write while the
+filing may have landed), and the summary binding reads
+`steps.alert-liveness.outputs.canary_action || steps.patrol-liveness.outputs.canary_action || steps.scheduled-staleness.outputs.canary_action || 'unknown'`
+- the three-writer fall-through chain the #4249 fold comment's
+two-term spec lacked (a two-term chain reads the first real
+staleness detection's filing as `action:"none"` on a pass-status
+run with a red `scheduled_staleness` leg, the invisible-filing
+shape the coherence guard accepts by design), so a green window
+with all three windows green now records the honest
+`action:"none"` instead of `"unknown"`. The workflow half
 - an `if: always()` step in `alert-canary.yml` invoking the mode
 with `PATROL_LIVENESS: ${{ steps.patrol-liveness.outcome || 'unknown' }}`
 among its env bindings, the same final-record shape
