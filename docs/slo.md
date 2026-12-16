@@ -719,7 +719,12 @@ workflow, and binds its verdict into the canary record's
 directions by
 `scripts/__tests__/scheduled-workflow-liveness-doc-drift.test.mjs`:
 a workflow that gains a `schedule:` trigger without a watch-table
-entry fails CI in the same PR.
+entry fails CI in the same PR. The step's capture shape carries the
+mode's exit status past its `tee` (`PIPESTATUS[0]`, with no `|| true`
+on the pipeline) so a dead staleness query reds the step instead of
+reading an unmeasured window as the all-clean verdict - the
+[#4263](https://github.com/kubestellar/console-kb/issues/4263)
+defect 2 fix, pinned by the same drift suite.
 
 A fifth blind spot of the same shape exists one workflow short: the
 startup-failure patrol - the only detector for the correlated
