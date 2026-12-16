@@ -94,9 +94,9 @@ function shouldPinGeneratedCount (githubEventName) {
 // drift class the pin exists for) and the assertion still fails.
 const GENERATED_RACE_MARKER = '[generated-count race]'
 
-let freshGeneratedCountCache = null
+let freshMissionsCache = null
 
-async function freshGeneratedCount () {
+async function freshMissions () {
   // computeIndex() resolves its input directories against process.cwd(),
   // and vitest runs this suite from scripts/. Chdir to the repo root
   // around the call (and around the module import, whose top-level
@@ -105,18 +105,55 @@ async function freshGeneratedCount () {
   const previousCwd = process.cwd()
   process.chdir(REPO_ROOT)
   try {
-    if (freshGeneratedCountCache === null) {
+    if (freshMissionsCache === null) {
       vi.resetModules()
       const { computeIndex } = await import('../build-index.mjs')
       const fresh = await computeIndex()
-      freshGeneratedCountCache = fresh.missions.filter(
+      freshMissionsCache = fresh.missions.filter(
         (m) => (m.author ?? GENERATED_AUTHOR_DEFAULT) === GENERATED_AUTHOR_DEFAULT,
-      ).length
+      )
     }
   } finally {
     process.chdir(previousCwd)
   }
-  return freshGeneratedCountCache
+  return freshMissionsCache
+}
+
+async function freshGeneratedCount () {
+  const missions = await freshMissions()
+  return missions.length
+}
+
+// The push-side half of the same race, the exact mirror of the orphan-index
+// check's push-side half (#4006, the comment block on classifyOrphans() in
+// runbook-catalog-invariants.test.mjs). A mission merge lands on master with
+// the new fixes/**/*.json file but without a regenerated fixes/index.json;
+// .github/workflows/build-index.yml runs on the same push and pushes the
+// regenerated index seconds later with GITHUB_TOKEN (which by design does
+// not re-trigger push workflows). Fuzzing and Scripts Tests run `npm test`
+// on every push to master with no path filter, so the merge-commit run sees
+// a tree whose index lags the tree by the just-merged mission(s) and fails
+// the healthy-tree discriminator below on the merge commit itself -
+// permanently red for that SHA even though the next push run is green.
+// Verified instances (all `event: push` on the merge commit, both workflows
+// red, auto-index commit landing seconds later): 2026-12-16 06:23Z merge
+// eeb70f0 (#4276, headlamp-4831; index 1,708 vs tree 1,709, auto-index
+// 990df03 at 06:23:28Z) reddened Scripts Tests 49734403506 + Fuzzing
+// 49734403584, and 06:24Z merge 6093ce1 (#4277, security-compliance-2521;
+// index 1,709 vs tree 1,710, auto-index 31e2939 at 06:24:29Z) reddened
+// Scripts Tests 49734549476 + Fuzzing 49734549466 - each filing a
+// workflow-failure tracker (#4278, #4279) for a self-healed window.
+//
+// The discriminator mirrors classifyOrphans(): the race is "the checked-in
+// index is stale ONLY by missions a fresh rebuild of this very tree would
+// index" - i.e. every checked-in entry survives the rebuild and the lag is
+// exactly the entries the in-flight build-index run is about to add. A
+// genuinely broken index (hand-edit, dropped entries, phantom entries a
+// rebuild cannot produce) diverges in some other way and still fails.
+function classifyIndexLag (checkedIn, fresh) {
+  if (checkedIn.length > fresh.length) return false
+  const freshPaths = new Set(fresh.map((m) => m.path))
+  return checkedIn.every((m) => freshPaths.has(m.path))
 }
 
 // build-index.mjs's default author for files without one; the generated
@@ -282,15 +319,36 @@ describe('generated-count race discriminator', () => {
     // main pin test's warn-and-pass branch, not a failure here.
     const sloNow = readFileSync(SLO, 'utf-8')
     const missions = readIndexMissions()
-    const generated = missions.filter(
+    const generatedMissions = missions.filter(
       (m) => (m.author ?? GENERATED_AUTHOR_DEFAULT) === GENERATED_AUTHOR_DEFAULT,
-    ).length
+    )
+    const generated = generatedMissions.length
     const withSeparator = (n) => n.toLocaleString('en-US')
     if (sloNow.includes(`${withSeparator(generated)} generated ones`)) return // prose current; pin passes
-    // Prose lags the checked-in index: only the race (index reproducible
-    // from this tree) may excuse it, exactly as the main pin decides.
-    const fresh = await freshGeneratedCount()
-    expect(fresh).toBe(generated)
+    // Prose lags the checked-in index: only a race may excuse it, exactly
+    // as the main pin decides. Two race shapes exist, the same two the
+    // orphan-index check classifies: the pull-side update-branch race
+    // (index === fresh rebuild; the main pin's warn-and-pass branch) and
+    // the push-side auto-index window (checked-in index lags the fresh
+    // rebuild ONLY by missions the rebuild itself indexes, i.e. the
+    // in-flight build-index commit; see classifyIndexLag). Anything else
+    // is real drift and must still fail.
+    const fresh = await freshMissions()
+    if (fresh.length === generated) return // pull-side race shape
+    if (
+      classifyIndexLag(generatedMissions, fresh) &&
+      fresh.length > generated
+    ) {
+      console.warn(
+        `${GENERATED_RACE_MARKER} fixes/index.json lags the tree by ` +
+        `${fresh.length - generated} generated mission(s) a fresh rebuild of this tree indexes ` +
+        `(known push-side auto-index race; the build-index.yml commit lands seconds later and does not ` +
+        `re-trigger push workflows, so this SHA's runs stay red though the next push run is green): ` +
+        `checked-in ${withSeparator(generated)}, fresh rebuild ${withSeparator(fresh.length)}.`,
+      )
+      return
+    }
+    expect(fresh.length).toBe(generated)
   })
 
   it('the race branch fires only when the fresh rebuild reproduces the checked-in count', async () => {
@@ -307,5 +365,40 @@ describe('generated-count race discriminator', () => {
     // as the inequality the race branch tests before skipping.
     const staleCheckedIn = fresh + 2
     expect(staleCheckedIn === fresh).toBe(false)
+  })
+
+  it('classifyIndexLag classifies a strict subset of rebuild entries as the push-side race', async () => {
+    // The push-side auto-index window: the checked-in index is stale only
+    // by the mission(s) the in-flight build-index commit is about to add,
+    // so every checked-in entry survives in the fresh rebuild (the exact
+    // merge-commit state of runs 49734403506/49734403584 on eeb70f0 and
+    // 49734549476/49734549466 on 6093ce1).
+    const fresh = await freshMissions()
+    const lagging = fresh.slice(0, fresh.length - 1)
+    expect(classifyIndexLag(lagging, fresh)).toBe(true)
+  })
+
+  it('classifyIndexLag classifies a checked-in entry the rebuild cannot produce as drift', async () => {
+    // The hand-edit / dropped-file class the discriminator must keep
+    // catching: an entry pointing at a path no rebuild would ever emit.
+    const fresh = await freshMissions()
+    const ghost = [...fresh.slice(0, fresh.length - 1), { path: 'fixes/cncf-generated/does-not-exist/never-shipped.json' }]
+    expect(classifyIndexLag(ghost, fresh)).toBe(false)
+  })
+
+  it('classifyIndexLag classifies an equal-length divergent set as drift, not the race', async () => {
+    // Equal length but different membership: a replaced entry is not a
+    // lag the in-flight regeneration can close, so it must still fail.
+    const fresh = await freshMissions()
+    const swapped = [...fresh.slice(1), { path: 'fixes/cncf-generated/does-not-exist/never-shipped.json' }]
+    expect(classifyIndexLag(swapped, fresh)).toBe(false)
+  })
+
+  it('classifyIndexLag classifies a checked-in superset of the rebuild as drift', async () => {
+    // Extra phantom entries (more checked-in than the rebuild produces)
+    // are the opposite of a lag: the push-side race can only ever add.
+    const fresh = await freshMissions()
+    const superset = [...fresh, { path: 'fixes/cncf-generated/does-not-exist/phantom.json' }]
+    expect(classifyIndexLag(superset, fresh)).toBe(false)
   })
 })
