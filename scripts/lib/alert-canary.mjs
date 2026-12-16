@@ -336,6 +336,13 @@ export function isCanaryActionValue(value) {
  *        step's outcome ("success"/"failure"/"skipped"/"cancelled"),
  *        or the literal "unknown" when the step did not run or the
  *        caller bound nothing; defaults to "unknown"
+ * @param {string} [options.scheduledStaleness] - the
+ *        scheduled-staleness step's outcome (issue #4256's third
+ *        detector window: "success" for a clean cadence window,
+ *        "failure" for the detected-overdue alarm, plus the step-
+ *        outcome set), or the literal "unknown" when the step did not
+ *        run; defaults to "unknown" - the same absent-measurement
+ *        polarity patrol_liveness carries
  * @returns {Record<string, string|number>} the bounded record
  */
 export function buildCanarySummaryRecord({
@@ -344,12 +351,14 @@ export function buildCanarySummaryRecord({
   windowHours = DEFAULT_WINDOW_HOURS,
   action = 'unknown',
   patrolLiveness = 'unknown',
+  scheduledStaleness = 'unknown',
 } = {}) {
   return {
     level: status === 'query_error' ? 'error' : 'info',
     status,
     run_count: String(runCount),
     patrol_liveness: String(patrolLiveness),
+    scheduled_staleness: String(scheduledStaleness),
     window_hours: windowHours,
     action,
   }
@@ -368,6 +377,7 @@ export const CANARY_SUMMARY_ROWS = [
   ['status', 'Status'],
   ['run_count', 'Runs in window'],
   ['patrol_liveness', 'Patrol liveness'],
+  ['scheduled_staleness', 'Scheduled-set staleness'],
   ['window_hours', 'Window (h)'],
   ['action', 'Action'],
 ]

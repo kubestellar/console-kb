@@ -651,7 +651,12 @@ read as a measured-clean patrol window - validates its vocabulary
 (`success|failure|skipped|cancelled|unknown`) with a fail-fast exit
 before any emission, and keeps a detected patrol window (`failure`,
 the alarm that step filed) at info level and exit 0, the same
-polarity the record's own `stale` status carries. The run-wide
+polarity the record's own `stale` status carries. The record carries
+a THIRD detector window the same way (issue #4256, the scheduled-set
+staleness leg): `scheduled_staleness` binds the
+`Check scheduled workflows ran within their cadence` step's outcome,
+defaults to the literal `unknown`, and the canary-summary emission
+and step-summary table both name it. The run-wide
 `action` leg is guarded the same way (the tracker's #4249 fold, the
 #4238 `PATROL_ACTION` class ported to the canary record - its last
 unguarded leg): `CANARY_ACTION` validates against
@@ -693,6 +698,28 @@ family). The by-hand form still works from any checkout:
 `REPOSITORY=kubestellar/console-kb CANARY_STATUS=pass RUN_COUNT=<n>
 PATROL_LIVENESS=success
 node scripts/workflow-failure-notify.mjs canary-summary`.
+
+One more blind spot of the same shape, this time a whole set at
+once: the eleven `schedule:`-bearing workflows other than the canary
+itself had no detector that notices them stopping (the canary's two
+liveness steps watched the alert and the patrol; #4135 closed only
+the patrol). Since the issue
+[#4256](https://github.com/kubestellar/console-kb/issues/4256)
+landing, the canary's third step (`Check scheduled workflows ran
+within their cadence`, the kubestellar-mcp #1636/#1660 shape) measures
+every entry of the watch table pinned in
+`scripts/lib/scheduled-set-staleness.mjs` (the other ten scheduled
+workflows plus the patrol; `alert-canary.yml` itself stays exempt -
+watching the watcher) against its cron period plus a grace (36h daily
+and weekly, 6h on the 4x-daily platform-install-gen), files or
+comments on one deduplicated
+`Workflow failure: Scheduled Workflow Set` issue on an overdue
+workflow, and binds its verdict into the canary record's
+`scheduled_staleness` leg. The coverage map is pinned in both
+directions by
+`scripts/__tests__/scheduled-workflow-liveness-doc-drift.test.mjs`:
+a workflow that gains a `schedule:` trigger without a watch-table
+entry fails CI in the same PR.
 
 A fifth blind spot of the same shape exists one workflow short: the
 startup-failure patrol - the only detector for the correlated

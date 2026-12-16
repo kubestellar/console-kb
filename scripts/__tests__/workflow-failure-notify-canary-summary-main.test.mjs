@@ -104,6 +104,11 @@ describe('workflow-failure-notify.mjs main() — canary-summary', () => {
       // never "success" - an absent measurement must not read as a
       // measured-clean patrol window.
       patrol_liveness: 'unknown',
+      // The scheduled_staleness leg's absent-measurement default
+      // (issue #4256, the third detector window): same polarity as
+      // patrol_liveness - unbound reads as the literal "unknown",
+      // never "success".
+      scheduled_staleness: 'unknown',
       window_hours: 24,
       action: 'unknown',
     })
