@@ -189,6 +189,16 @@ const SPLIT_HALVES = [
     // patrol-mode-registry lockstep shape.
     scriptNeedle: "case 'alert-canary-failure-count'",
   },
+  {
+    name: 'scan-workflows observability-summary steps',
+    modeString: 'node scripts/scan-summary.mjs',
+    specHeading:
+      '### Spec 17: `codeql.yml` / `scorecard.yml` / `stale.yml` scan-summary steps (the last Scope-table workflows with no structured record)',
+    script: 'scripts/scan-summary.mjs',
+    // The invocation names the script's own file, so the load-bearing
+    // part the script must keep defining is the record it emits.
+    scriptNeedle: 'scan-summary',
+  },
 ]
 
 describe('workflow-half tracker drift guards', () => {

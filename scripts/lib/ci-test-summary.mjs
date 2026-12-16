@@ -372,6 +372,7 @@ export const CLI_ENTRY_FLOORS = {
   'mission-safety-scan.mjs': 87.18, // measured 89.18 (local; the #4248 import-direction inversion moved the scanFileForSafetyIssues rule seam down into lib/mission-safety-rules.mjs (measures 100) and gave this CLI a runCli seam — the in-process suite __tests__/mission-safety-scan-runcli.test.mjs now measures the CLI path the spawn suite cannot)
   'quality-scorer.mjs': 97.25, // measured 99.25 (CI + local)
   'render-ci-step-summary.mjs': 86.5, // measured 88.00 local before issue #4267's unrendered-events suite; the six previously unasserted result functions (fuzz-json-fixtures, fuzz-mission-scanner, mission-safety-catalog-scan, issue-labels, alert-canary, actionlint) now render in-process, so CI's measured value is expected to rise - ratchet up in the PR that lands it once the CI number is on record
+  'scan-summary.mjs': 90.3, // measured 92.30 (local; issue #4282's in-process runCli suite drives every arm but the argv[1] CLI-entry guard line, the same shape lint-summary.mjs's floor records)
   'scan-pr.mjs': 79.96, // measured 81.96 (CI + local)
   'scanner.mjs': 0, // measured 0.00 (re-export shim; impl in scanner/)
   'score-and-merge-mission-prs.mjs': 91.1, // measured 93.10 (CI + local)

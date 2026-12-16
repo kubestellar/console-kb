@@ -1222,6 +1222,37 @@ between canary runs:
 `REPOSITORY=kubestellar/console-kb node
 scripts/workflow-failure-notify.mjs alert-canary-failure-count`.
 
+A tenth gap of the same family exists on the three Scope-table workflows
+that run no repo script: `codeql.yml` ("CodeQL Security Analysis"),
+`scorecard.yml` ("OpenSSF Scorecard") and `stale.yml` ("Stale Issues")
+are in the scheduled-workflow-failure runbook's Scope table and watched
+by the `scheduled-workflow-failure-issue.yml` alert, but the alert only
+fires on `conclusion == 'failure'` - nothing records that a run RAN or
+what its job-level outcome was. A green run's downloaded log carries
+only runner noise (verified live 2026-12-16 on runs 49741680316,
+49734549778 and 49683484606: zero `SUMMARY` record matches in any of
+the three, while the newest Fuzzing run carries fourteen distinct
+structured records; the homebrew-tap and console-marketplace siblings
+closed the same three-workflow class for themselves, #1059/#1060 and
+#1391/#1392). The tested script half has landed:
+`scripts/scan-summary.mjs` with its pure helpers in
+`scripts/lib/scan-summary.mjs` emit the bounded `scan-summary` record
+(status, workflow, job, matrix, repository), keyed on the job's own
+outcome through `SCAN_JOB_STATUS` - never on the job's log, because the
+log is exactly what the gap leaves empty - with the per-workflow legs
+derived from the `SCAN_WORKFLOW_JOBS` table rather than pasted, the
+event registered in `render-ci-step-summary.mjs`'s `KNOWN_EVENTS`, and
+coverage in `scripts/__tests__/scan-summary.test.mjs` (in-process, per
+the CLI entry coverage floor). No workflow step invokes the script yet:
+the wiring half - one `if: always()` summary step per workflow in
+`.github/workflows/codeql.yml` and one `needs`-reading summary job per
+reusable-caller workflow in `scorecard.yml`/`stale.yml` - is
+Prevention spec 17 in the scheduled-workflow-failure runbook, waiting
+for a workflows-capable lane; this lane's token cannot push
+`.github/workflows/**`. The by-hand form works from any checkout
+between runs: `SCAN_JOB_STATUS=success SCAN_WORKFLOW=stale
+REPOSITORY=kubestellar/console-kb node scripts/scan-summary.mjs`.
+
 ## References
 
 
