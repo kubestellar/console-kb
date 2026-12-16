@@ -100,6 +100,21 @@ describe('scheduled-workflow-liveness coverage map (issue #4256)', () => {
     expect(canary, 'the outcome record must bind the staleness leg so a green run leaves the window grep-able').toContain('SCHEDULED_STALENESS')
   })
 
+  it('the staleness step capture does not swallow the mode\'s dead-query exit (issue #4263 defect 2)', () => {
+    const canary = readFileSync(CANARY, 'utf8')
+    // The capture line pipes the mode through tee; a `|| true` on
+    // that pipeline neutralizes the mode's exit 1 on a dead query,
+    // the grep chain's `|| echo 0` then re-invents late_count=0, and
+    // the step takes the clean-window arm for a window that was
+    // never measured - the false all-clear the step's own design
+    // comment says must never happen. The mode's exit status must
+    // be captured past the tee (PIPESTATUS[0]) and a non-zero status
+    // must exit 1 before any count is derived.
+    expect(canary, 'the staleness capture must not end in `|| true` - the mode\'s dead-query exit 1 is the step\'s only failure signal (issue #4263 defect 2)').not.toContain('scheduled-staleness | tee /dev/stderr || true')
+    expect(canary, 'the staleness capture must carry the mode\'s exit status past the tee so a dead query reds the step').toContain('PIPESTATUS[0]')
+    expect(canary, 'a failed staleness query must exit 1 rather than read an unmeasured window as clean').toMatch(/scheduled-staleness query failed \(mode exit \$STATUS\)/)
+  })
+
   it("the runbook's Detection section carries the never-runs coverage map naming every scheduled workflow", () => {
     const runbook = readFileSync(RUNBOOK, 'utf8')
     const scheduled = scheduledWorkflows()

@@ -187,7 +187,22 @@ jobs:
         # 1 on a dead query so a failed query reds this step instead
         # of reading as a clean window.
         run: |
-          LATE=$(node scripts/workflow-failure-notify.mjs scheduled-staleness | tee /dev/stderr || true)
+          set -euo pipefail
+          # The capture line below must NOT end in `|| true`: the mode
+          # exits 1 on a dead query precisely so this step reds instead
+          # of reading an unmeasured window as clean, and a `|| true`
+          # on the whole pipeline would neutralize that exit before
+          # the LATE_COUNT grep chain's own `|| echo 0` re-invented a
+          # zero (issue #4263 defect 2). PIPESTATUS[0] (captured
+          # immediately after the substitution) carries the mode's own
+          # exit status past the tee; the step's shape matches the mcp
+          # sibling's staleness leg (set -euo pipefail, no
+          # command-substitution pipeline that swallows the exit).
+          LATE=$(node scripts/workflow-failure-notify.mjs scheduled-staleness | tee /dev/stderr); STATUS=${PIPESTATUS[0]}
+          if [ "$STATUS" -ne 0 ]; then
+            echo "scheduled-staleness query failed (mode exit $STATUS); failing the step rather than reading an unmeasured window as clean"
+            exit 1
+          fi
           LATE_COUNT=$(printf '%s\n' "$LATE" | grep -oE 'late_count=[0-9]+' | grep -oE '[0-9]+' || echo 0)
           echo "late_count=$LATE_COUNT" >> "$GITHUB_OUTPUT"
           if [ "$LATE_COUNT" -eq 0 ]; then

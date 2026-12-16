@@ -80,7 +80,11 @@ a stopped trigger pages within two periods at most; the alarm files
 or comments on one deduplicated
 `Workflow failure: Scheduled Workflow Set` issue. A stale leg or
 staleness entry behind the map fails the drift suite in the same PR
-that lands it. The manual history check below remains the triage
+that lands it. The step's capture carries the mode's exit status
+past its `tee` (`PIPESTATUS[0]`, no `|| true` on the pipeline), so a
+dead staleness query reds the step instead of reading an unmeasured
+window as clean (issue #4263 defect 2, pinned the same way). The
+manual history check below remains the triage
 fallback for a firing canary.
 
 ## Immediate mitigation
