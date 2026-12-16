@@ -1,0 +1,299 @@
+/**
+ * render-ci-step-summary-untested-events.test.mjs
+ *
+ * The registry-drift suite (render-ci-step-summary-registry-drift.test.mjs)
+ * keeps every emitted event *renderable* - an unregistered emitter fails
+ * CI - but nothing kept a registered event's rows and result arm rendering
+ * *correct* once registered (issue #4267): a label rename in a shared
+ * *_SUMMARY_ROWS spec, a dropped field, or a result-arm regression in the
+ * KNOWN_EVENTS entry would pass every existing suite while posting a wrong
+ * or hole-filled table to the job summary.
+ *
+ * Six of the eighteen registered events reached no renderSummary()
+ * assertion anywhere in the tree before this suite (the file sat at
+ * 88.00% statements / 63.35% branches, the lowest branch coverage
+ * measured in scripts/):
+ *
+ * | Event | Emitter | render path before |
+ * |---|---|---|
+ * | fuzz-json-fixtures-summary | fuzz-json-fixtures.mjs | emission only |
+ * | fuzz-mission-scanner-summary | fuzz-mission-scanner.mjs | emission only |
+ * | mission-safety-catalog-scan-summary | mission-safety-catalog-scan.mjs | emission only |
+ * | issue-labels-summary | check-issue-labels.mjs | record shape only |
+ * | alert-canary-summary | workflow-failure-notify.mjs | record shape only |
+ * | actionlint-summary | lint-summary.mjs | registry entry object only |
+ *
+ * Each test below drives renderSummary() directly with records shaped
+ * exactly as their emitters build them - buildCanarySummaryRecord and
+ * buildLintSummaryRecord (the lib builders), buildSummaryRecord's shape
+ * from check-issue-labels.mjs, and the fuzz/catalog-scan log.summary()
+ * literals - asserting every row label and every result arm. The
+ * riskiest instance is alert-canary-summary: its result arm
+ * distinguishes query_error (a dead count query that must read
+ * ❌ query_error) from pass - the exact false-all-clear class this
+ * suite exists to guard at the render seam.
+ */
+import { describe, it, expect } from 'vitest'
+import { renderSummary } from '../render-ci-step-summary.mjs'
+
+describe('render-ci-step-summary.mjs renderSummary - previously unrendered events (issue #4267)', () => {
+  it('renders a passing fuzz-json-fixtures-summary as a markdown table', () => {
+    // Shape fuzz-json-fixtures.mjs's summary() call emits.
+    const input = [
+      '✓ fuzzed 214 fixture files',
+      JSON.stringify({
+        event: 'fuzz-json-fixtures-summary',
+        level: 'info',
+        scanned: 214,
+        errors: 0,
+        durationMs: 187,
+      }),
+    ].join('\n')
+
+    const out = renderSummary(input)
+
+    expect(out).toContain('| Files scanned | 214 |')
+    expect(out).toContain('| Parse errors | 0 |')
+    expect(out).toContain('| Duration (ms) | 187 |')
+    expect(out).toContain('| Result | ✅ pass |')
+  })
+
+  it('renders a fuzz-json-fixtures-summary with parse errors as a fail', () => {
+    const input = JSON.stringify({
+      event: 'fuzz-json-fixtures-summary',
+      level: 'error',
+      scanned: 214,
+      errors: 3,
+      durationMs: 201,
+    })
+
+    const out = renderSummary(input)
+
+    expect(out).toContain('| Parse errors | 3 |')
+    expect(out).toContain('| Result | ❌ fail |')
+  })
+
+  it('renders a passing fuzz-mission-scanner-summary as a markdown table', () => {
+    // Shape fuzz-mission-scanner.mjs's summary() call emits: the
+    // scanner handled every malformed input it was fed.
+    const input = [
+      '✓ Handled 60/60 malformed inputs gracefully',
+      JSON.stringify({
+        event: 'fuzz-mission-scanner-summary',
+        level: 'info',
+        total: 60,
+        handled: 60,
+        durationMs: 42,
+      }),
+    ].join('\n')
+
+    const out = renderSummary(input)
+
+    expect(out).toContain('| Malformed inputs | 60 |')
+    expect(out).toContain('| Rejected by scanner | 60 |')
+    expect(out).toContain('| Duration (ms) | 42 |')
+    expect(out).toContain('| Result | ✅ pass |')
+  })
+
+  it('renders a fuzz-mission-scanner-summary an unhandled input made fail', () => {
+    const input = JSON.stringify({
+      event: 'fuzz-mission-scanner-summary',
+      level: 'error',
+      total: 60,
+      handled: 59,
+      durationMs: 45,
+    })
+
+    const out = renderSummary(input)
+
+    expect(out).toContain('| Rejected by scanner | 59 |')
+    expect(out).toContain('| Result | ❌ fail |')
+  })
+
+  it('renders the catalog-scan status split: pass at baseline, ratchet-down below it, regression above it', () => {
+    // mission-safety-catalog-scan.mjs's classifyCatalogBaseline() is
+    // the three-arm status the result function mirrors; each arm
+    // needs its own record shape from the emitter's summary() call.
+    const atBaseline = JSON.stringify({
+      event: 'mission-safety-catalog-scan-summary',
+      level: 'info',
+      filesScanned: 120,
+      findings: 12,
+      baseline: 12,
+      status: 'pass',
+      durationMs: 950,
+    })
+    expect(renderSummary(atBaseline)).toContain('| Files scanned | 120 |')
+    expect(renderSummary(atBaseline)).toContain('| Findings | 12 |')
+    expect(renderSummary(atBaseline)).toContain('| Baseline | 12 |')
+    expect(renderSummary(atBaseline)).toContain('| Duration (ms) | 950 |')
+    expect(renderSummary(atBaseline)).toContain('| Result | ✅ pass |')
+
+    const ratchetDown = JSON.stringify({
+      event: 'mission-safety-catalog-scan-summary',
+      level: 'warn',
+      filesScanned: 120,
+      findings: 9,
+      baseline: 12,
+      status: 'ratchet-down',
+      durationMs: 931,
+    })
+    expect(renderSummary(ratchetDown)).toContain('| Result | ⬇️ ratchet-down |')
+
+    const regression = JSON.stringify({
+      event: 'mission-safety-catalog-scan-summary',
+      level: 'error',
+      filesScanned: 120,
+      findings: 13,
+      baseline: 12,
+      status: 'regression',
+      durationMs: 967,
+    })
+    expect(renderSummary(regression)).toContain('| Findings | 13 |')
+    expect(renderSummary(regression)).toContain('| Result | ❌ regression |')
+  })
+
+  it('renders a clean issue-labels-summary as a pass and a drifting one as a fail', () => {
+    // Shape check-issue-labels.mjs's buildSummaryRecord() emits (the
+    // malformed leg is not a table row, so a clean-shaped record
+    // carries only the five rendered keys).
+    const clean = JSON.stringify({
+      event: 'issue-labels-summary',
+      level: 'info',
+      total: 48,
+      unknown: 0,
+      dynamic: 0,
+      unregistered: 0,
+      stale: 0,
+      malformed: 0,
+    })
+    expect(renderSummary(clean)).toContain('| Label sites found | 48 |')
+    expect(renderSummary(clean)).toContain('| Unknown labels (L) | 0 |')
+    expect(renderSummary(clean)).toContain('| Dynamic labels (L) | 0 |')
+    expect(renderSummary(clean)).toContain('| Unregistered targets (T) | 0 |')
+    expect(renderSummary(clean)).toContain('| Stale entries (S) | 0 |')
+    expect(renderSummary(clean)).toContain('| Result | ✅ pass |')
+
+    // The fail arm: every drift class the result function ORs over.
+    const drifting = JSON.stringify({
+      event: 'issue-labels-summary',
+      level: 'error',
+      total: 48,
+      unknown: 1,
+      dynamic: 2,
+      unregistered: 1,
+      stale: 3,
+      malformed: 0,
+    })
+    expect(renderSummary(drifting)).toContain('| Unknown labels (L) | 1 |')
+    expect(renderSummary(drifting)).toContain('| Dynamic labels (L) | 2 |')
+    expect(renderSummary(drifting)).toContain('| Unregistered targets (T) | 1 |')
+    expect(renderSummary(drifting)).toContain('| Stale entries (S) | 3 |')
+    expect(renderSummary(drifting)).toContain('| Result | ❌ fail |')
+  })
+
+  it('renders the alert-canary-summary polarity: pass, stale, and query_error (issue #4267 riskiest arm)', () => {
+    // Shape workflow-failure-notify.mjs's canary-summary mode emits
+    // via buildCanarySummaryRecord(): run_count is a string, the
+    // liveness/staleness legs carry the step-outcome vocabulary.
+    const pass = JSON.stringify({
+      event: 'alert-canary-summary',
+      level: 'info',
+      status: 'pass',
+      run_count: '5',
+      patrol_liveness: 'success',
+      scheduled_staleness: 'success',
+      window_hours: 24,
+      action: 'none',
+    })
+    expect(renderSummary(pass)).toContain('| Status | pass |')
+    expect(renderSummary(pass)).toContain('| Runs in window | 5 |')
+    expect(renderSummary(pass)).toContain('| Patrol liveness | success |')
+    expect(renderSummary(pass)).toContain('| Scheduled-set staleness | success |')
+    expect(renderSummary(pass)).toContain('| Window (h) | 24 |')
+    expect(renderSummary(pass)).toContain('| Action | none |')
+    expect(renderSummary(pass)).toContain('| Result | ✅ pass |')
+
+    // `stale` is the canary DETECTING its class (a watched workflow
+    // with zero runs in the window) - the alarm condition, not a
+    // canary failure.
+    const stale = JSON.stringify({
+      event: 'alert-canary-summary',
+      level: 'info',
+      status: 'stale',
+      run_count: '0',
+      patrol_liveness: 'unknown',
+      scheduled_staleness: 'unknown',
+      window_hours: 24,
+      action: 'issue',
+    })
+    expect(renderSummary(stale)).toContain('| Runs in window | 0 |')
+    expect(renderSummary(stale)).toContain('| Result | 🚨 stale |')
+    expect(renderSummary(stale)).not.toContain('| Result | ✅ pass |')
+
+    // `query_error` is the canary's own count query failing; run_count
+    // is the literal "unknown" there, never zero, and the record must
+    // never read as a healthy pass window (the false-all-clear class).
+    const queryError = JSON.stringify({
+      event: 'alert-canary-summary',
+      level: 'error',
+      status: 'query_error',
+      run_count: 'unknown',
+      patrol_liveness: 'unknown',
+      scheduled_staleness: 'unknown',
+      window_hours: 24,
+      action: 'skipped',
+    })
+    expect(renderSummary(queryError)).toContain('| Runs in window | unknown |')
+    expect(renderSummary(queryError)).toContain('| Result | ❌ query_error |')
+    expect(renderSummary(queryError)).not.toContain('| Result | ✅ pass |')
+  })
+
+  it('renders the actionlint-summary status split: pass, fail, and unknown (issue #4267)', () => {
+    // Shape lint-summary.mjs's buildLintSummaryRecord() emits via its
+    // logger.summary() call: `status` keys on the lint JOB's own
+    // outcome, never on the job's log (the log is exactly what the
+    // gap leaves empty on a green run).
+    const pass = JSON.stringify({
+      event: 'actionlint-summary',
+      level: 'info',
+      status: 'pass',
+      job: 'actionlint',
+      file_count: 21,
+      repository: 'kubestellar/console-kb',
+    })
+    expect(renderSummary(pass)).toContain('| Status | pass |')
+    expect(renderSummary(pass)).toContain('| Job | actionlint |')
+    expect(renderSummary(pass)).toContain('| Workflow files linted | 21 |')
+    expect(renderSummary(pass)).toContain('| Repository | kubestellar/console-kb |')
+    expect(renderSummary(pass)).toContain('| Result | ✅ pass |')
+
+    // failure/cancelled/skipped job outcomes all map to `fail` via
+    // lintStatus(): all three leave the workflows directory
+    // unlinter-verified by that run.
+    const fail = JSON.stringify({
+      event: 'actionlint-summary',
+      level: 'error',
+      status: 'fail',
+      job: 'actionlint',
+      file_count: 21,
+      repository: 'kubestellar/console-kb',
+    })
+    expect(renderSummary(fail)).toContain('| Status | fail |')
+    expect(renderSummary(fail)).toContain('| Result | ❌ fail |')
+
+    // `unknown` (the caller's absent-value default) must never read
+    // as a pass.
+    const unknown = JSON.stringify({
+      event: 'actionlint-summary',
+      level: 'error',
+      status: 'unknown',
+      job: 'actionlint',
+      file_count: 0,
+      repository: 'unknown',
+    })
+    expect(renderSummary(unknown)).toContain('| Status | unknown |')
+    expect(renderSummary(unknown)).toContain('| Result | ❓ unknown |')
+    expect(renderSummary(unknown)).not.toContain('| Result | ✅ pass |')
+  })
+})
