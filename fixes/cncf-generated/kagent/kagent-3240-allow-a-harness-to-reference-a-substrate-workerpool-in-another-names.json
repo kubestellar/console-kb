@@ -1,0 +1,79 @@
+{
+  "version": "kc-mission-v1",
+  "name": "kagent-3240-allow-a-harness-to-reference-a-substrate-workerpool-in-another-names",
+  "missionClass": "fixer",
+  "author": "KubeStellar Bot",
+  "authorGithub": "kubestellar",
+  "mission": {
+    "title": "kagent: Allow a Harness to reference a Substrate WorkerPool in another namespace (cross-namespace workerPoolRef)",
+    "description": "Allow a Harness to reference a Substrate WorkerPool in another namespace (cross-namespace workerPoolRef). Requested by 5+ users.",
+    "type": "feature",
+    "status": "completed",
+    "steps": [
+      {
+        "title": "Check current kagent deployment",
+        "description": "Verify your kagent version and configuration:\n```bash\nkubectl get pods -n kagent -l app.kubernetes.io/name=kagent\nhelm list -n kagent 2>/dev/null || echo \"Not installed via Helm\"\n```\nThis feature requires a working kagent installation."
+      },
+      {
+        "title": "Review kagent configuration",
+        "description": "Inspect the relevant kagent configuration:\n```bash\nkubectl get all -n kagent -l app.kubernetes.io/name=kagent\nkubectl get configmap -n kagent -l app.kubernetes.io/part-of=kagent\n```\n`Harness.spec.substrate.workerPoolRef` (`api.kagent.dev/v1alpha3`, kagent 1.0.0-alpha13) is a `LocalObjectReference`. The CRD describes it as *\"a WorkerPool in the resource's namespace\"*."
+      },
+      {
+        "title": "Apply the fix for Allow a Harness to reference a Substrate WorkerPool in…",
+        "description": "Let a Harness or SandboxTemplate reference a Substrate WorkerPool in another namespace. Substrate workers need more than Pod Security `baseline` allows, so with a namespace-local `workerPoolRef` every namespace that runs Agents or sandboxes also has to host privileged worker pods. With this change,\n```yaml\n{\"runAsUser\":0,\"capabilities\":{\"add\":[\"NET_ADMIN\",\"SYS_ADMIN\",\"SYS_CHROOT\",\"SYS_PTRACE\",\"SETUID\",\"SETGID\",\"SETPCAP\",\"DAC_OVERRIDE\",\"FOWNER\",\"CHOWN\",\"MKNOD\",\"NET_RAW\",\"SETFCAP\"],\"drop\":[\"ALL\"]},\n \"seccompProfile\":{\"type\":\"Unconfined\"},\"appArmorProfile\":{\"type\":\"Unconfined\"}}\n```"
+      },
+      {
+        "title": "Verify the feature works",
+        "description": "Test that the new capability is working as expected:\n```bash\nkubectl get pods -n kagent -l app.kubernetes.io/name=kagent\nkubectl get events -n kagent --sort-by='.lastTimestamp' | tail -10\n```\nConfirm the feature described in \"Allow a Harness to reference a Substrate WorkerPool in…\" is functioning correctly."
+      }
+    ],
+    "resolution": {
+      "summary": "Let a Harness or SandboxTemplate reference a Substrate WorkerPool in another namespace. Substrate workers need more than Pod Security `baseline` allows, so with a namespace-local `workerPoolRef` every namespace that runs Agents or sandboxes also has to host privileged worker pods.",
+      "codeSnippets": [
+        "{\"runAsUser\":0,\"capabilities\":{\"add\":[\"NET_ADMIN\",\"SYS_ADMIN\",\"SYS_CHROOT\",\"SYS_PTRACE\",\"SETUID\",\"SETGID\",\"SETPCAP\",\"DAC_OVERRIDE\",\"FOWNER\",\"CHOWN\",\"MKNOD\",\"NET_RAW\",\"SETFCAP\"],\"drop\":[\"ALL\"]},\n \"seccompProfile\":{\"type\":\"Unconfined\"},\"appArmorProfile\":{\"type\":\"Unconfined\"}}"
+      ]
+    }
+  },
+  "metadata": {
+    "tags": [
+      "kagent",
+      "sandbox",
+      "app-definition",
+      "feature"
+    ],
+    "cncfProjects": [
+      "kagent"
+    ],
+    "targetResourceKinds": [
+      "Pod",
+      "Namespace",
+      "Serviceaccount"
+    ],
+    "difficulty": "intermediate",
+    "issueTypes": [
+      "feature"
+    ],
+    "maturity": "sandbox",
+    "sourceUrls": {
+      "issue": "https://github.com/kagent-dev/kagent/issues/3240",
+      "repo": "https://github.com/kagent-dev/kagent",
+      "pr": "https://github.com/kagent-dev/kagent/pull/3631"
+    },
+    "reactions": 5,
+    "comments": 18,
+    "synthesizedBy": "copilot"
+  },
+  "prerequisites": {
+    "kubernetes": ">=1.24",
+    "tools": [
+      "kubectl"
+    ],
+    "description": "A running Kubernetes cluster with kagent installed or the issue environment reproducible."
+  },
+  "security": {
+    "scannedAt": "2026-12-17T06:16:56.775Z",
+    "scannerVersion": "cncf-gen-3.0.0",
+    "sanitized": true,
+    "findings": []
+  }
+}
