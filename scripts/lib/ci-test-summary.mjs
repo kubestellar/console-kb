@@ -373,7 +373,7 @@ export const CLI_ENTRY_FLOORS = {
   'quality-scorer.mjs': 97.25, // measured 99.25 (CI + local)
   'render-ci-step-summary.mjs': 92.73, // measured 94.73 local after issue #4267's unrendered-events suite plus the scan-summary render test (issue #4282 follow-up: the nineteenth registered event's three result arms now render in-process); measured 88.00 before #4267 and 93.42 after it
   'scan-summary.mjs': 90.3, // measured 92.30 (local; issue #4282's in-process runCli suite drives every arm but the argv[1] CLI-entry guard line, the same shape lint-summary.mjs's floor records)
-  'scan-pr.mjs': 79.96, // measured 81.96 (CI + local)
+  'scan-pr.mjs': 94.72, // measured 96.72 (CI + local; the MALICIOUS_ALLOWLIST suite __tests__/scan-pr-allowlist.test.mjs lifted it from 81.96 — normalizePath/isAllowlisted and the suppression filter sat at FNDA:0 before it, the #3398 spawn-only shape)
   'scanner.mjs': 0, // measured 0.00 (re-export shim; impl in scanner/)
   'score-and-merge-mission-prs.mjs': 91.1, // measured 93.10 (CI + local)
   'startup-failure-patrol.mjs': 96.06, // measured 96.16 (CI + local; the merged-fork-unvalidated-count mode's case block lowered the file's ratio from 99.28, the #4234 unvalidated-action validation arm lowered it again from 98.06, and the #4238 run-wide action guards lowered it from 96.77 - its spawn + in-process suites hold it)
