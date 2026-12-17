@@ -33,6 +33,7 @@ import { fileURLToPath } from 'node:url'
 import {
   buildRunsUrl,
   buildStuckQueuedUrl,
+  buildEventCallerFailureUrl,
   lookbackCutoff,
   filterRunsToWindow,
   stripPageMarkers,
@@ -50,6 +51,7 @@ import {
   pageRunCount,
   stuckQueuedStatus,
   unvalidatedStatus,
+  eventCallerStatus,
   buildUnvalidatedCandidatesUrl,
   buildRunJobsCountUrl,
   buildCommitPullsUrl,
@@ -64,6 +66,9 @@ import {
   DEFAULT_LOOKBACK_HOURS,
   DEFAULT_STUCK_THRESHOLD_HOURS,
   DEFAULT_UNVALIDATED_WINDOW_HOURS,
+  DEFAULT_EVENT_CALLER_WINDOW_HOURS,
+  EVENT_CALLER_WATCH_TABLE,
+  EVENT_CALLER_FAILURE_JQ,
   PAGE_RUNS_PREFIX,
 } from '../lib/startup-failure-patrol.mjs'
 
@@ -1957,6 +1962,208 @@ process.exit(${exitCode})
   })
 })
 
+// The event-triggered reusable-caller startup-failure observer
+// (issue #4311): the five workflows that delegate their whole job
+// body to kubestellar/infra reusables at a pinned SHA and trigger on
+// issues/issue_comment/plain pull_request events (add-help-wanted,
+// assignment-helper, copilot-dco, feedback, label-helper) - the
+// class no other detector can see fail at startup (the alert's watch
+// list cannot carry them because GitHub never starts a workflow_run
+// arm for a source run that concluded startup_failure; RUNS_JQ
+// filters the burst window to pull_request_target; the staleness
+// table keys on schedule-bearing files; the unvalidated mode counts
+// only merged fork PRs). The class has a confirmed instance:
+// feedback.yml sat in continuous startup_failure 2026-08-26 through
+// 2026-08-29 (29 runs, #3068/#3071), found only by a chance audit
+// 3.4 days after the first failed run. What a regression here would
+// hide: the one-query watch-table shape (no per-workflow id calls),
+// the clean/detected/query_error polarity (a dead query must never
+// read as a clean window), and the alarm-branch-is-the-caller's exit
+// contract (a detected window still exits 0).
+describe('event-caller-failure-count (stubbed gh)', () => {
+  // The stub records gh's argv to a state file and prints a fixed
+  // count, the same shape makeFakeStuckGh established (the stuck
+  // mode's own one-query count contract).
+  function makeFakeEventCallerGh(dir, output, exitCode = 0) {
+    const ghPath = join(dir, 'patrol-event-caller-gh.tmp.mjs')
+    const argvPath = join(dir, 'gh.argv')
+    require('node:fs').writeFileSync(
+      ghPath,
+      `#!/usr/bin/env node
+import { appendFileSync } from 'node:fs'
+const statePath = process.argv[2]
+if (process.argv[3] !== 'api') {
+  process.stderr.write('unexpected gh invocation')
+  process.exit(99)
+}
+appendFileSync(statePath, process.argv.slice(3).join(' ') + '\\n')
+process.stdout.write(${JSON.stringify(String(output))})
+process.exit(${exitCode})
+`,
+    )
+    const wrapperPath = join(dir, 'patrol-event-caller-gh-wrapper.tmp.sh')
+    require('node:fs').writeFileSync(
+      wrapperPath,
+      `#!/usr/bin/env bash\nexec ${process.execPath} '${ghPath}' '${argvPath}' "$@"\n`,
+      { mode: 0o755 },
+    )
+    return wrapperPath
+  }
+
+  function runEventCallerCli(gh, env) {
+    return spawnSync(process.execPath, [CLI, 'event-caller-failure-count'], {
+      encoding: 'utf8',
+      env: { ...process.env, GH: gh, ...env },
+    })
+  }
+
+  it('a detected window prints run_count, status=detected, and exits 0 (the alarm branch is the caller\'s)', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'patrol-event-caller-count-'))
+    try {
+      const gh = makeFakeEventCallerGh(dir, '3')
+      const res = runEventCallerCli(gh, { REPOSITORY: 'kubestellar/console-kb' })
+      expect(res.status).toBe(0)
+      expect((res.stdout || '').trim().split('\n')).toEqual([
+        'run_count=3',
+        'status=detected',
+      ])
+      // the query shape: the repository-wide runs endpoint,
+      // status=startup_failure, the server-side lower-bound window,
+      // per_page=1, and the watch-table projection (not .total_count)
+      const argv = readFileSync(join(dir, 'gh.argv'), 'utf8')
+      expect(argv).toContain('api')
+      expect(argv).toContain('repos/kubestellar/console-kb/actions/runs')
+      expect(argv).toMatch(/status=startup_failure/)
+      expect(argv).toMatch(/created=\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\.\.\*/)
+      expect(argv).toContain('per_page=1')
+      expect(argv).toContain('--jq')
+      expect(argv).toContain('IN(')
+      // at least one watch-table name rides in the projection: the
+      // projection is derived from the table, so a drifted stub or
+      // a mode that bypasses the builder shows up here
+      expect(argv).toContain('Add Help Wanted Label')
+      expect(argv).not.toContain('--jq .total_count')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('a clean window (zero watched startup failures) prints run_count=0, status=clean, exits 0', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'patrol-event-caller-clean-'))
+    try {
+      const gh = makeFakeEventCallerGh(dir, '0')
+      const res = runEventCallerCli(gh, { REPOSITORY: 'kubestellar/console-kb' })
+      expect(res.status).toBe(0)
+      expect((res.stdout || '').trim().split('\n')).toEqual([
+        'run_count=0',
+        'status=clean',
+      ])
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('a failed query exits 1 with NO count line on stdout', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'patrol-event-caller-dead-'))
+    try {
+      const gh = makeFakeEventCallerGh(dir, '', 1)
+      const res = runEventCallerCli(gh, { REPOSITORY: 'kubestellar/console-kb' })
+      expect(res.status).toBe(1)
+      // no count line: a caller parsing run_count must break on a
+      // dead query, never read a partial or stale value as a window
+      expect(res.stdout || '').not.toMatch(/run_count=/)
+      expect(res.stderr || '').toMatch(/event-caller-failure-count: gh api failed/)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('an unparsable response exits 1 rather than printing as a count', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'patrol-event-caller-bad-'))
+    try {
+      // The projection emits one integer; anything non-numeric is a
+      // corrupt or stub-drifted response and fails loudly rather
+      // than reading as a clean window. The diagnostic must name the
+      // mode and its query context (status=startup_failure), so an
+      // operator reading the failure knows which detector died.
+      const gh = makeFakeEventCallerGh(dir, 'not-a-number')
+      const res = runEventCallerCli(gh, { REPOSITORY: 'kubestellar/console-kb' })
+      expect(res.status).toBe(1)
+      expect(res.stdout || '').not.toMatch(/run_count=/)
+      expect(res.stderr || '').toMatch(
+        /event-caller-failure-count: gh api failed for repo=kubestellar\/console-kb status=startup_failure/,
+      )
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('NOW overrides the window clock so the server-side lower bound is testable', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'patrol-event-caller-now-'))
+    try {
+      const gh = makeFakeEventCallerGh(dir, '0')
+      const res = runEventCallerCli(gh, {
+        REPOSITORY: 'kubestellar/console-kb',
+        NOW: NOW.toISOString(),
+      })
+      expect(res.status).toBe(0)
+      const argv = readFileSync(join(dir, 'gh.argv'), 'utf8')
+      // 26h before the pinned clock (2026-12-06T12:00:00Z): the
+      // lower-bound window boundary is derived from the same env
+      // clock every other mode reads, so the mode cannot drift onto
+      // a different clock shape
+      expect(argv).toContain('created=2026-12-05T10:00:00Z..*')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('a custom EVENT_CALLER_WINDOW_HOURS moves the window boundary', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'patrol-event-caller-custom-'))
+    try {
+      const gh = makeFakeEventCallerGh(dir, '0')
+      const res = runEventCallerCli(gh, {
+        REPOSITORY: 'kubestellar/console-kb',
+        NOW: NOW.toISOString(),
+        EVENT_CALLER_WINDOW_HOURS: '48',
+      })
+      expect(res.status).toBe(0)
+      const argv = readFileSync(join(dir, 'gh.argv'), 'utf8')
+      expect(argv).toContain('created=2026-12-04T12:00:00Z..*')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('missing REPOSITORY exits 1', () => {
+    const res = runEventCallerCli('gh', {})
+    expect(res.status).toBe(1)
+    expect(res.stderr || '').toMatch(/missing required env var REPOSITORY/)
+    // the mode-scoped diagnostic must not have been reached: the env
+    // guard fires before any query, so the event-caller context line
+    // cannot appear
+    expect(res.stderr || '').not.toMatch(/status=startup_failure/)
+  })
+
+  it('invalid EVENT_CALLER_WINDOW_HOURS exits 1 rather than widening or narrowing the window', () => {
+    const res = runEventCallerCli('gh', {
+      REPOSITORY: 'kubestellar/console-kb',
+      EVENT_CALLER_WINDOW_HOURS: 'abc',
+    })
+    expect(res.status).toBe(1)
+    expect(res.stderr || '').toMatch(/invalid EVENT_CALLER_WINDOW_HOURS 'abc'/)
+  })
+
+  it('the unknown-mode message lists event-caller-failure-count', () => {
+    const res = spawnSync(process.execPath, [CLI, 'no-such-mode'], {
+      encoding: 'utf8',
+      env: { ...process.env },
+    })
+    expect(res.status).toBe(1)
+    expect(res.stderr || '').toContain('event-caller-failure-count')
+  })
+})
+
 describe('stuck-queued-count lib helpers', () => {
   it('buildStuckQueuedUrl targets the repository-wide runs endpoint, status=queued, upper-bound window, per_page=1', () => {
     expect(
@@ -1982,6 +2189,87 @@ describe('stuck-queued-count lib helpers', () => {
     expect(stuckQueuedStatus(undefined)).toBe('query_error')
     expect(stuckQueuedStatus('NaN')).toBe('query_error')
     expect(stuckQueuedStatus(-1)).toBe('query_error')
+  })
+})
+
+// The event-triggered reusable-caller startup-failure observer's lib
+// helpers (issue #4311): the URL builder, the watch-table-derived jq
+// projection, the status vocabulary, and the window default. What a
+// regression here would hide: the repository-wide startup_failure
+// query shape (no per-workflow id calls), the IN(...) membership
+// predicate (a chained `== ... or ...` would select every run - a
+// bare string is truthy in jq, verified against jq 1.7 before
+// landing), and the detected/clean/query_error polarity.
+describe('event-caller-failure-count lib helpers', () => {
+  it('buildEventCallerFailureUrl targets the repository-wide runs endpoint, status=startup_failure, lower-bound window, per_page=1', () => {
+    expect(
+      buildEventCallerFailureUrl('kubestellar/console-kb', '2026-12-11T06:00:00Z'),
+    ).toBe(
+      'repos/kubestellar/console-kb/actions/runs?status=startup_failure&created=2026-12-11T06:00:00Z..*&per_page=1',
+    )
+  })
+
+  it('no workflow filter in the URL: the name filter rides in the projection (the RUNS_JQ split)', () => {
+    // The runs endpoint has no workflow-name query parameter, and
+    // ?workflow_id= would need one call per watched workflow (five
+    // calls, five failure modes to keep coherent). The URL must
+    // carry the repository-wide runs path with no workflow segment
+    // and no event filter - the event classes this mode watches are
+    // issues/issue_comment/pull_request, none of them the burst
+    // class's pull_request_target.
+    const url = buildEventCallerFailureUrl('kubestellar/console-kb', '2026-12-11T06:00:00Z')
+    expect(url).not.toContain('/actions/workflows/')
+    expect(url).not.toContain('event=')
+  })
+
+  it('EVENT_CALLER_FAILURE_JQ counts runs by name membership over the watch table, in the IN() form', () => {
+    // The projection derives from EVENT_CALLER_WATCH_TABLE (single
+    // source of truth): every table name appears inside an IN(...)
+    // membership predicate, and the chained `or` form that jq
+    // evaluates truthily on bare strings is absent.
+    expect(EVENT_CALLER_FAILURE_JQ).toMatch(/^\[\.workflow_runs\[\]\? \| select\(\.name \| IN\(/)
+    expect(EVENT_CALLER_FAILURE_JQ).toMatch(/\)\] \| length$/)
+    for (const entry of EVENT_CALLER_WATCH_TABLE) {
+      expect(EVENT_CALLER_FAILURE_JQ).toContain(JSON.stringify(entry.name))
+    }
+    // the truthy-bare-string defect class: `== "A" or "B"` selects
+    // every run (a bare string is truthy in jq), so the chained
+    // equality form must not appear anywhere in the projection
+    expect(EVENT_CALLER_FAILURE_JQ).not.toMatch(/== "[^"]+" or "/)
+    // and the count is a filtered length, never the endpoint's
+    // total_count (which would include every other workflow's
+    // startup failures in the window)
+    expect(EVENT_CALLER_FAILURE_JQ).not.toContain('total_count')
+  })
+
+  it('the watch table carries exactly the five event-triggered reusable callers, each with file and name', () => {
+    expect(EVENT_CALLER_WATCH_TABLE.map((e) => e.file).sort()).toEqual([
+      'add-help-wanted.yml',
+      'assignment-helper.yml',
+      'copilot-dco.yml',
+      'feedback.yml',
+      'label-helper.yml',
+    ])
+    for (const entry of EVENT_CALLER_WATCH_TABLE) {
+      expect(entry.name, `${entry.file} carries a workflow name`).toBeTruthy()
+    }
+  })
+
+  it('the default window is 26h, independent of the lookback and the stuck threshold', () => {
+    expect(DEFAULT_EVENT_CALLER_WINDOW_HOURS).toBe(26)
+    expect(DEFAULT_EVENT_CALLER_WINDOW_HOURS).not.toBe(DEFAULT_STUCK_THRESHOLD_HOURS)
+  })
+
+  it('eventCallerStatus: only a well-formed 0 reads as clean; unknown never reads as a window', () => {
+    expect(eventCallerStatus(0)).toBe('clean')
+    expect(eventCallerStatus('0')).toBe('clean')
+    expect(eventCallerStatus(1)).toBe('detected')
+    expect(eventCallerStatus('29')).toBe('detected')
+    expect(eventCallerStatus('unknown')).toBe('query_error')
+    expect(eventCallerStatus('')).toBe('query_error')
+    expect(eventCallerStatus(undefined)).toBe('query_error')
+    expect(eventCallerStatus('NaN')).toBe('query_error')
+    expect(eventCallerStatus(-1)).toBe('query_error')
   })
 })
 

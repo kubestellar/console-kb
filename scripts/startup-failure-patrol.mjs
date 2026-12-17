@@ -99,6 +99,35 @@
  *     (filing the unvalidated-merge issue) belongs to the caller. A
  *     failed or unparsable query - any stage - exits 1 with no count
  *     line, so a dead query can never read as a clean window.
+ *   node scripts/startup-failure-patrol.mjs event-caller-failure-count
+ *     The event-triggered reusable-caller startup-failure observer
+ *     (issue #4311): counts the window's `startup_failure` runs whose
+ *     workflow name is in EVENT_CALLER_WATCH_TABLE - the five
+ *     workflows that delegate their whole job body to
+ *     `kubestellar/infra` reusables at a pinned SHA and trigger on
+ *     `issues`/`issue_comment`/plain `pull_request` events (add-help-
+ *     wanted, assignment-helper, copilot-dco, feedback,
+ *     label-helper). No existing detector can see the class fail at
+ *     startup: the alert's watch list cannot carry them (GitHub
+ *     never starts a `workflow_run` arm for a source run that
+ *     concluded `startup_failure`), RUNS_JQ filters the patrol's
+ *     burst window to `pull_request_target`, the staleness table
+ *     keys on `schedule:`-bearing files, and the unvalidated mode
+ *     counts only merged fork PRs. The class has a confirmed
+ *     instance: `feedback.yml` sat in continuous `startup_failure`
+ *     2026-08-26 through 2026-08-29 (29 runs, #3068/#3071; fix
+ *     #3069 merged 3.4 days after the first failed run, found only
+ *     by a chance audit). Queries the repository-wide runs endpoint
+ *     (`status=startup_failure&created=<since>..*&per_page=1`) with
+ *     the watch-table name filter applied by the jq projection
+ *     (EVENT_CALLER_FAILURE_JQ; the endpoint has no workflow-name
+ *     query parameter, and `?workflow_id=` would need one call per
+ *     watched workflow) and prints `run_count=<N>` plus
+ *     `status=clean|detected|query_error`. A non-zero count is the
+ *     DETECTED state and still exits 0: the alarm branch (filing the
+ *     event-caller issue) belongs to the caller. A failed or
+ *     unparsable query exits 1 with no count line, so a dead query
+ *     can never read as a clean window.
  *
  * Required env vars (mirroring the alert workflow's context):
  *   REPOSITORY      - e.g. "kubestellar/console-kb"
@@ -235,6 +264,16 @@
  *                     rather than silently widening or narrowing the
  *                     window (the same contract every window env
  *                     carries)
+ *   EVENT_CALLER_WINDOW_HOURS - event-caller-failure-count only
+ *                     (issue #4311): the lookback window over the
+ *                     watched callers' startup-failure history
+ *                     (default 26, one daily patrol slot plus
+ *                     schedule-jitter slack - the five watched
+ *                     workflows trigger on human interaction, so a
+ *                     day's span catches any streak a patrol run
+ *                     should see). A malformed value exits 1 rather
+ *                     than silently widening or narrowing the window
+ *                     (the same contract every window env carries)
  *   GH              - override the gh binary (used by tests)
  *
  * Exit status: list-runs 0 on a successful query (an empty window is a
@@ -290,6 +329,7 @@ import {
   buildStuckQueuedUrl,
   buildUnvalidatedCandidatesUrl,
   buildRunJobsCountUrl,
+  buildEventCallerFailureUrl,
   lookbackCutoff,
   filterRunsToWindow,
   resolvePolicyCutoffMs,
@@ -305,9 +345,11 @@ import {
   pageRunCount,
   stuckQueuedStatus,
   unvalidatedStatus,
+  eventCallerStatus,
   UNVALIDATED_CANDIDATES_JQ,
   UNVALIDATED_PULL_ASSOCIATION_JQ,
   UNVALIDATED_PULLS_BY_HEAD_JQ,
+  EVENT_CALLER_FAILURE_JQ,
   buildCommitPullsUrl,
   buildPullsByHeadUrl,
   classifyUnvalidatedCandidate,
@@ -317,6 +359,7 @@ import {
   DEFAULT_POLICY_CUTOFF_ISO,
   DEFAULT_STUCK_THRESHOLD_HOURS,
   DEFAULT_UNVALIDATED_WINDOW_HOURS,
+  DEFAULT_EVENT_CALLER_WINDOW_HOURS,
   MAX_PAGES,
   PER_PAGE,
   PATROL_EVENT,
@@ -396,6 +439,30 @@ function unvalidatedWindowHours(env) {
 }
 
 /**
+ * The event-caller window for event-caller-failure-count (issue
+ * #4311), from EVENT_CALLER_WINDOW_HOURS. Malformed input fails
+ * loudly rather than silently widening or narrowing the window - the
+ * same contract lookbackHours, stuckThresholdHours and
+ * unvalidatedWindowHours carry: a NaN window read as "everything"
+ * would count startup failures from before the watch table existed;
+ * read as "nothing", it would never fire on any streak.
+ * @param {object} env
+ * @returns {number}
+ */
+function eventCallerWindowHours(env) {
+  const raw = env.EVENT_CALLER_WINDOW_HOURS
+  if (raw === undefined || raw === '') return DEFAULT_EVENT_CALLER_WINDOW_HOURS
+  const parsed = Number(raw)
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    process.stderr.write(
+      `startup-failure-patrol.mjs: invalid EVENT_CALLER_WINDOW_HOURS '${raw}' (expected a positive number)\n`,
+    )
+    process.exit(1)
+  }
+  return parsed
+}
+
+/**
  * The count query behind `stuck-queued-count`: runs
  * `gh api <url> --jq .total_count` and returns the server-computed
  * integer. The count is the Actions API's own server-computed
@@ -412,6 +479,14 @@ function unvalidatedWindowHours(env) {
  * takes the same path — `total_count` is a JSON number, so anything
  * non-numeric is a corrupt or stub-drifted result, not a zero.
  *
+ * `projection` overrides the `.total_count` default for count modes
+ * whose class filter rides in the jq expression instead of the URL
+ * (issue #4311's `event-caller-failure-count`: the runs endpoint has
+ * no workflow-name query parameter, so EVENT_CALLER_FAILURE_JQ
+ * filters and counts in one projection). The override is still a
+ * constant owned by the lib half, and the output contract is the
+ * same: exactly one integer line, digit-only validated here.
+ *
  * Reuses fetchActions (the one ledgered exec site) so the argv stays
  * behind the same named validators: the URL is env-bounded
  * (REPOSITORY plus the lib half's builder) and the projection is a
@@ -423,12 +498,14 @@ function unvalidatedWindowHours(env) {
  * @param {string} args.mode - the mode name, for the diagnostic
  * @param {string} args.context - the query's identifying context, for
  *   the diagnostic
+ * @param {string} [args.projection] - the jq projection producing the
+ *   count; defaults to '.total_count'
  * @returns {string} the count as a string of digits
  */
-function queryRunCount({ ghBin, url, mode, context }) {
+function queryRunCount({ ghBin, url, mode, context, projection = '.total_count' }) {
   let count
   try {
-    count = fetchActions(ghBin, url, MAX_BUFFER_BYTES, '.total_count').trim()
+    count = fetchActions(ghBin, url, MAX_BUFFER_BYTES, projection).trim()
     if (!/^\d+$/.test(count)) {
       throw new Error(`unexpected gh output (expected a count, got ${JSON.stringify(count)})`)
     }
@@ -1171,9 +1248,51 @@ export function main(mode, env = process.env, stdout = process.stdout) {
       stdout.write(`status=${unvalidatedStatus(count)}\n`)
       return 0
     }
+    case 'event-caller-failure-count': {
+      // The event-triggered reusable-caller startup-failure observer
+      // (issue #4311): counts the window's `startup_failure` runs
+      // whose workflow name is in EVENT_CALLER_WATCH_TABLE - the five
+      // workflows (add-help-wanted, assignment-helper, copilot-dco,
+      // feedback, label-helper) that delegate their whole job body to
+      // `kubestellar/infra` reusables at a pinned SHA and trigger on
+      // events the burst class's PATROL_EVENT filter never selects.
+      // No other mode or workflow in this repository can observe the
+      // class: the alert's watch list cannot carry them (a
+      // `workflow_run` arm never starts for a source run that
+      // concluded `startup_failure` - the runbook's own header
+      // argument), RUNS_JQ's event filter drops their runs before
+      // the alarm branch sees them, the staleness table keys on
+      // `schedule:`-bearing files only, and the unvalidated mode
+      // counts only merged fork PRs. The class has a confirmed
+      // instance: `feedback.yml` sat in continuous `startup_failure`
+      // 2026-08-26 through 2026-08-29 (29 runs, #3068/#3071), found
+      // only by a chance audit 3.4 days after the first failed run.
+      // The name filter rides in the projection (the runs endpoint
+      // has no workflow-name query parameter; `?workflow_id=` would
+      // need five calls), so one query covers the whole watch table.
+      const repository = requireEnv('REPOSITORY', env)
+      const windowHours = eventCallerWindowHours(env)
+      const now = envNow(env)
+      const sinceIso = lookbackCutoff(windowHours, now)
+      const url = buildEventCallerFailureUrl(repository, sinceIso)
+      const count = queryRunCount({
+        ghBin: env.GH || 'gh',
+        url,
+        mode: 'event-caller-failure-count',
+        context: `repo=${repository} status=startup_failure window=${sinceIso}..* watch=EVENT_CALLER_WATCH_TABLE`,
+        projection: EVENT_CALLER_FAILURE_JQ,
+      })
+      // A non-zero count is the DETECTED state and still exits 0: the
+      // alarm branch (filing the event-caller issue, exiting 1 to red
+      // the caller) belongs to the caller, not this mode - the same
+      // polarity the other count modes carry for their windows.
+      stdout.write(`run_count=${count}\n`)
+      stdout.write(`status=${eventCallerStatus(count)}\n`)
+      return 0
+    }
     default:
       process.stderr.write(
-        `startup-failure-patrol.mjs: unknown mode '${mode}' (expected list-runs|patrol-body|clean-window-body|patrol-summary|stuck-queued-count|merged-fork-unvalidated-count)\n`,
+        `startup-failure-patrol.mjs: unknown mode '${mode}' (expected list-runs|patrol-body|clean-window-body|patrol-summary|stuck-queued-count|merged-fork-unvalidated-count|event-caller-failure-count)\n`,
       )
       process.exit(1)
   }

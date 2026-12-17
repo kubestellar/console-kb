@@ -2287,3 +2287,198 @@ Operational notes:
 ```sh
 SCAN_JOB_STATUS=success SCAN_WORKFLOW=codeql REPOSITORY=kubestellar/console-kb node scripts/scan-summary.mjs
 ```
+
+### Spec 18: `startup-failure-patrol.yml` event-caller step (the event-triggered reusable-caller startup-failure class, from #4311)
+
+Not yet landed (the workflow-file half). The tested script half
+exists on `master`: the `event-caller-failure-count` mode of
+`scripts/startup-failure-patrol.mjs` with the pure helpers
+`buildEventCallerFailureUrl` / `EVENT_CALLER_FAILURE_JQ` /
+`EVENT_CALLER_WATCH_TABLE` / `eventCallerStatus` /
+`DEFAULT_EVENT_CALLER_WINDOW_HOURS` in
+`scripts/lib/startup-failure-patrol.mjs`, pinned by
+`scripts/__tests__/startup-failure-patrol.test.mjs` (spawn),
+`scripts/__tests__/startup-failure-patrol-main.test.mjs`
+(in-process, per the CLI entry coverage floor), the mode-registry
+drift gate (`scripts/__tests__/patrol-mode-registry-drift.test.mjs`,
+whose three lockstep sites the landing carried), and the watch-table
+drift suite
+(`scripts/__tests__/event-caller-watch-drift.test.mjs`, both
+directions). This spec is the durable in-repo home for the step
+YAML; a workflows-capable lane applies it.
+
+Why the step is owed (issue #4311's finding): five event-triggered
+workflows that delegate their entire job body to `kubestellar/infra`
+reusables at a pinned SHA sit outside every startup-failure
+detector this repository has -
+
+| Workflow | Trigger | Runs (ever) |
+|---|---|---|
+| `add-help-wanted.yml` | `issues: labeled` | 2,037 |
+| `assignment-helper.yml` | `issue_comment: created` | 6,933 |
+| `copilot-dco.yml` | `pull_request` | 3,144 |
+| `feedback.yml` | `pull_request: closed` | 2,655 |
+| `label-helper.yml` | `issue_comment: created` | 6,933 |
+
+- the alert's `on.workflow_run.workflows` list cannot carry them:
+  GitHub never starts a `workflow_run`-triggered run for a source
+  run that concluded `startup_failure` (the runbook's own header
+  argument, proven in #3980);
+- `list-runs`'s `RUNS_JQ` filters the burst window to
+  `PATROL_EVENT = 'pull_request_target'`, dropping every one of
+  these runs (plain `pull_request`, `issues`, `issue_comment`)
+  before the alarm branch ever sees them;
+- the staleness table keys on `schedule:`-bearing files only - an
+  event-triggered workflow has no cadence to go stale against;
+- the merged-fork-unvalidated mode counts only merged fork PRs at
+  their final head.
+
+The class has a confirmed real-world instance: `feedback.yml` sat
+in continuous `startup_failure` from 2026-08-26T12:19:42Z through
+2026-08-29T20:59:35Z (29 runs, every PR closed in the window;
+`add-help-wanted.yml` and `label-helper.yml` carried the same stale
+`1a04a3fd` pin and failed the same way - #3068/#3071). Nothing
+automated filed: the finding came from a chance agent audit, and the
+fix (#3069) merged 3.4 days after the first failed run. Verified
+2026-12-17: the five workflows hold zero current failures, which is
+when the detector should land.
+
+One edit to `.github/workflows/startup-failure-patrol.yml`: a step
+after the `Check for merged-without-validation runs` step, with the
+same shape that step carries (the one-pass capture, the stable
+tracker title, the tested `select-tracker` dedup, the alarm
+branch's `exit 1`):
+
+```yaml
+      - name: Check for event-caller startup failures
+        # The event-triggered reusable-caller leg (issue #4311): five
+        # workflows (add-help-wanted, assignment-helper, copilot-dco,
+        # feedback, label-helper) trigger on issues/issue_comment/
+        # plain pull_request events and delegate their whole job body
+        # to kubestellar/infra reusables at a pinned SHA. No other
+        # detector can see them fail at startup: a workflow_run arm
+        # never starts for a startup_failure source run, RUNS_JQ
+        # filters the burst window to pull_request_target, the
+        # staleness table keys on schedule-bearing files, and the
+        # unvalidated mode counts only merged fork PRs. The count
+        # comes from the regression-tested event-caller-failure-count
+        # mode of scripts/startup-failure-patrol.mjs: one query to
+        # the repository-wide runs endpoint (status=startup_failure,
+        # created=<since>..*, per_page=1) with the watch-table name
+        # filter applied by the jq projection (the endpoint has no
+        # workflow-name parameter; ?workflow_id= would need five
+        # calls), so the count names only the watched callers. The
+        # exit contract mirrors the stuck and unvalidated steps - 0
+        # on a successful query whether the count is zero or
+        # non-zero (the alarm branch belongs to this step), 1 on a
+        # failed or unparsable query, which under set -euo pipefail
+        # reds the patrol job instead of reading as a clean window.
+        # The run block captures the mode's whole two-line output in
+        # one pass (a second invocation would re-query the Actions
+        # API) and writes count/status to $GITHUB_OUTPUT before any
+        # alarm branch, so the record step's event-caller legs
+        # survive this step's exit 1 on a detected window.
+        if: always() && steps.list.outcome == 'success'
+        id: event_caller
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          PATROL_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          # select-tracker reads SEARCH_TITLE through requireEnv
+          # (workflow-failure-notify.mjs, the #4156/#4157
+          # extraction): the value must sit in this step's env: map.
+          # This step's stable title is the event-caller tracker's
+          # own, not the burst, stuck or unvalidated tracker's - a
+          # different class, a different issue.
+          SEARCH_TITLE: "Workflow failure: event-triggered reusable-caller workflow failing at startup"
+        run: |
+          set -euo pipefail
+          # One pass, both lines (the #4189 record-half shape, the
+          # stuck and unvalidated steps' twin): the mode prints
+          # run_count= and status= back to back, so capture the whole
+          # output once and read each line out of it. Written to
+          # $GITHUB_OUTPUT before any alarm branch so the record
+          # step's event-caller legs survive a detected window's exit
+          # 1 below; a dead query exits 1 before any output, which
+          # leaves both legs at their safe 'unknown' default (never
+          # clean) in the record.
+          EVENT_CALLER_OUT="$(node scripts/startup-failure-patrol.mjs event-caller-failure-count)"
+          COUNT="$(printf '%s\n' "$EVENT_CALLER_OUT" | sed -n 's/^run_count=//p')"
+          EVENT_CALLER_ST="$(printf '%s\n' "$EVENT_CALLER_OUT" | sed -n 's/^status=//p')"
+          echo "Watched event-caller startup failures in the window: $COUNT"
+          {
+            echo "count=$COUNT"
+            echo "status=$EVENT_CALLER_ST"
+          } >> "$GITHUB_OUTPUT"
+          if [ "$COUNT" -eq 0 ]; then
+            echo "event_caller_action=none" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Dedup onto one stable title so a multi-day detection
+          # comments one issue instead of filing one per day. The
+          # selection uses the tested select-tracker mode of
+          # workflow-failure-notify.mjs (the stuck and unvalidated
+          # steps' twin) with the default workflow-failure label,
+          # the same label the else-branch below creates.
+          EXISTING="$(node scripts/workflow-failure-notify.mjs select-tracker)"
+          BODY="An event-triggered reusable-caller workflow is failing at startup: ${COUNT} startup_failure run(s) in the window across the watched callers (add-help-wanted, assignment-helper, copilot-dco, feedback, label-helper). Each delegates its whole job body to a kubestellar/infra reusable at a pinned SHA, so the usual causes are an infra pin drift, a callee contract change, or a repository Actions policy rejecting the event type (the #3068/#3071 stale-pin and #3336 nonexistent-callee precedents; feedback.yml sat in this state 3.4 days in Aug 2026 before a chance audit found it). Triage: open the run's page, read the startup failure text, and either re-pin the reusable, update the call shape, or re-allow the event type. See runbooks/incident-response-scheduled-workflow-failure/detection-and-response.md, 'Event-triggered reusable-caller workflows'. Patrol run: ${PATROL_RUN_URL}."
+          if [ -n "$EXISTING" ]; then
+            echo "event_caller_action=comment" >> "$GITHUB_OUTPUT"
+            gh issue comment "$EXISTING" --repo "$REPOSITORY" --body "$BODY"
+          else
+            echo "event_caller_action=issue" >> "$GITHUB_OUTPUT"
+            gh label create "workflow-failure" --repo "$REPOSITORY" \
+              --description "Automated: a workflow-failure class the alert gates cannot see" \
+              --color "d93f0b" 2>/dev/null || true
+            gh issue create --repo "$REPOSITORY" --title "$SEARCH_TITLE" \
+              --label "workflow-failure,kind/bug,lifecycle/frozen" --body "$BODY"
+          fi
+          exit 1
+```
+
+Notes for the applier:
+
+- The step needs `actions: read` and `issues: write` (both already
+  granted to the job); nothing beyond the job's existing
+  permissions.
+- The dedup title
+  `Workflow failure: event-triggered reusable-caller workflow failing at startup`
+  is this class's own stable title; keep it byte-identical so a
+  responder greps one shape.
+- The `if: always() && steps.list.outcome == 'success'` gate keeps
+  the check running on every patrol exit path except a dead list
+  query (which already reds the job); the mode's own exit 1 on a
+  dead count query reds the job through this step.
+- The record step's env must gain the two bindings in the same
+  change, so the patrol's outcome record carries the event-caller
+  window (the #4188 stuck-legs shape):
+  `EVENT_CALLER_STATUS: ${{ steps.event_caller.outputs.status || 'unknown' }}`
+  and
+  `EVENT_CALLER_RUN_COUNT: ${{ steps.event_caller.outputs.count || 'unknown' }}`.
+  The script half's `buildPatrolSummaryRecord` does NOT yet carry
+  `event_caller_*` legs (this PR deliberately scoped them out: an
+  unbound record leg would read `unknown` on every record until the
+  workflow half lands, and the stuck/unvalidated legs' precedent
+  landed each leg together with the step that binds it). The applier
+  adds the record legs, the PATROL_SUMMARY_ROWS entries and the
+  vocabulary validation in the same change as the two env bindings,
+  following the unvalidated legs' shape (issue #4234).
+- The event-caller arm's ACTION has its own record leg in that same
+  change (the #4197/#4234 shape): the step above writes
+  `event_caller_action` to `$GITHUB_OUTPUT` on each of its non-error
+  exit paths (`none` on the measured-clean branch, `comment`/`issue`
+  on the alarm branch's two filings, each before the exit it
+  follows), and the summary step binds
+  `EVENT_CALLER_ACTION: ${{ steps.event_caller.outputs.event_caller_action || 'unknown' }}`.
+- A wiring doc-drift suite in the shape of
+  `scripts/__tests__/stuck-queued-wiring-doc-drift.test.mjs` should
+  land with the workflow half: while no executed line of any
+  workflow invokes `event-caller-failure-count`, the not-yet wording
+  this spec's landing added to the detection section must stay; the
+  moment a step invokes the mode, the wording must flip and the
+  invoking workflow must carry the alarm branch (`exit 1`).
+- The by-hand form works from any checkout between runs:
+
+```sh
+REPOSITORY=kubestellar/console-kb node scripts/startup-failure-patrol.mjs event-caller-failure-count
+```

@@ -470,3 +470,66 @@ One further class sits outside that alert's reach:
   hold this section and the `docs/slo.md` entry to the wired state in
   both directions: if the workflow step is ever removed, the caveat
   must return in the same change.
+
+- Event-triggered reusable-caller workflows (startup failures no
+  detector sees). Five workflows that delegate their entire job body
+  to `kubestellar/infra` reusables at a pinned SHA trigger on events
+  the burst class's filter never selects (`add-help-wanted.yml` on
+  `issues: labeled`, `assignment-helper.yml` and `label-helper.yml`
+  on `issue_comment: created`, `copilot-dco.yml` on plain
+  `pull_request`, `feedback.yml` on `pull_request: closed`), so a
+  `startup_failure` on any of them is invisible to every layer this
+  runbook names: the alert's watch list cannot carry them (GitHub
+  never starts a `workflow_run` arm for a source run that concluded
+  `startup_failure` - the header argument), `list-runs`'s `RUNS_JQ`
+  filters the burst window to `pull_request_target`, the staleness
+  table keys on `schedule:`-bearing files only, and the
+  merged-without-validation mode counts only merged fork PRs.
+
+  The class has a confirmed real-world instance:
+  `feedback.yml` sat in continuous `startup_failure` from
+  2026-08-26T12:19:42Z through 2026-08-29T20:59:35Z (29 runs, every
+  PR closed in the window; `add-help-wanted.yml` and
+  `label-helper.yml` carried the same stale `1a04a3fd` pin and failed
+  the same way - [#3068](https://github.com/kubestellar/console-kb/issues/3068)/[#3071](https://github.com/kubestellar/console-kb/issues/3071)).
+  Nothing automated filed: the finding came from a chance agent
+  audit, and the fix ([#3069](https://github.com/kubestellar/console-kb/pull/3069))
+  merged 3.4 days after the first failed run. The failure mode is
+  structural, not historical: an infra pin drift, a callee contract
+  change, or a repository Actions policy change that rejects one
+  more event type lands any of the five back in exactly that shape.
+
+  **The tested script half is landed** (issue
+  [#4311](https://github.com/kubestellar/console-kb/issues/4311)):
+  the `event-caller-failure-count` mode of
+  `scripts/startup-failure-patrol.mjs` counts the window's
+  `startup_failure` runs whose workflow name is in
+  `EVENT_CALLER_WATCH_TABLE` (the five callers above) - one query to
+  the repository-wide runs endpoint
+  (`status=startup_failure&created=<since>..*&per_page=1`) with the
+  name filter applied by the jq projection (the endpoint has no
+  workflow-name query parameter; `?workflow_id=` would need five
+  calls), printing `run_count=<N>` plus the status vocabulary line
+  (`clean` / `detected` / `query_error`), exiting 0 whether the
+  count is zero or non-zero (a non-zero count is the detected state
+  - the alarm branch belongs to the caller) and 1 on a failed or
+  unparsable query or a malformed `EVENT_CALLER_WINDOW_HOURS` so a
+  dead query can never read as a clean window. The mode is not yet
+  invoked by any workflow; Prevention spec 18 carries the step YAML
+  for a workflows-capable lane (a `Check for event-caller startup
+  failures` step in `startup-failure-patrol.yml`, the stuck and
+  unvalidated steps' shape), and the watch-table drift suite
+  (`scripts/__tests__/event-caller-watch-drift.test.mjs`) holds the
+  table to the five workflows in both directions. Until the step
+  lands, the by-hand backstop works between patrol runs:
+
+  ```bash
+  REPOSITORY=kubestellar/console-kb node scripts/startup-failure-patrol.mjs event-caller-failure-count
+  ```
+
+  Triage on a non-zero count: open the newest matching run's page,
+  read the startup-failure text, and either re-pin the reusable
+  (`kubestellar/infra`), update the call shape to the callee's new
+  contract, or re-allow the event type in the repository Actions
+  policies - the three causes the precedents recorded (#3068/#3071
+  stale pin, #3336 nonexistent callee, the 2026-12 policy window).

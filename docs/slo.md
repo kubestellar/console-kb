@@ -965,6 +965,61 @@ works from any checkout between patrol runs:
 `REPOSITORY=kubestellar/console-kb node
 scripts/startup-failure-patrol.mjs merged-fork-unvalidated-count`.
 
+An eighth blind spot sits beside all three patrol windows: five
+event-triggered workflows that delegate their entire job body to
+`kubestellar/infra` reusables at a pinned SHA (`add-help-wanted.yml`
+on `issues: labeled`, `assignment-helper.yml` and `label-helper.yml`
+on `issue_comment: created`, `copilot-dco.yml` on plain
+`pull_request`, `feedback.yml` on `pull_request: closed`) trigger on
+events the burst class's `PATROL_EVENT = 'pull_request_target'`
+filter never selects, so a `startup_failure` on any of them is
+invisible to every layer: the alert's watch list cannot carry them
+(GitHub never starts a `workflow_run` arm for a source run that
+concluded `startup_failure` - the header argument), `list-runs`'s
+`RUNS_JQ` drops their runs before the alarm branch ever sees them,
+the staleness table keys on `schedule:`-bearing files only, and the
+merged-fork-unvalidated mode counts only merged fork PRs. The class
+has a confirmed instance: `feedback.yml` sat in continuous
+`startup_failure` from 2026-08-26 through 2026-08-29 (29 runs, every
+PR closed in the window; `add-help-wanted.yml` and `label-helper.yml`
+carried the same stale `1a04a3fd` pin and failed the same way -
+#3068/#3071), and nothing automated filed: the finding came from a
+chance agent audit, the fix (#3069) merged 3.4 days after the first
+failed run. **The tested script half has landed** (issue #4311):
+`scripts/startup-failure-patrol.mjs` gained the
+`event-caller-failure-count` mode - one query to the
+repository-wide runs endpoint
+(`status=startup_failure&created=<since>..*&per_page=1`) with the
+watch-table name filter applied by the jq projection (the endpoint
+has no workflow-name query parameter; `?workflow_id=` would need
+five calls), counting only runs whose name is in
+`EVENT_CALLER_WATCH_TABLE` (the five callers, pinned to exactly that
+membership in both directions by
+`scripts/__tests__/event-caller-watch-drift.test.mjs`), printing
+`run_count=<N>` plus the status vocabulary line `clean` /
+`detected` / `query_error`; exit 0 whether the count is zero or
+non-zero, since a non-zero count is the detected state and the alarm
+branch belongs to the caller; exit 1 on a failed or unparsable query
+or a malformed `EVENT_CALLER_WINDOW_HOURS` (default 26h), so a dead
+query can never read as a clean window - the same polarity every
+other count mode carries - with the pure helpers in
+`scripts/lib/startup-failure-patrol.mjs`, coverage in
+`scripts/__tests__/startup-failure-patrol.test.mjs` (spawn) and the
+in-process `scripts/__tests__/startup-failure-patrol-main.test.mjs`,
+and the three lockstep sites (arm, error-string name, main() suite
+section) held by the mode-registry drift gate
+`scripts/__tests__/patrol-mode-registry-drift.test.mjs`. The mode is
+not yet invoked by any workflow; Prevention spec 18 of the
+incident-response runbook carries the step YAML (a `Check for
+event-caller startup failures` step, the stuck and unvalidated
+steps' shape) for a workflows-capable lane, and the
+`patrol-summary` record's event-caller legs land with that workflow
+half, following the stuck/unvalidated legs' precedent (a record leg
+without its binding step would read `unknown` on every record
+forever). Until then, the by-hand backstop works from any checkout
+between patrol runs: `REPOSITORY=kubestellar/console-kb node
+scripts/startup-failure-patrol.mjs event-caller-failure-count`.
+
 Separately, the section 2 "known exception" above (`cncf-mission-gen.yml`'s
 `--admin` auto-merge bypassing `Mission Safety Scan` and `Validate Mission Schema`)
 is now resolved: PR [#3418](https://github.com/kubestellar/console-kb/pull/3418)

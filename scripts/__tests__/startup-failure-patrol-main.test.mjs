@@ -1275,6 +1275,7 @@ describe('startup-failure-patrol.mjs main() — unknown mode', () => {
     expect(errText).toContain('patrol-summary')
     expect(errText).toContain('stuck-queued-count')
     expect(errText).toContain('merged-fork-unvalidated-count')
+    expect(errText).toContain('event-caller-failure-count')
   })
 })
 
@@ -1789,6 +1790,178 @@ describe('startup-failure-patrol.mjs main() — merged-fork-unvalidated-count', 
     ).toThrow('__PROCESS_EXIT_1__')
     const errText = stderrSpy.mock.calls.map(([chunk]) => String(chunk)).join('')
     expect(errText).toContain("invalid UNVALIDATED_WINDOW_HOURS 'soon'")
+    expect(execFileSyncMock).not.toHaveBeenCalled()
+  })
+})
+
+// The event-triggered reusable-caller startup-failure observer's
+// in-process seam (issue #4311): the spawn suite in
+// startup-failure-patrol.test.mjs exercises the query through a real
+// child process, and v8 coverage does not attribute a spawned child
+// to this entry module, so the new case block needs this seam to
+// hold the per-file CLI entry coverage floor (the issue #4149
+// contract, the same reason every other count mode's case block
+// carries one).
+describe('startup-failure-patrol.mjs main() - event-caller-failure-count', () => {
+  let stderrSpy
+  let exitSpy
+  beforeEach(() => {
+    execFileSyncMock.mockReset()
+    policyApiMock.mockReset().mockImplementation(() => { throw new Error('HTTP 403') })
+    readFileSyncMock.mockReset()
+    readFileSyncMock.mockReturnValue('')
+    stderrSpy = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+    exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => undefined)
+  })
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('prints run_count and status=detected and returns 0 on a detected window', async () => {
+    // The alarm branch consumes exactly the two lines; a non-zero
+    // count is the DETECTED state and still exits 0 - the alarm
+    // branch (filing the issue, exiting 1) belongs to the caller,
+    // the same polarity the other count modes carry.
+    execFileSyncMock.mockReturnValue('3\n')
+    const cap = capturedStdout()
+    const { main } = await loadModule()
+    const code = main('event-caller-failure-count', { ...BASE_ENV }, cap.stdout)
+
+    expect(code).toBe(0)
+    expect(exitSpy).not.toHaveBeenCalled()
+    expect(cap.text()).toBe('run_count=3\nstatus=detected\n')
+  })
+
+  it('prints run_count=0, status=clean and returns 0 on a clean window', async () => {
+    execFileSyncMock.mockReturnValue('0\n')
+    const cap = capturedStdout()
+    const { main } = await loadModule()
+    const code = main('event-caller-failure-count', { ...BASE_ENV }, cap.stdout)
+
+    expect(code).toBe(0)
+    expect(cap.text()).toBe('run_count=0\nstatus=clean\n')
+  })
+
+  it('queries the repository-wide startup_failure runs endpoint with the window and the watch-table projection', async () => {
+    // The window lower bound is now minus the default 26h window;
+    // NOW pins the clock so the boundary is assertable. The name
+    // filter rides in the --jq projection (the endpoint has no
+    // workflow-name query parameter, and ?workflow_id= would need
+    // five calls), so the argv carries EVENT_CALLER_FAILURE_JQ - the
+    // IN(...) membership form naming every watch-table workflow -
+    // and NOT the .total_count default the stuck-queued count uses
+    // (total_count would count every workflow's startup failures in
+    // the window, the false-alarm shape the name filter exists to
+    // prevent).
+    execFileSyncMock.mockReturnValue('0\n')
+    const cap = capturedStdout()
+    const { main } = await loadModule()
+    main('event-caller-failure-count', { ...BASE_ENV, NOW: '2026-12-06T12:00:00Z' }, cap.stdout)
+
+    expect(execFileSyncMock).toHaveBeenCalledTimes(1)
+    const [bin, args, opts] = execFileSyncMock.mock.calls[0]
+    expect(bin).toBe('gh')
+    expect(args).toEqual(
+      expect.arrayContaining([
+        'api',
+        'repos/kubestellar/console-kb/actions/runs?status=startup_failure&created=2026-12-05T10:00:00Z..*&per_page=1',
+        '--jq',
+        expect.stringMatching(/^\[\.workflow_runs\[\]\? \| select\(\.name \| IN\(/),
+      ]),
+    )
+    // The projection names every watch-table workflow: a table edit
+    // that forgets the projection (or a projection that drifted from
+    // the table) is the drift suite's pin; this asserts the argv
+    // carried the derived form at all.
+    for (const name of ['Add Help Wanted Label', 'Assignment Helper', 'Copilot DCO', 'Feedback Wanted', 'Label Helper']) {
+      expect(String(args)).toContain(name)
+    }
+    expect(String(args)).not.toContain('.total_count')
+    expect(opts.maxBuffer).toBe(MAX_BUFFER_BYTES)
+  })
+
+  it('a custom EVENT_CALLER_WINDOW_HOURS moves the window boundary', async () => {
+    execFileSyncMock.mockReturnValue('1\n')
+    const cap = capturedStdout()
+    const { main } = await loadModule()
+    main(
+      'event-caller-failure-count',
+      { ...BASE_ENV, NOW: '2026-12-06T12:00:00Z', EVENT_CALLER_WINDOW_HOURS: '48' },
+      cap.stdout,
+    )
+
+    const url = execFileSyncMock.mock.calls[0][1].find(
+      (a) => typeof a === 'string' && a.includes('created='),
+    )
+    expect(url).toContain('created=2026-12-04T12:00:00Z..*')
+  })
+
+  it('exits 1 with the mode-scoped diagnostic and no count line when the query fails', async () => {
+    // A dead query must fail the mode, never read as a clean window:
+    // exit 1 with a diagnostic naming the mode and its query context
+    // (status=startup_failure), no count line printed (the mocked
+    // process.exit returns undefined so execution would continue
+    // past the failure; what matters in-process is that the exit(1)
+    // was requested and the diagnostic printed - the spawn suite
+    // already proves the real process dies before the stdout
+    // writes).
+    execFileSyncMock.mockImplementation(() => {
+      throw new Error('gh: connection refused')
+    })
+    const { main } = await loadModule()
+    main('event-caller-failure-count', { ...BASE_ENV }, capturedStdout().stdout)
+
+    expect(exitSpy).toHaveBeenCalledWith(1)
+    const errText = stderrSpy.mock.calls.map(([chunk]) => String(chunk)).join('')
+    expect(errText).toMatch(/event-caller-failure-count: gh api failed for repo=kubestellar\/console-kb status=startup_failure/)
+  })
+
+  it('exits 1 when gh succeeds but its stdout is not a bare count', async () => {
+    // A garbled projection (a rate-limit banner, an auth warning)
+    // must not be printed as a count: the regex gate treats anything
+    // non-numeric as a failed query, the same polarity as a dead one
+    // (the mocked exit continues like the test above; the spawn
+    // suite proves the real process prints no count line).
+    execFileSyncMock.mockReturnValue('gh: warning rate limit\n')
+    const { main } = await loadModule()
+    main('event-caller-failure-count', { ...BASE_ENV }, capturedStdout().stdout)
+
+    expect(exitSpy).toHaveBeenCalledWith(1)
+    const errText = stderrSpy.mock.calls.map(([chunk]) => String(chunk)).join('')
+    expect(errText).toContain('unexpected gh output')
+  })
+
+  it('exits 1 when REPOSITORY is missing', async () => {
+    const { main } = await loadModule()
+    main('event-caller-failure-count', { ...BASE_ENV, REPOSITORY: undefined }, capturedStdout().stdout)
+
+    // The mocked process.exit returns undefined so execution would
+    // continue past requireEnv; what matters in-process is that the
+    // exit(1) was requested and the diagnostic printed (the spawn
+    // suite already proves the real process never continues).
+    expect(exitSpy).toHaveBeenCalledWith(1)
+    const errText = stderrSpy.mock.calls.map(([chunk]) => String(chunk)).join('')
+    expect(errText).toContain('missing required env var REPOSITORY')
+  })
+
+  it('exits 1 on a malformed EVENT_CALLER_WINDOW_HOURS rather than widening or narrowing the window', async () => {
+    // The exit spy throws the sentinel so execution cannot flow past
+    // the guard into lookbackCutoff(NaN) (the same shape the stuck
+    // threshold's and the unvalidated window's malformed-input
+    // tests carry).
+    exitSpy.mockImplementation((code) => {
+      throw new Error(`__PROCESS_EXIT_${code}__`)
+    })
+    const { main } = await loadModule()
+    expect(() =>
+      main(
+        'event-caller-failure-count',
+        { ...BASE_ENV, EVENT_CALLER_WINDOW_HOURS: 'soon' },
+        capturedStdout().stdout,
+      ),
+    ).toThrow('__PROCESS_EXIT_1__')
+    const errText = stderrSpy.mock.calls.map(([chunk]) => String(chunk)).join('')
+    expect(errText).toContain("invalid EVENT_CALLER_WINDOW_HOURS 'soon'")
     expect(execFileSyncMock).not.toHaveBeenCalled()
   })
 })

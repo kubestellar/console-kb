@@ -80,6 +80,53 @@ export const DEFAULT_STUCK_THRESHOLD_HOURS = 6
  */
 export const DEFAULT_UNVALIDATED_WINDOW_HOURS = 26
 
+/**
+ * The five event-triggered reusable-caller workflows the
+ * `event-caller-failure-count` mode watches (issue #4311): each
+ * delegates its entire job body to `kubestellar/infra` reusables at a
+ * pinned SHA and triggers on an event the patrol's burst-class filter
+ * (`PATROL_EVENT = 'pull_request_target'`) never selects, so a
+ * `startup_failure` on any of them is invisible to every detector
+ * this repository had (the alert's watch list cannot carry them - a
+ * `workflow_run` arm never starts for a source run that concluded
+ * `startup_failure` - and RUNS_JQ filters them out before the alarm
+ * branch ever sees them). The class has a confirmed real-world
+ * instance: `feedback.yml` sat in continuous `startup_failure` from
+ * 2026-08-26 through 2026-08-29 (29 runs, every PR closed in the
+ * window; #3068/#3071 recorded the stale-pin cause, #3069 the fix,
+ * merged 3.4 days after the first failed run, found only by a chance
+ * agent audit).
+ *
+ * `file` keys the drift pin (the suite asserts the workflow file
+ * exists and carries the name); `name` feeds the jq projection's
+ * select() - the Actions runs API has no workflow-name query
+ * parameter and its `?workflow_id=` would need one call per
+ * workflow, so the name filter rides server-side in the projection
+ * (the same split RUNS_JQ established for the burst class's event
+ * filter). A sixth event-triggered reusable caller landing later
+ * joins this table in the same change that adds it; the drift suite
+ * pins the table to exactly these five members.
+ */
+export const EVENT_CALLER_WATCH_TABLE = [
+  { file: 'add-help-wanted.yml', name: 'Add Help Wanted Label' },
+  { file: 'assignment-helper.yml', name: 'Assignment Helper' },
+  { file: 'copilot-dco.yml', name: 'Copilot DCO' },
+  { file: 'feedback.yml', name: 'Feedback Wanted' },
+  { file: 'label-helper.yml', name: 'Label Helper' },
+]
+
+/**
+ * Default lookback window in hours for `event-caller-failure-count`
+ * (issue #4311): the five watched workflows trigger on human
+ * interaction (an issue labeled, a comment created, a PR opened or
+ * closed), so a 26h window - the burst window's own value - spans a
+ * full day of interaction plus schedule-jitter slack, keeping any
+ * startup-failure streak visible to at least one daily patrol run.
+ * Deliberately independent of the other windows, the same separation
+ * every count mode keeps.
+ */
+export const DEFAULT_EVENT_CALLER_WINDOW_HOURS = 26
+
 /** Returns the earliest active policy's creation time, or null when none allows the patrol event. */
 export function resolvePolicyCutoffMs(policies) {
   let earliest = null
@@ -193,6 +240,83 @@ export function buildStuckQueuedUrl(repository, beforeIso) {
   return `repos/${repository}/actions/runs?status=queued&created=*..${beforeIso}&per_page=1`
 }
 
+/**
+ * Builds the Actions API endpoint behind `event-caller-failure-count`
+ * (issue #4311): the repository-wide runs at `status=startup_failure`
+ * inside the window, one body on the wire (`per_page=1`), with the
+ * watch-table name filter applied server-side by the companion
+ * EVENT_CALLER_FAILURE_JQ projection rather than by this URL.
+ *
+ * Why the name filter rides in the projection, not the URL: the runs
+ * endpoint exposes no workflow-name query parameter, and its
+ * `?workflow_id=` would need one call per watched workflow (five
+ * calls, five failure modes to keep coherent). The projection counts
+ * only runs whose `name` is in the watch table, the same split
+ * RUNS_JQ established when the burst class's event filter moved
+ * server-side: one call, one count, the filter stated once. The
+ * count the projection emits is therefore the FILTERED count - not
+ * the endpoint's `total_count`, which would include every other
+ * workflow's startup failures in the window.
+ *
+ * Why repository-wide rather than one of the five workflows' ids:
+ * the class spans five callers by construction, and a watch table
+ * edited to a sixth workflow must widen the window's coverage in the
+ * same change with no URL change at all (the projection derives from
+ * the same table; the drift suite pins the two together).
+ *
+ * @param {string} repository - e.g. "kubestellar/console-kb"
+ * @param {string} sinceIso - the window's lower bound (now minus the
+ *        window hours), an ISO-8601 UTC instant at second precision
+ *        (lookbackCutoff's output)
+ * @returns {string} the `gh api` path (no leading slash)
+ */
+export function buildEventCallerFailureUrl(repository, sinceIso) {
+  return `repos/${repository}/actions/runs?status=startup_failure&created=${sinceIso}..*&per_page=1`
+}
+
+/**
+ * The `--jq` projection for the event-caller count query (issue
+ * #4311): emits exactly one integer line - the count of the page's
+ * runs whose `name` is in EVENT_CALLER_WATCH_TABLE.
+ *
+ * Why a length over a filtered page and not `.total_count`: the
+ * endpoint's `total_count` is the server-computed count of EVERY
+ * `startup_failure` run in the window (all workflows); this class
+ * watches five named callers, so the count must exclude the rest or
+ * an unrelated workflow's startup failure would file an issue naming
+ * workflows that are healthy. With `per_page=1` the projection sees
+ * at most one run body, so the emitted length is 0 or 1 per page -
+ * NOT the window's true count.
+ *
+ * That per_page ceiling is deliberate and is the same trade the
+ * stuck-queued mode rejects: here the DETECTED state is what matters
+ * (any in-window watched startup failure files the alarm), not the
+ * exact magnitude - the alarm branch names the window, and the issue
+ * body the caller renders lists the runs from a follow-up query. A
+ * 2-or-more streak in one window reads identically to a 1 at the
+ * alarm branch. If exact counts ever matter, the URL drops
+ * `per_page=1` and the projection keeps the same shape (jq's `length`
+ * over the filtered array scales with the page); the mode's output
+ * contract (`run_count=<N>`) does not change.
+ *
+ * `map(...)|length` (not the API's total_count) also keeps the
+ * projection honest against stub drift: a stub that answers a page
+ * without `workflow_runs` fails the CLI's digit-only validation
+ * rather than reading as zero.
+ *
+ * The names are injected from EVENT_CALLER_WATCH_TABLE at module
+ * load (single source of truth: a table edit re-derives the
+ * projection; the drift suite pins the pair). The predicate uses jq's
+ * `IN(...)` membership form, NOT a chain of `== ... or ...`: a bare
+ * string on the right of `or` is truthy in jq, so the chained form
+ * would select EVERY run in the page and count the whole window -
+ * the exact false-alarm shape a name filter exists to prevent
+ * (verified against jq 1.7 before landing: `select(.name == "A" or
+ * "B")` counts a run named "zzz-Other").
+ */
+export const EVENT_CALLER_FAILURE_JQ = `[.workflow_runs[]? | select(.name | IN(${EVENT_CALLER_WATCH_TABLE.map(
+  (entry) => JSON.stringify(entry.name),
+).join(', ')}))] | length`
 /**
  * Builds the Actions API endpoint whose page holds the window's
  * `pull_request` runs concluded `failure` (the
@@ -454,6 +578,39 @@ export function classifyUnvalidatedCandidate({ headSha, associated = [], byHead 
  * @returns {'clean'|'detected'|'query_error'} the status vocabulary
  */
 export function unvalidatedStatus(runCount) {
+  return runCountStatus(runCount, 'detected', 'clean')
+}
+
+/**
+ * The event-caller verdict from a measured in-window watch-table
+ * startup-failure count (the `event-caller-failure-count` mode's
+ * classification, issue #4311: the five event-triggered
+ * reusable-caller workflows no other detector can see fail at
+ * startup - the alert's watch list cannot carry them because GitHub
+ * never starts a `workflow_run` arm for a source run that concluded
+ * `startup_failure`, and RUNS_JQ's event filter drops their runs
+ * before the alarm branch ever sees them).
+ *
+ * `detected` is the detected state - one or more watched-caller
+ * `startup_failure` runs in the window, the alarm a caller exists to
+ * file - not a mode failure, so a well-formed non-zero count is a
+ * valid output the mode prints (`run_count=N`, `status=detected`,
+ * exit 0); the alarm branch (filing the issue, exiting 1) belongs to
+ * the caller, the same polarity rule `unvalidatedStatus` applies to
+ * the unvalidated window and `stuckQueuedStatus` to the stuck one.
+ * `clean` is the healthy window. `query_error` is a failure of the
+ * mode's own query and must never read as either: an empty or
+ * non-numeric count is a broken query result, not a zero - the
+ * classification rule lives in `lib/run-count-status.mjs`'s shared
+ * `runCountStatus` (delegated, not restated: the jscpd ratchet
+ * counts a restated copy as a new clone), the same rule every other
+ * window's status applies.
+ *
+ * @param {number|string} runCount - the measured count, or the literal
+ *        string "unknown" when the query failed
+ * @returns {'clean'|'detected'|'query_error'} the status vocabulary
+ */
+export function eventCallerStatus(runCount) {
   return runCountStatus(runCount, 'detected', 'clean')
 }
 
