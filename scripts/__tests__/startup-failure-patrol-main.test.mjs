@@ -1179,6 +1179,34 @@ describe('startup-failure-patrol.mjs main() — patrol-summary', () => {
     )
   })
 
+  it('exits 1 on a query_error window carrying a filing-arm action (in-process, the spawn suite cannot attribute this leg)', async () => {
+    // A dead query never reaches any burst step, so only the absent
+    // binding unknown (or the documented dead-query word skipped)
+    // describes it - a query_error status riding the issue arm is a
+    // crossed binding. Driven in-process because v8 does not
+    // attribute a spawned child's execution to the file under test
+    // (the #4149 per-file floor this suite exists for): the spawn
+    // suite holds the CLI contract, this arm holds the coverage.
+    const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => undefined)
+    const { main } = await loadModule()
+    main(
+      'patrol-summary',
+      {
+        ...BASE_ENV,
+        PATROL_STATUS: 'query_error',
+        RUN_COUNT: 'unknown',
+        PATROL_ACTION: 'issue',
+      },
+      capturedStdout().stdout,
+    )
+
+    expect(exitSpy).toHaveBeenCalledWith(1)
+    const errText = stderrSpy.mock.calls.map(([chunk]) => String(chunk)).join('')
+    expect(errText).toContain(
+      "PATROL_ACTION 'issue' does not match PATROL_STATUS 'query_error' (expected unknown|skipped)",
+    )
+  })
+
   it('carries a coherent burst/issue record at info level, exit 0', async () => {
     const cap = capturedStdout()
     const { main } = await loadModule()
@@ -1790,5 +1818,257 @@ describe('startup-failure-patrol.mjs main() — merged-fork-unvalidated-count', 
     const errText = stderrSpy.mock.calls.map(([chunk]) => String(chunk)).join('')
     expect(errText).toContain("invalid UNVALIDATED_WINDOW_HOURS 'soon'")
     expect(execFileSyncMock).not.toHaveBeenCalled()
+  })
+})
+
+// The event-triggered reusable-caller observer's in-process seam
+// (issue #4311): the spawn suite in startup-failure-patrol.test.mjs
+// exercises the query through a real child process, and v8 coverage
+// does not attribute a spawned child to this entry module, so the
+// new case block needs this seam to hold the per-file CLI entry
+// coverage floor (the issue #4149 contract, the same reason the
+// stuck-queued-count and merged-fork-unvalidated-count case blocks
+// carry one). The mode-registry drift suite pins that this suite
+// invokes every mode name.
+describe('startup-failure-patrol.mjs main() — event-caller-failure-count', () => {
+  let stderrSpy
+  let exitSpy
+  beforeEach(() => {
+    execFileSyncMock.mockReset()
+    policyApiMock.mockReset().mockImplementation(() => { throw new Error('HTTP 403') })
+    readFileSyncMock.mockReset()
+    readFileSyncMock.mockReturnValue('')
+    stderrSpy = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+    exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => undefined)
+  })
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('prints the count and status lines and returns 0 on a detected window', async () => {
+    // A non-zero count is the DETECTED state and still exits 0: the
+    // alarm branch (filing the issue, exiting 1) belongs to the
+    // caller - the same polarity the other count modes carry.
+    execFileSyncMock.mockReturnValue('29\n')
+    const cap = capturedStdout()
+    const { main } = await loadModule()
+    const code = main('event-caller-failure-count', { ...BASE_ENV }, cap.stdout)
+
+    expect(code).toBe(0)
+    expect(exitSpy).not.toHaveBeenCalled()
+    expect(cap.text()).toBe('run_count=29\nstatus=detected\n')
+  })
+
+  it('prints run_count=0, status=clean and returns 0 on a clean window', async () => {
+    execFileSyncMock.mockReturnValue('0\n')
+    const cap = capturedStdout()
+    const { main } = await loadModule()
+    const code = main('event-caller-failure-count', { ...BASE_ENV }, cap.stdout)
+
+    expect(code).toBe(0)
+    expect(cap.text()).toBe('run_count=0\nstatus=clean\n')
+  })
+
+  it('queries the repository-wide runs endpoint with the server-side lower-bound window and the name-filter projection', async () => {
+    // The window lower bound is now minus the default 26h window;
+    // NOW pins the clock so the boundary is assertable. No workflow
+    // filter and no event filter: the watch table's name filter
+    // rides in the --jq projection as a JSON array (the same split
+    // the burst class uses), and per_page keeps the API's page size
+    // (the projection needs the full window's runs, unlike the
+    // exact-total count modes).
+    execFileSyncMock.mockReturnValue('0\n')
+    const cap = capturedStdout()
+    const { main } = await loadModule()
+    main('event-caller-failure-count', { ...BASE_ENV, NOW: '2026-12-06T12:00:00Z' }, cap.stdout)
+
+    expect(execFileSyncMock).toHaveBeenCalledTimes(1)
+    const [bin, args, opts] = execFileSyncMock.mock.calls[0]
+    expect(bin).toBe('gh')
+    expect(args).toEqual(
+      expect.arrayContaining([
+        'api',
+        'repos/kubestellar/console-kb/actions/runs?status=startup_failure&created=2026-12-05T10:00:00Z..*&per_page=100',
+        '--jq',
+        expect.stringContaining('Add Help Wanted Label'),
+      ]),
+    )
+    const projection = args[args.indexOf('--jq') + 1]
+    expect(projection).toContain('Feedback Wanted')
+    expect(projection).toContain('Label Helper')
+    expect(projection).toContain('Assignment Helper')
+    expect(projection).toContain('Copilot DCO')
+    expect(projection).toContain('index($n)')
+    expect(String(args)).not.toContain('/actions/workflows/')
+    expect(String(args)).not.toContain('workflow_id')
+    expect(opts.maxBuffer).toBe(MAX_BUFFER_BYTES)
+  })
+
+  it('a custom EVENT_CALLER_WINDOW_HOURS moves the window boundary', async () => {
+    execFileSyncMock.mockReturnValue('3\n')
+    const cap = capturedStdout()
+    const { main } = await loadModule()
+    main(
+      'event-caller-failure-count',
+      { ...BASE_ENV, NOW: '2026-12-06T12:00:00Z', EVENT_CALLER_WINDOW_HOURS: '5' },
+      cap.stdout,
+    )
+
+    const url = execFileSyncMock.mock.calls[0][1].find(
+      (a) => typeof a === 'string' && a.includes('created='),
+    )
+    expect(url).toContain('created=2026-12-06T07:00:00Z..*')
+  })
+
+  it('exits 1 with the mode-scoped diagnostic and no count line when the query fails', async () => {
+    execFileSyncMock.mockImplementation(() => {
+      throw new Error('gh: connection refused')
+    })
+    const { main } = await loadModule()
+    main('event-caller-failure-count', { ...BASE_ENV }, capturedStdout().stdout)
+
+    expect(exitSpy).toHaveBeenCalledWith(1)
+    const errText = stderrSpy.mock.calls.map(([chunk]) => String(chunk)).join('')
+    expect(errText).toMatch(/event-caller-failure-count: gh api failed for repo=kubestellar\/console-kb status=startup_failure/)
+  })
+
+  it('exits 1 when gh succeeds but its stdout is not a bare count', async () => {
+    execFileSyncMock.mockReturnValue('gh: warning rate limit\n')
+    const { main } = await loadModule()
+    main('event-caller-failure-count', { ...BASE_ENV }, capturedStdout().stdout)
+
+    expect(exitSpy).toHaveBeenCalledWith(1)
+    const errText = stderrSpy.mock.calls.map(([chunk]) => String(chunk)).join('')
+    expect(errText).toContain('unexpected gh output')
+  })
+
+  it('exits 1 when REPOSITORY is missing', async () => {
+    const { main } = await loadModule()
+    main('event-caller-failure-count', { ...BASE_ENV, REPOSITORY: undefined }, capturedStdout().stdout)
+
+    expect(exitSpy).toHaveBeenCalledWith(1)
+    const errText = stderrSpy.mock.calls.map(([chunk]) => String(chunk)).join('')
+    expect(errText).toContain('missing required env var REPOSITORY')
+  })
+
+  it('exits 1 on a malformed EVENT_CALLER_WINDOW_HOURS rather than widening or narrowing the window', async () => {
+    exitSpy.mockImplementation((code) => {
+      throw new Error(`__PROCESS_EXIT_${code}__`)
+    })
+    const { main } = await loadModule()
+    expect(() =>
+      main('event-caller-failure-count', { ...BASE_ENV, EVENT_CALLER_WINDOW_HOURS: 'soon' }, capturedStdout().stdout),
+    ).toThrow('__PROCESS_EXIT_1__')
+    const errText = stderrSpy.mock.calls.map(([chunk]) => String(chunk)).join('')
+    expect(errText).toContain("invalid EVENT_CALLER_WINDOW_HOURS 'soon'")
+    expect(execFileSyncMock).not.toHaveBeenCalled()
+  })
+
+  it('carries a measured event-caller window through the summary record, exit 0', async () => {
+    // The fourth window's legs in the record (issue #4311's
+    // patrol-summary half, the #4188/#4216 wiring one window later):
+    // a measured clean pair with its action leg rides the record at
+    // info level, and the summary step's exit stays 0 (a detection
+    // is an incident marker, not a patrol failure; a query_error
+    // re-reds it - the next test). logger.summary() writes to the
+    // real process.stdout, so the record is asserted through the
+    // stdout spy this block's beforeEach installs (the patrol-summary
+    // block's own pattern), not the injected stdout object the
+    // TSV/bodies modes write to.
+    const stdoutSpy = vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
+    const { main } = await loadModule()
+    const code = main('patrol-summary', {
+      ...BASE_ENV,
+      PATROL_STATUS: 'pass',
+      RUN_COUNT: '0',
+      PATROL_ACTION: 'none',
+      EVENT_CALLER_STATUS: 'clean',
+      EVENT_CALLER_RUN_COUNT: '0',
+      EVENT_CALLER_ACTION: 'none',
+    }, capturedStdout().stdout)
+
+    expect(code).toBe(0)
+    const stdoutCalls = stdoutSpy.mock.calls.map(([chunk]) => String(chunk))
+    const recordLine = stdoutCalls.find((l) => l.includes('startup-failure-patrol-summary'))
+    expect(recordLine).toBeDefined()
+    const record = JSON.parse(recordLine)
+    expect(record).toMatchObject({
+      event_caller_status: 'clean',
+      event_caller_run_count: '0',
+      event_caller_action: 'none',
+      level: 'info',
+    })
+  })
+
+  it('exits 1 for an event-caller query_error leg after emitting the record', async () => {
+    // The if: always() summary step must not wash the event-caller
+    // step's own red out: a dead event-caller query re-reds the
+    // summary step, the same rule the stuck and unvalidated legs
+    // carry (emit first, then exit). The record is read through the
+    // stdout spy (logger.summary writes to process.stdout, the
+    // patrol-summary block's pattern).
+    const stdoutSpy = vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
+    const { main } = await loadModule()
+    main('patrol-summary', {
+      ...BASE_ENV,
+      PATROL_STATUS: 'pass',
+      RUN_COUNT: '0',
+      PATROL_ACTION: 'none',
+      EVENT_CALLER_STATUS: 'query_error',
+      EVENT_CALLER_RUN_COUNT: 'unknown',
+      EVENT_CALLER_ACTION: 'unknown',
+    }, capturedStdout().stdout)
+
+    expect(exitSpy).toHaveBeenCalledWith(1)
+    const stdoutCalls = stdoutSpy.mock.calls.map(([chunk]) => String(chunk))
+    const recordLine = stdoutCalls.find((l) => l.includes('startup-failure-patrol-summary'))
+    expect(recordLine).toBeDefined()
+    const record = JSON.parse(recordLine)
+    expect(record).toMatchObject({
+      event_caller_status: 'query_error',
+      level: 'error',
+    })
+  })
+
+  it('exits 1 on an EVENT_CALLER_RUN_COUNT that disagrees with EVENT_CALLER_STATUS', async () => {
+    exitSpy.mockImplementation((code) => {
+      throw new Error(`__PROCESS_EXIT_${code}__`)
+    })
+    const { main } = await loadModule()
+    expect(() =>
+      main('patrol-summary', {
+        ...BASE_ENV,
+        PATROL_STATUS: 'pass',
+        RUN_COUNT: '0',
+        PATROL_ACTION: 'none',
+        EVENT_CALLER_STATUS: 'clean',
+        EVENT_CALLER_RUN_COUNT: '2',
+        EVENT_CALLER_ACTION: 'none',
+      }, capturedStdout().stdout),
+    ).toThrow('__PROCESS_EXIT_1__')
+    const errText = stderrSpy.mock.calls.map(([chunk]) => String(chunk)).join('')
+    expect(errText).toContain(
+      "EVENT_CALLER_RUN_COUNT '2' does not match EVENT_CALLER_STATUS 'clean'",
+    )
+  })
+
+  it('exits 1 on an invalid EVENT_CALLER_STATUS before any emission', async () => {
+    exitSpy.mockImplementation((code) => {
+      throw new Error(`__PROCESS_EXIT_${code}__`)
+    })
+    const { main } = await loadModule()
+    expect(() =>
+      main('patrol-summary', {
+        ...BASE_ENV,
+        PATROL_STATUS: 'pass',
+        RUN_COUNT: '0',
+        PATROL_ACTION: 'none',
+        EVENT_CALLER_STATUS: 'green',
+        EVENT_CALLER_RUN_COUNT: '0',
+        EVENT_CALLER_ACTION: 'none',
+      }, capturedStdout().stdout),
+    ).toThrow('__PROCESS_EXIT_1__')
+    const errText = stderrSpy.mock.calls.map(([chunk]) => String(chunk)).join('')
+    expect(errText).toContain("invalid EVENT_CALLER_STATUS 'green'")
   })
 })

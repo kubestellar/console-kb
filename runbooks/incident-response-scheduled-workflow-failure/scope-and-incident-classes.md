@@ -893,3 +893,21 @@ SHAs succeeded, you have this incident class, not a repository defect.
    waits for either a GitHub-side fix (the next `pull_request_target`
    run succeeding, which the patrol's clean-window path detects) or
    the owner's support resolution.
+
+**Five event-triggered callers now have a detector** (issue #4311,
+landed 2026-12-17): `add-help-wanted.yml`, `assignment-helper.yml`,
+`copilot-dco.yml`, `feedback.yml` and `label-helper.yml` - the
+event-triggered reusable callers outside every watch list (their
+`issues`/`issue_comment`/`pull_request` triggers arm neither the
+alert's `workflow_run` list nor the burst projection's
+`pull_request_target` filter, and the staleness table keys on
+`schedule:` only) - are counted by the patrol's
+`event-caller-failure-count` mode, wired as the
+`Check for event-caller startup failures` step in
+`.github/workflows/startup-failure-patrol.yml` (Prevention spec 18).
+The watch table is pinned in both directions by
+`scripts/__tests__/event-caller-watch-table-drift.test.mjs`, so a
+sixth caller of this shape cannot land un-enumerated. The historical
+instance that motivated it: `feedback.yml` sat in continuous
+`startup_failure` 3.4 days in Aug 2026 (#3068/#3069/#3071), found
+only by a chance audit.

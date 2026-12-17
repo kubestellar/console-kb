@@ -1313,7 +1313,8 @@ green release window. The suite's landing census pins the sites
 invoking the mode (five at the rewiring, six since spec 13's
 stuck-queued step added the patrol's third, seven since spec 14's
 merged-without-validation step added the patrol's fourth, eight
-since #4256's scheduled-staleness step added the canary's third) and
+since #4256's scheduled-staleness step added the canary's third,
+nine since spec 18's event-caller step added the patrol's fifth) and
 no workflow carrying
 either filter variant of the inline jq shape anymore.
 
@@ -2286,4 +2287,102 @@ Operational notes:
 
 ```sh
 SCAN_JOB_STATUS=success SCAN_WORKFLOW=codeql REPOSITORY=kubestellar/console-kb node scripts/scan-summary.mjs
+```
+
+### Spec 18: `startup-failure-patrol.yml` event-caller step (the event-triggered reusable-caller class)
+
+**Landed 2026-12-17** (issue #4311, both halves in one change - the
+script half's `event-caller-failure-count` mode and this workflow
+step): `.github/workflows/startup-failure-patrol.yml` carries the
+`Check for event-caller startup failures` step after the
+`Check for merged-without-validation runs` step and before the
+`Write patrol outcome record` step, exactly the stuck and
+unvalidated steps' shape one window later: the count read through
+the mode's `run_count=` line in one pass, the measured `count=`/
+`status=` published to `$GITHUB_OUTPUT` before the alarm branch, the
+stable tracker title, dedup through the tested `select-tracker`
+mode, and the alarm branch's `exit 1`. The record step's env map
+binds `EVENT_CALLER_STATUS`, `EVENT_CALLER_RUN_COUNT` and
+`EVENT_CALLER_ACTION` from the step's `id: event-caller` outputs
+with `|| 'unknown'` arms, so every patrol run whose list step
+succeeded carries a measured event-caller verdict.
+
+The class this closes: `add-help-wanted.yml`,
+`assignment-helper.yml`, `copilot-dco.yml`, `feedback.yml` and
+`label-helper.yml` fire on `issues`, `issue_comment` and
+`pull_request` events and delegate their job bodies to
+`kubestellar/infra` reusables at a pinned SHA. No other detector can
+see their startup failures - the alert's `workflow_run` watch list
+arms for completed runs of watched names (and GitHub never starts
+the downstream run for a `startup_failure` source), the patrol's
+burst projection filters to `pull_request_target`, and the
+staleness table keys on `schedule:`-bearing files only. The
+confirmed instance: `feedback.yml` sat in continuous
+`startup_failure` 3.4 days in Aug 2026 before a chance agent audit
+found it (#3068/#3069/#3071).
+
+The step's YAML, the landed shape:
+
+```yaml
+      - name: Check for event-caller startup failures
+        if: always() && steps.list.outcome == 'success'
+        id: event-caller
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          PATROL_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SEARCH_TITLE: "Workflow failure: event-triggered workflow failing at startup"
+        run: |
+          set -euo pipefail
+          EVENT_CALLER_OUT="$(node scripts/startup-failure-patrol.mjs event-caller-failure-count)"
+          COUNT="$(printf '%s\n' "$EVENT_CALLER_OUT" | sed -n 's/^run_count=//p')"
+          EVENT_CALLER_ST="$(printf '%s\n' "$EVENT_CALLER_OUT" | sed -n 's/^status=//p')"
+          {
+            echo "count=$COUNT"
+            echo "status=$EVENT_CALLER_ST"
+          } >> "$GITHUB_OUTPUT"
+          if [ "$COUNT" -eq 0 ]; then
+            echo "event_caller_action=none" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          EXISTING="$(node scripts/workflow-failure-notify.mjs select-tracker)"
+          BODY="..."
+          if [ -n "$EXISTING" ]; then
+            echo "event_caller_action=comment" >> "$GITHUB_OUTPUT"
+            gh issue comment "$EXISTING" --repo "$REPOSITORY" --body "$BODY"
+          else
+            echo "event_caller_action=issue" >> "$GITHUB_OUTPUT"
+            gh label create "workflow-failure" --repo "$REPOSITORY" \
+              --description "Automated: a workflow-failure class the alert gates cannot see" \
+              --color "d93f0b" 2>/dev/null || true
+            gh issue create --repo "$REPOSITORY" --title "$SEARCH_TITLE" \
+              --label "workflow-failure,kind/bug,lifecycle/frozen" --body "$BODY"
+          fi
+          exit 1
+```
+
+Operational notes:
+
+- The step needs `actions: read` (already granted to the job) for
+  the runs query and `issues: write` (already granted) for the
+  comment/create; nothing beyond the job's existing permissions.
+- The watch table (`EVENT_CALLER_WATCH_TABLE` in
+  `scripts/lib/startup-failure-patrol.mjs`) is the membership set;
+  the both-directions drift suite
+  `scripts/__tests__/event-caller-watch-table-drift.test.mjs` pins
+  it to the repository's workflow state: an entry whose file was
+  deleted is stale, and a sixth event-triggered infra-delegating
+  caller that no other detector covers (not on the alert's
+  `workflow_run` watch list, no `schedule:` trigger) fails the suite
+  until it is added.
+- `EVENT_CALLER_WINDOW_HOURS` (default 26) bounds the window
+  server-side in the `created=<since>..*` parameter; a malformed
+  value exits 1 inside the mode before any query.
+- The dedup title `Workflow failure: event-triggered workflow
+  failing at startup` is this step's stable title - a different
+  class from the burst, stuck-queued and unvalidated trackers.
+- The by-hand form works from any checkout between runs:
+
+```sh
+REPOSITORY=kubestellar/console-kb node scripts/startup-failure-patrol.mjs event-caller-failure-count
 ```

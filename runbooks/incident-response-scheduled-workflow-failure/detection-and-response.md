@@ -470,3 +470,76 @@ One further class sits outside that alert's reach:
   hold this section and the `docs/slo.md` entry to the wired state in
   both directions: if the workflow step is ever removed, the caveat
   must return in the same change.
+
+- An event-triggered workflow failing at startup (the five
+  reusable-caller class). The workflow outside every watch list:
+  `add-help-wanted.yml`, `assignment-helper.yml`, `copilot-dco.yml`,
+  `feedback.yml` and `label-helper.yml` fire on `issues`,
+  `issue_comment` and `pull_request` events and delegate their entire
+  job bodies to `kubestellar/infra` reusables at a pinned SHA - the
+  same shape that produced both recorded incident classes (the
+  #3336 nonexistent-callee startup failures on `pr-verifier.yml`,
+  and the #3068/#3071 stale-pin startup failures on these very
+  files). No detector this runbook names can see their startup
+  failures: the alert's `workflow_run` watch list arms for completed
+  runs of watched names (and GitHub never starts the downstream run
+  for a `startup_failure` source anyway - the same dead-arm evidence
+  that forced the patrol shape), the patrol's burst projection
+  filters to `pull_request_target` events, and the staleness table
+  keys on `schedule:`-bearing files only, which an event-triggered
+  workflow has none of. The class has a confirmed real-world
+  instance: `feedback.yml` sat in continuous `startup_failure` from
+  2026-08-26 through 2026-08-29 (29 runs, every PR closed in the
+  window; `add-help-wanted.yml` and `label-helper.yml` carried the
+  same stale `1a04a3fd` pin and failed the same way), found only by
+  a chance agent audit 3.4 days after the first failed run (#3069
+  fixed it).
+
+  **Both halves are landed** (issue #4311): the
+  `event-caller-failure-count` mode of
+  `scripts/startup-failure-patrol.mjs` counts the window's
+  `startup_failure` runs whose workflow name is in
+  `EVENT_CALLER_WATCH_TABLE` (pure helpers in
+  `scripts/lib/startup-failure-patrol.mjs`, pinned by
+  `scripts/__tests__/startup-failure-patrol.test.mjs` and the
+  in-process `scripts/__tests__/startup-failure-patrol-main.test.mjs`)
+  - one repository-wide runs query over the
+  `EVENT_CALLER_WINDOW_HOURS` window (default 26h) with the name
+  filter riding in the `--jq` projection (the same split the burst
+  class uses; `?workflow_id=` would need one call per watched
+  workflow) - printing `run_count=<N>` plus the status vocabulary
+  line (`clean` / `detected` / `query_error`), exiting 0 whether the
+  count is zero or non-zero (a non-zero count is the detected state
+  - the alarm branch belongs to the caller) and 1 on a failed or
+  unparsable query or a malformed window, so a dead query can never
+  read as a clean window. The workflow half is landed too: the
+  `Check for event-caller startup failures` step in
+  `.github/workflows/startup-failure-patrol.yml` (Prevention spec
+  18) runs on every patrol whose list step succeeded, dedups onto
+  the stable tracker title `Workflow failure: event-triggered
+  workflow failing at startup` through the tested `select-tracker`
+  mode, and exits 1 on a detected window. The watch table is pinned
+  to the repository's workflow state in both directions by
+  `scripts/__tests__/event-caller-watch-table-drift.test.mjs`: a
+  deleted workflow file leaves a stale entry, and a sixth
+  event-triggered infra-delegating caller that no other detector
+  covers lands un-enumerated. The patrol's outcome record carries
+  the measured verdict in its `event_caller_status`/
+  `event_caller_run_count` legs and the arm's filing in its
+  `event_caller_action` leg (the #4197/#4234 convention one window
+  later; the summary step binds `EVENT_CALLER_STATUS`,
+  `EVENT_CALLER_RUN_COUNT` and `EVENT_CALLER_ACTION` from the step's
+  `id: event-caller` outputs). The by-hand backstop between patrol
+  runs:
+
+  ```bash
+  REPOSITORY=kubestellar/console-kb node scripts/startup-failure-patrol.mjs event-caller-failure-count
+  ```
+
+  A non-zero count is the alarm: read the run's workflow name
+  against `EVENT_CALLER_WATCH_TABLE`, open one of its run URLs from
+  `gh api "repos/kubestellar/console-kb/actions/runs?status=startup_failure&created=<since>..*" --jq '.workflow_runs[] | select(.name as $n | ["Add Help Wanted Label","Assignment Helper","Copilot DCO","Feedback Wanted","Label Helper"] | index($n)) | [.id, .name, .created_at, .html_url] | @tsv'`,
+  and fix the caller's `uses:` pin or its callee contract (the
+  #3069 shape: re-point the stale pin at a live commit of
+  `kubestellar/infra`). A `startup_failure` run has no logs, so the
+  evidence is the conclusion itself plus the caller's `uses:` line.

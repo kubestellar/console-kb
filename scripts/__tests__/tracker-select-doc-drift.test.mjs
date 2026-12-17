@@ -70,14 +70,15 @@ describe('tracker-select doc drift guards', () => {
     }
     // The census the spec records: one site in the alert, three in the
     // canary (the #4256 scheduled-staleness step added the third),
-    // four in the patrol (the spec 13 stuck-queued step added the
+    // five in the patrol (the spec 13 stuck-queued step added the
     // sixth, the spec 14 merged-without-validation step added the
-    // seventh) - eight invocations total.
+    // seventh, the spec 18 event-caller step added the eighth)
+    // - nine invocations total.
     const total = workflowBodies().reduce(
       (sum, body) => sum + body.split('workflow-failure-notify.mjs select-tracker').length - 1,
       0,
     )
-    expect(total).toBe(8)
+    expect(total).toBe(9)
   })
 
   it('spec 11 records the drift gate that landed with the rewiring', () => {
