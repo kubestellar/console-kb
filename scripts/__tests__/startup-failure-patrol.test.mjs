@@ -671,7 +671,7 @@ describe('CLI patrol-summary', () => {
     // same absent-measurement polarity (the console #25737/#25768
     // landed shapes, the docs #7930 shape, one window later).
     expect(out).toBe(
-      '{"event":"startup-failure-patrol-summary","level":"info","status":"pass","run_count":"0","stuck_status":"unknown","stuck_run_count":"unknown","stuck_action":"unknown","unvalidated_status":"unknown","unvalidated_run_count":"unknown","unvalidated_action":"unknown","lookback_hours":26,"action":"none"}\n',
+      '{"event":"startup-failure-patrol-summary","level":"info","status":"pass","run_count":"0","stuck_status":"unknown","stuck_run_count":"unknown","stuck_action":"unknown","unvalidated_status":"unknown","unvalidated_run_count":"unknown","unvalidated_action":"unknown","event_caller_status":"unknown","event_caller_run_count":"unknown","event_caller_action":"unknown","lookback_hours":26,"action":"none"}\n',
     )
   })
 
@@ -1392,6 +1392,9 @@ describe('buildPatrolSummaryRecord', () => {
       unvalidated_status: 'unknown',
       unvalidated_run_count: 'unknown',
       unvalidated_action: 'unknown',
+      event_caller_status: 'unknown',
+      event_caller_run_count: 'unknown',
+      event_caller_action: 'unknown',
       lookback_hours: 26,
       action: 'issue',
     })
@@ -2233,10 +2236,14 @@ describe('event-caller-failure-count lib helpers', () => {
     // --jq projection, so the URL carries no workflow segment and
     // no event filter, and keeps the API's page size (the projection
     // needs the full window, unlike the exact-total count modes).
+    // The per_page=1 guard is boundary-anchored: per_page=100
+    // contains the substring per_page=1, and what the guard means is
+    // "not the exact-total single-item query" the liveness and
+    // stuck-queued counts use, not "no parameter starting with 1".
     const url = buildEventCallerFailureUrl('kubestellar/console-kb', '2026-12-11T06:00:00Z')
     expect(url).not.toContain('/actions/workflows/')
     expect(url).not.toContain('event=')
-    expect(url).not.toContain('per_page=1')
+    expect(url).not.toMatch(/per_page=1(&|$)/)
   })
 
   it('the watch table names the five event-triggered reusable callers, file column joinable on .github/workflows/', () => {

@@ -1313,7 +1313,8 @@ green release window. The suite's landing census pins the sites
 invoking the mode (five at the rewiring, six since spec 13's
 stuck-queued step added the patrol's third, seven since spec 14's
 merged-without-validation step added the patrol's fourth, eight
-since #4256's scheduled-staleness step added the canary's third) and
+since #4256's scheduled-staleness step added the canary's third,
+nine since spec 18's event-caller step added the patrol's fifth) and
 no workflow carrying
 either filter variant of the inline jq shape anymore.
 

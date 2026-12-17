@@ -1942,8 +1942,12 @@ describe('startup-failure-patrol.mjs main() — event-caller-failure-count', () 
     // a measured clean pair with its action leg rides the record at
     // info level, and the summary step's exit stays 0 (a detection
     // is an incident marker, not a patrol failure; a query_error
-    // re-reds it - the next test).
-    const cap = capturedStdout()
+    // re-reds it - the next test). logger.summary() writes to the
+    // real process.stdout, so the record is asserted through the
+    // stdout spy this block's beforeEach installs (the patrol-summary
+    // block's own pattern), not the injected stdout object the
+    // TSV/bodies modes write to.
+    const stdoutSpy = vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
     const { main } = await loadModule()
     const code = main('patrol-summary', {
       ...BASE_ENV,
@@ -1953,20 +1957,29 @@ describe('startup-failure-patrol.mjs main() — event-caller-failure-count', () 
       EVENT_CALLER_STATUS: 'clean',
       EVENT_CALLER_RUN_COUNT: '0',
       EVENT_CALLER_ACTION: 'none',
-    }, cap.stdout)
+    }, capturedStdout().stdout)
 
     expect(code).toBe(0)
-    expect(cap.text()).toContain('"event_caller_status":"clean"')
-    expect(cap.text()).toContain('"event_caller_run_count":"0"')
-    expect(cap.text()).toContain('"event_caller_action":"none"')
+    const stdoutCalls = stdoutSpy.mock.calls.map(([chunk]) => String(chunk))
+    const recordLine = stdoutCalls.find((l) => l.includes('startup-failure-patrol-summary'))
+    expect(recordLine).toBeDefined()
+    const record = JSON.parse(recordLine)
+    expect(record).toMatchObject({
+      event_caller_status: 'clean',
+      event_caller_run_count: '0',
+      event_caller_action: 'none',
+      level: 'info',
+    })
   })
 
   it('exits 1 for an event-caller query_error leg after emitting the record', async () => {
     // The if: always() summary step must not wash the event-caller
     // step's own red out: a dead event-caller query re-reds the
     // summary step, the same rule the stuck and unvalidated legs
-    // carry (emit first, then exit).
-    const cap = capturedStdout()
+    // carry (emit first, then exit). The record is read through the
+    // stdout spy (logger.summary writes to process.stdout, the
+    // patrol-summary block's pattern).
+    const stdoutSpy = vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
     const { main } = await loadModule()
     main('patrol-summary', {
       ...BASE_ENV,
@@ -1976,10 +1989,17 @@ describe('startup-failure-patrol.mjs main() — event-caller-failure-count', () 
       EVENT_CALLER_STATUS: 'query_error',
       EVENT_CALLER_RUN_COUNT: 'unknown',
       EVENT_CALLER_ACTION: 'unknown',
-    }, cap.stdout)
+    }, capturedStdout().stdout)
 
     expect(exitSpy).toHaveBeenCalledWith(1)
-    expect(cap.text()).toContain('"event_caller_status":"query_error"')
+    const stdoutCalls = stdoutSpy.mock.calls.map(([chunk]) => String(chunk))
+    const recordLine = stdoutCalls.find((l) => l.includes('startup-failure-patrol-summary'))
+    expect(recordLine).toBeDefined()
+    const record = JSON.parse(recordLine)
+    expect(record).toMatchObject({
+      event_caller_status: 'query_error',
+      level: 'error',
+    })
   })
 
   it('exits 1 on an EVENT_CALLER_RUN_COUNT that disagrees with EVENT_CALLER_STATUS', async () => {
