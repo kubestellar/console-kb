@@ -503,15 +503,25 @@ One further class sits outside that alert's reach:
   `scripts/lib/startup-failure-patrol.mjs`, pinned by
   `scripts/__tests__/startup-failure-patrol.test.mjs` and the
   in-process `scripts/__tests__/startup-failure-patrol-main.test.mjs`)
-  - one repository-wide runs query over the
-  `EVENT_CALLER_WINDOW_HOURS` window (default 26h) with the name
-  filter riding in the `--jq` projection (the same split the burst
-  class uses; `?workflow_id=` would need one call per watched
-  workflow) - printing `run_count=<N>` plus the status vocabulary
-  line (`clean` / `detected` / `query_error`), exiting 0 whether the
-  count is zero or non-zero (a non-zero count is the detected state
-  - the alarm branch belongs to the caller) and 1 on a failed or
-  unparsable query or a malformed window, so a dead query can never
+  - a page-walk of the repository-wide runs query over the
+  `EVENT_CALLER_WINDOW_HOURS` window (default 26h) with BOTH window
+  bounds server-side (`created=<since>..<until>`, the upper bound
+  the walk's own clock - the console #26048 correction: an
+  open-ended page serves the repository's NEWEST matching runs, so
+  the founding Aug 26-29 window re-read by hand counted zero watched
+  names for a window that held 29) with the name filter riding in
+  the `--jq` projection (`buildEventCallerPageJq`, the same split
+  the burst class uses; `?workflow_id=` would need one call per
+  watched workflow), pagination keyed on each page's RAW run count
+  (a full mixed page is the incident shape), a stop on the first
+  partial page, and a fatal page-cap exhaustion (a truncated window
+  must never read as a clean one - the same contract list-runs and
+  the unvalidated walk carry) - printing `run_count=<N>` plus the
+  status vocabulary line (`clean` / `detected` / `query_error`),
+  exiting 0 whether the count is zero or non-zero (a non-zero count
+  is the detected state - the alarm branch belongs to the caller)
+  and 1 on a failed or unparsable query, a malformed window, or a
+  page-cap-exhausted walk, so a dead or truncated query can never
   read as a clean window. The workflow half is landed too: the
   `Check for event-caller startup failures` step in
   `.github/workflows/startup-failure-patrol.yml` (Prevention spec
@@ -538,8 +548,14 @@ One further class sits outside that alert's reach:
 
   A non-zero count is the alarm: read the run's workflow name
   against `EVENT_CALLER_WATCH_TABLE`, open one of its run URLs from
-  `gh api "repos/kubestellar/console-kb/actions/runs?status=startup_failure&created=<since>..*" --jq '.workflow_runs[] | select(.name as $n | ["Add Help Wanted Label","Assignment Helper","Copilot DCO","Feedback Wanted","Label Helper"] | index($n)) | [.id, .name, .created_at, .html_url] | @tsv'`,
-  and fix the caller's `uses:` pin or its callee contract (the
+  `gh api "repos/kubestellar/console-kb/actions/runs?status=startup_failure&created=<since>..<until>" --jq '.workflow_runs[] | select(.name as $n | ["Add Help Wanted Label","Assignment Helper","Copilot DCO","Feedback Wanted","Label Helper"] | index($n)) | [.id, .name, .created_at, .html_url] | @tsv'`
+  (BOTH window bounds server-side, `<since>` = now minus the window
+  hours and `<until>` = now, floored to the second - an open-ended
+  `..*` upper bound serves the repository's newest matching runs,
+  not the window's, so a by-hand historical re-read counted zero
+  watched names for a window that held 29; walk
+  `&page=<n>` while a page is full), and fix the caller's `uses:`
+  pin or its callee contract (the
   #3069 shape: re-point the stale pin at a live commit of
   `kubestellar/infra`). A `startup_failure` run has no logs, so the
   evidence is the conclusion itself plus the caller's `uses:` line.

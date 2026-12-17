@@ -36,7 +36,7 @@
  * and list-runs/patrol-summary.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { MAX_BUFFER_BYTES } from '../lib/startup-failure-patrol.mjs'
+import { MAX_BUFFER_BYTES, EVENT_CALLER_MAX_PAGES } from '../lib/startup-failure-patrol.mjs'
 
 const execFileSyncMock = vi.fn()
 const policyApiMock = vi.fn()
@@ -1848,19 +1848,42 @@ describe('startup-failure-patrol.mjs main() — event-caller-failure-count', () 
   it('prints the count and status lines and returns 0 on a detected window', async () => {
     // A non-zero count is the DETECTED state and still exits 0: the
     // alarm branch (filing the issue, exiting 1) belongs to the
-    // caller - the same polarity the other count modes carry.
-    execFileSyncMock.mockReturnValue('29\n')
+    // caller - the same polarity the other count modes carry. The
+    // page fixture is a partial page (3 raw runs below PER_PAGE): a
+    // complete one-call window.
+    execFileSyncMock.mockReturnValue('# page_runs 3\n111\n222\n333\n')
     const cap = capturedStdout()
     const { main } = await loadModule()
     const code = main('event-caller-failure-count', { ...BASE_ENV }, cap.stdout)
 
     expect(code).toBe(0)
     expect(exitSpy).not.toHaveBeenCalled()
-    expect(cap.text()).toBe('run_count=29\nstatus=detected\n')
+    expect(cap.text()).toBe('run_count=3\nstatus=detected\n')
+  })
+
+  it('walks a full first page to page 2 and sums both pages (the raw-count marker keys pagination)', async () => {
+    // Page 1 full on its RAW count (100) with one watched id; the
+    // name-filtered count (1) must NOT stop the walk - a full mixed
+    // page is the incident shape. Page 2 partial with two ids: the
+    // count is the sum, and exactly two gh calls were made.
+    execFileSyncMock
+      .mockReturnValueOnce('# page_runs 100\n111\n')
+      .mockReturnValueOnce('# page_runs 40\n222\n333\n')
+    const cap = capturedStdout()
+    const { main } = await loadModule()
+    const code = main('event-caller-failure-count', { ...BASE_ENV }, cap.stdout)
+
+    expect(code).toBe(0)
+    expect(cap.text()).toBe('run_count=3\nstatus=detected\n')
+    expect(execFileSyncMock).toHaveBeenCalledTimes(2)
+    const secondUrl = execFileSyncMock.mock.calls[1][1].find(
+      (a) => typeof a === 'string' && a.includes('created='),
+    )
+    expect(secondUrl).toContain('&page=2')
   })
 
   it('prints run_count=0, status=clean and returns 0 on a clean window', async () => {
-    execFileSyncMock.mockReturnValue('0\n')
+    execFileSyncMock.mockReturnValue('# page_runs 0\n')
     const cap = capturedStdout()
     const { main } = await loadModule()
     const code = main('event-caller-failure-count', { ...BASE_ENV }, cap.stdout)
@@ -1869,15 +1892,20 @@ describe('startup-failure-patrol.mjs main() — event-caller-failure-count', () 
     expect(cap.text()).toBe('run_count=0\nstatus=clean\n')
   })
 
-  it('queries the repository-wide runs endpoint with the server-side lower-bound window and the name-filter projection', async () => {
-    // The window lower bound is now minus the default 26h window;
-    // NOW pins the clock so the boundary is assertable. No workflow
-    // filter and no event filter: the watch table's name filter
-    // rides in the --jq projection as a JSON array (the same split
-    // the burst class uses), and per_page keeps the API's page size
-    // (the projection needs the full window's runs, unlike the
-    // exact-total count modes).
-    execFileSyncMock.mockReturnValue('0\n')
+  it('queries the repository-wide runs endpoint with BOTH window bounds server-side and the name-filter projection', async () => {
+    // The window is now minus the default 26h window to NOW itself,
+    // floored to the second; NOW pins the clock so both bounds are
+    // assertable. The upper bound is load-bearing: an open-ended
+    // `..*` page serves the repository's NEWEST matching runs, so a
+    // historical by-hand re-read counted zero watched names for a
+    // window that held 29 (the founding Aug window, measured live -
+    // the console #26048 correction). No workflow filter and no
+    // event filter: the watch table's name filter rides in the --jq
+    // projection (buildEventCallerPageJq's membership expression,
+    // the same split the burst class uses), and per_page keeps the
+    // API's page size (the projection needs the full window's runs,
+    // unlike the exact-total count modes).
+    execFileSyncMock.mockReturnValue('# page_runs 0\n')
     const cap = capturedStdout()
     const { main } = await loadModule()
     main('event-caller-failure-count', { ...BASE_ENV, NOW: '2026-12-06T12:00:00Z' }, cap.stdout)
@@ -1888,7 +1916,7 @@ describe('startup-failure-patrol.mjs main() — event-caller-failure-count', () 
     expect(args).toEqual(
       expect.arrayContaining([
         'api',
-        'repos/kubestellar/console-kb/actions/runs?status=startup_failure&created=2026-12-05T10:00:00Z..*&per_page=100',
+        'repos/kubestellar/console-kb/actions/runs?status=startup_failure&created=2026-12-05T10:00:00Z..2026-12-06T12:00:00Z&per_page=100',
         '--jq',
         expect.stringContaining('Add Help Wanted Label'),
       ]),
@@ -1898,14 +1926,15 @@ describe('startup-failure-patrol.mjs main() — event-caller-failure-count', () 
     expect(projection).toContain('Label Helper')
     expect(projection).toContain('Assignment Helper')
     expect(projection).toContain('Copilot DCO')
-    expect(projection).toContain('index($n)')
+    expect(projection).toContain('"# page_runs " + tostring')
+    expect(String(args)).not.toContain('..*')
     expect(String(args)).not.toContain('/actions/workflows/')
     expect(String(args)).not.toContain('workflow_id')
     expect(opts.maxBuffer).toBe(MAX_BUFFER_BYTES)
   })
 
   it('a custom EVENT_CALLER_WINDOW_HOURS moves the window boundary', async () => {
-    execFileSyncMock.mockReturnValue('3\n')
+    execFileSyncMock.mockReturnValue('# page_runs 1\n3\n')
     const cap = capturedStdout()
     const { main } = await loadModule()
     main(
@@ -1917,38 +1946,74 @@ describe('startup-failure-patrol.mjs main() — event-caller-failure-count', () 
     const url = execFileSyncMock.mock.calls[0][1].find(
       (a) => typeof a === 'string' && a.includes('created='),
     )
-    expect(url).toContain('created=2026-12-06T07:00:00Z..*')
+    expect(url).toContain('created=2026-12-06T07:00:00Z..2026-12-06T12:00:00Z')
   })
 
   it('exits 1 with the mode-scoped diagnostic and no count line when the query fails', async () => {
+    // The exit spy throws the sentinel so execution cannot flow past
+    // the exit into the walk (the mocked process.exit returns
+    // undefined by default, which would let the dead query's
+    // unassigned pageOutput crash the split instead of exercising
+    // the diagnostic arm - the same shape the window-hours
+    // malformed-input test below carries).
+    exitSpy.mockImplementation((code) => {
+      throw new Error(`__PROCESS_EXIT_${code}__`)
+    })
     execFileSyncMock.mockImplementation(() => {
       throw new Error('gh: connection refused')
     })
     const { main } = await loadModule()
-    main('event-caller-failure-count', { ...BASE_ENV }, capturedStdout().stdout)
-
-    expect(exitSpy).toHaveBeenCalledWith(1)
+    expect(() =>
+      main('event-caller-failure-count', { ...BASE_ENV }, capturedStdout().stdout),
+    ).toThrow('__PROCESS_EXIT_1__')
     const errText = stderrSpy.mock.calls.map(([chunk]) => String(chunk)).join('')
     expect(errText).toMatch(/event-caller-failure-count: gh api failed for repo=kubestellar\/console-kb status=startup_failure/)
   })
 
-  it('exits 1 when gh succeeds but its stdout is not a bare count', async () => {
-    execFileSyncMock.mockReturnValue('gh: warning rate limit\n')
+  it('exits 1 when a projected id line is not a number, rather than printing as a count', async () => {
+    // The walk's output is id lines, not a bare count: an unparsable
+    // id is an unparsable page (stub drift or a corrupt response),
+    // never a silent undercount.
+    execFileSyncMock.mockReturnValue('# page_runs 2\nnot-a-number\n')
     const { main } = await loadModule()
     main('event-caller-failure-count', { ...BASE_ENV }, capturedStdout().stdout)
 
     expect(exitSpy).toHaveBeenCalledWith(1)
     const errText = stderrSpy.mock.calls.map(([chunk]) => String(chunk)).join('')
-    expect(errText).toContain('unexpected gh output')
+    expect(errText).toContain("unparsable run id 'not-a-number'")
+  })
+
+  it('exits 1 when the page cap is exhausted rather than reporting a truncated window', async () => {
+    // Every page full on its raw count: the walk hits
+    // EVENT_CALLER_MAX_PAGES and refuses to emit a count, the same
+    // fatal-on-truncation contract list-runs and the unvalidated
+    // walk carry (a truncated window must never read as clean).
+    execFileSyncMock.mockReturnValue('# page_runs 100\n111\n')
+    const { main } = await loadModule()
+    main('event-caller-failure-count', { ...BASE_ENV }, capturedStdout().stdout)
+
+    expect(exitSpy).toHaveBeenCalledWith(1)
+    expect(execFileSyncMock).toHaveBeenCalledTimes(EVENT_CALLER_MAX_PAGES)
+    const errText = stderrSpy.mock.calls.map(([chunk]) => String(chunk)).join('')
+    expect(errText).toMatch(/event-caller-failure-count: page cap \(\d+\) exhausted/)
+    expect(errText).toContain('refusing to report a partial count')
   })
 
   it('exits 1 when REPOSITORY is missing', async () => {
+    // The exit spy throws the sentinel so execution cannot flow past
+    // requireEnv into the walk (the walk would read the reset mock's
+    // undefined output and crash the split - the stale-suite pattern
+    // this suite's sibling arms already carry).
+    exitSpy.mockImplementation((code) => {
+      throw new Error(`__PROCESS_EXIT_${code}__`)
+    })
     const { main } = await loadModule()
-    main('event-caller-failure-count', { ...BASE_ENV, REPOSITORY: undefined }, capturedStdout().stdout)
-
-    expect(exitSpy).toHaveBeenCalledWith(1)
+    expect(() =>
+      main('event-caller-failure-count', { ...BASE_ENV, REPOSITORY: undefined }, capturedStdout().stdout),
+    ).toThrow('__PROCESS_EXIT_1__')
     const errText = stderrSpy.mock.calls.map(([chunk]) => String(chunk)).join('')
     expect(errText).toContain('missing required env var REPOSITORY')
+    expect(execFileSyncMock).not.toHaveBeenCalled()
   })
 
   it('exits 1 on a malformed EVENT_CALLER_WINDOW_HOURS rather than widening or narrowing the window', async () => {

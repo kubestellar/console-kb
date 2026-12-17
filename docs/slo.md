@@ -986,13 +986,22 @@ filters to `pull_request_target`; the staleness table keys on
 `scripts/__tests__/startup-failure-patrol.test.mjs` and the
 in-process `scripts/__tests__/startup-failure-patrol-main.test.mjs`)
 counts the window's `startup_failure` runs whose workflow name is in
-`EVENT_CALLER_WATCH_TABLE` - one repository-wide runs query over
-`EVENT_CALLER_WINDOW_HOURS` (default 26h) with the name filter
-riding in the `--jq` projection - printing `run_count=<N>` plus
+`EVENT_CALLER_WATCH_TABLE` - a page-walk of the repository-wide runs
+query over `EVENT_CALLER_WINDOW_HOURS` (default 26h) with BOTH
+window bounds server-side (`created=<since>..<until>`, the upper
+bound the walk's own clock, floored to the second: an open-ended
+`..*` page serves the repository's newest matching runs, so the
+founding Aug window re-read by hand counted zero watched names for a
+window that held 29) with the name filter riding in the `--jq`
+projection (`buildEventCallerPageJq`), pagination keyed on each
+page's RAW run count (a full mixed page is the incident shape), a
+stop on the first partial page, and a fatal page-cap exhaustion -
+printing `run_count=<N>` plus
 `clean`/`detected`/`query_error`, exit 0 whether the count is zero
 or non-zero (a non-zero count is the detected state, the alarm
 branch belongs to the caller) and exit 1 on a failed or unparsable
-query or a malformed window. The workflow half is the patrol's
+query, a malformed window, or a page-cap-exhausted walk (a truncated
+window must never read as a clean one). The workflow half is the patrol's
 `Check for event-caller startup failures` step (Prevention spec 18),
 invoking the mode on every patrol run whose list step succeeded and
 deduplicating onto the stable tracker title `Workflow failure:

@@ -54,7 +54,9 @@ import {
   buildEventCallerFailureUrl,
   EVENT_CALLER_WATCH_TABLE,
   EVENT_CALLER_WATCH_NAMES,
+  buildEventCallerPageJq,
   DEFAULT_EVENT_CALLER_WINDOW_HOURS,
+  EVENT_CALLER_MAX_PAGES,
   buildUnvalidatedCandidatesUrl,
   buildRunJobsCountUrl,
   buildCommitPullsUrl,
@@ -2017,38 +2019,66 @@ process.exit(${exitCode})
   })
 })
 
-// The event-caller observer's spawn half (issue #4311): the mode's
-// query goes through one gh api call whose --jq projection counts
-// the window's startup_failure runs by watch-table name, so the
-// stubbed-gh shape is the stuck mode's (a bare integer on stdout)
+// The event-caller observer's spawn half (issue #4311, the bounded
+// walk): the mode's query goes through a page-walk of gh api calls
+// whose --jq projection emits the page's raw-count marker plus one
+// id line per watched-name run, so the stubbed-gh shape is the
+// unvalidated candidates stage's (marker + TSV-ish lines on stdout)
 // with one difference the argv pin carries - the projection is the
-// name-filter expression, not `.total_count`. What a regression
-// here would hide: the window boundary on the real clock, the
-// projection's membership set, and the no-count-line-on-a-dead-query
-// contract (a caller parsing run_count must break on a dead query,
-// never read a partial or stale value as a window).
+// name-filter expression, not the TSV column projection. What a
+// regression here would hide: BOTH window bounds on the real clock
+// (the open-ended form read every historical by-hand re-read as a
+// clean window - the founding Aug window held 29 watched
+// feedback.yml runs and the open-ended query counted 0), the
+// multi-page walk (page 2 of a 150-run window is not silently
+// dropped), the page-cap refusal, the projection's membership set,
+// and the no-count-line-on-a-dead-query contract (a caller parsing
+// run_count must break on a dead query, never read a partial or
+// stale value as a window).
 describe('event-caller-failure-count (stubbed gh)', () => {
-  function makeFakeEventCallerGh(dir, output, exitCode = 0) {
+  // A stub gh whose pages are fixed text: page 1 and (optionally)
+  // page 2 bodies, argv appended per call. A page 2 request with no
+  // page-2 body answers the page-1 body again (the walk stops on
+  // the first partial page, so a full page 1 requires a page 2 to
+  // exist in the stub).
+  function makeFakeEventCallerGh(dir, page1, exitCode = 0, page2 = null) {
     const ghPath = join(dir, 'patrol-event-caller-gh.tmp.mjs')
     const argvPath = join(dir, 'gh.argv')
     require('node:fs').writeFileSync(
       ghPath,
       `#!/usr/bin/env node
-import { appendFileSync } from 'node:fs'
+import { appendFileSync, readFileSync } from 'node:fs'
+// argv shape: node gh.mjs <statePath> <page1Path> <page2Path> api <url> [--jq <jq>]
+// - fixed wrapper args at 2/3/4, the gh args from 5 on.
 const statePath = process.argv[2]
-if (process.argv[3] !== 'api') {
+const page1 = readFileSync(process.argv[3], 'utf8')
+const page2 = readFileSync(process.argv[4], 'utf8')
+if (process.argv[5] !== 'api') {
   process.stderr.write('unexpected gh invocation')
   process.exit(99)
 }
-appendFileSync(statePath, process.argv.slice(3).join(' ') + '\\n')
-process.stdout.write(${JSON.stringify(String(output))})
+const ghUrl = process.argv[6] ?? ''
+// One line per call: the URL and the projection joined, so the argv
+// file pins both the window bounds and the name-filter expression
+// the CLI actually sent.
+appendFileSync(statePath, ghUrl + ' --jq ' + (process.argv[8] ?? '') + '\\n')
+const isPage2 = /&page=2/.test(ghUrl)
+process.stdout.write(isPage2 && page2 !== 'none' ? page2 : page1)
 process.exit(${exitCode})
 `,
+    )
+    require('node:fs').writeFileSync(
+      join(dir, 'page1.txt'),
+      String(page1),
+    )
+    require('node:fs').writeFileSync(
+      join(dir, 'page2.txt'),
+      page2 === null ? 'none' : String(page2),
     )
     const wrapperPath = join(dir, 'patrol-event-caller-gh-wrapper.tmp.sh')
     require('node:fs').writeFileSync(
       wrapperPath,
-      `#!/usr/bin/env bash\nexec ${process.execPath} '${ghPath}' '${argvPath}' "$@"\n`,
+      `#!/usr/bin/env bash\nexec ${process.execPath} '${ghPath}' '${argvPath}' '${join(dir, 'page1.txt')}' '${join(dir, 'page2.txt')}' "$@"\n`,
       { mode: 0o755 },
     )
     return wrapperPath
@@ -2064,13 +2094,70 @@ process.exit(${exitCode})
   it('a detected window prints run_count, status=detected, and exits 0 (the alarm branch is the caller\'s)', () => {
     const dir = mkdtempSync(join(tmpdir(), 'patrol-event-caller-count-'))
     try {
-      const gh = makeFakeEventCallerGh(dir, '29')
+      // A partial page (3 raw runs, below PER_PAGE): the walk reads
+      // it, counts its 3 id lines and stops - the simplest complete
+      // window. Full-page walking has its own arms below.
+      const gh = makeFakeEventCallerGh(dir, '# page_runs 3\n111\n222\n333')
       const res = runEventCallerCli(gh, { REPOSITORY: 'kubestellar/console-kb' })
       expect(res.status).toBe(0)
       expect((res.stdout || '').trim().split('\n')).toEqual([
-        'run_count=29',
+        'run_count=3',
         'status=detected',
       ])
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('a full first page walks page 2 and sums both pages\' id lines', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'patrol-event-caller-pages-'))
+    try {
+      // Page 1 full on its RAW count (100) with one watched id; the
+      // name-filtered count (1) must NOT stop the walk - a full
+      // mixed page is the incident shape, the exact early-stop
+      // truncation the raw-count marker exists to forbid.
+      const gh = makeFakeEventCallerGh(
+        dir,
+        '# page_runs 100\n111',
+        0,
+        '# page_runs 40\n222\n333',
+      )
+      const res = runEventCallerCli(gh, { REPOSITORY: 'kubestellar/console-kb' })
+      expect(res.status).toBe(0)
+      expect((res.stdout || '').trim().split('\n')).toEqual([
+        'run_count=3',
+        'status=detected',
+      ])
+      const argv = readFileSync(join(dir, 'gh.argv'), 'utf8')
+      // exactly two gh calls, page 1 (no page param) then page 2.
+      // The jq projection is multi-line, so calls are counted by
+      // their URL-starting lines, never by raw line count.
+      const calls = argv
+        .split('\n')
+        .filter((line) => line.startsWith('repos/'))
+      expect(calls).toHaveLength(2)
+      expect(calls[0]).toContain('per_page=100')
+      expect(calls[0]).not.toContain('&page=')
+      expect(calls[1]).toContain('&page=2')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('a partial first page stops the walk: no page 2 is fetched', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'patrol-event-caller-partial-'))
+    try {
+      const gh = makeFakeEventCallerGh(dir, '# page_runs 3\n111\n222')
+      const res = runEventCallerCli(gh, { REPOSITORY: 'kubestellar/console-kb' })
+      expect(res.status).toBe(0)
+      expect((res.stdout || '').trim().split('\n')).toEqual([
+        'run_count=2',
+        'status=detected',
+      ])
+      const argv = readFileSync(join(dir, 'gh.argv'), 'utf8')
+      // one gh call only (the multi-line projection rides the same
+      // line, so calls are counted by their URL-starting lines)
+      expect(argv.split('\n').filter((line) => line.startsWith('repos/'))).toHaveLength(1)
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
@@ -2079,7 +2166,7 @@ process.exit(${exitCode})
   it('a clean window prints run_count=0, status=clean, exits 0', () => {
     const dir = mkdtempSync(join(tmpdir(), 'patrol-event-caller-clean-'))
     try {
-      const gh = makeFakeEventCallerGh(dir, '0')
+      const gh = makeFakeEventCallerGh(dir, '# page_runs 0')
       const res = runEventCallerCli(gh, { REPOSITORY: 'kubestellar/console-kb' })
       expect(res.status).toBe(0)
       expect((res.stdout || '').trim().split('\n')).toEqual([
@@ -2104,15 +2191,15 @@ process.exit(${exitCode})
     }
   })
 
-  it('an unparsable response exits 1 rather than printing as a count', () => {
+  it('an unparsable id line exits 1 rather than printing as a count', () => {
     const dir = mkdtempSync(join(tmpdir(), 'patrol-event-caller-bad-'))
     try {
-      const gh = makeFakeEventCallerGh(dir, 'not-a-number')
+      const gh = makeFakeEventCallerGh(dir, '# page_runs 2\nnot-a-number')
       const res = runEventCallerCli(gh, { REPOSITORY: 'kubestellar/console-kb' })
       expect(res.status).toBe(1)
       expect(res.stdout || '').not.toMatch(/run_count=/)
       expect(res.stderr || '').toMatch(
-        /event-caller-failure-count: gh api failed for repo=kubestellar\/console-kb status=startup_failure/,
+        /event-caller-failure-count: unparsable run id 'not-a-number' for repo=kubestellar\/console-kb page=1/,
       )
     } finally {
       rmSync(dir, { recursive: true, force: true })
@@ -2135,26 +2222,31 @@ process.exit(${exitCode})
     expect(res.stderr || '').toMatch(/invalid EVENT_CALLER_WINDOW_HOURS 'abc'/)
   })
 
-  it('NOW overrides the window clock and the query carries the name-filter projection', () => {
+  it('NOW overrides BOTH window bounds and the query carries the name-filter projection', () => {
     const dir = mkdtempSync(join(tmpdir(), 'patrol-event-caller-now-'))
     try {
-      const gh = makeFakeEventCallerGh(dir, '3')
+      const gh = makeFakeEventCallerGh(dir, '# page_runs 1\n3')
       const res = runEventCallerCli(gh, {
         REPOSITORY: 'kubestellar/console-kb',
         NOW: NOW.toISOString(),
       })
       expect(res.status).toBe(0)
       const argv = readFileSync(join(dir, 'gh.argv'), 'utf8')
-      // 26h before the pinned clock (2026-12-06T12:00:00Z): the
-      // lower-bound window boundary reads the same env clock every
-      // other mode reads
-      expect(argv).toContain('created=2026-12-05T10:00:00Z..*')
-      // the name filter rides in the --jq projection as a JSON
-      // array of the watch table's names, not the URL
+      // 26h before the pinned clock (2026-12-06T12:00:00Z) to the
+      // clock itself, floored to the second: the open-ended `..*`
+      // form read every historical by-hand re-read as clean (the
+      // founding Aug window held 29 watched runs and counted 0), so
+      // BOTH bounds must ride the URL server-side
+      expect(argv).toContain('created=2026-12-05T10:00:00Z..2026-12-06T12:00:00Z')
+      expect(argv).not.toContain('..*')
+      // the name filter rides in the --jq projection as the watch
+      // table's names, not the URL: the argv file records each
+      // call's URL and projection together, so both the window
+      // bounds and the membership expression are pinned through
+      // the real invocation.
       expect(argv).toContain('--jq')
-      expect(argv).toContain(
-        `[.workflow_runs[] | select(.name as $n | ${JSON.stringify(EVENT_CALLER_WATCH_NAMES)} | index($n))] | length`,
-      )
+      expect(argv).toContain('.name == "Add Help Wanted Label"')
+      expect(argv).toContain('.name == "Feedback Wanted"')
       expect(argv).not.toContain('workflow_id')
     } finally {
       rmSync(dir, { recursive: true, force: true })
@@ -2164,7 +2256,7 @@ process.exit(${exitCode})
   it('a custom EVENT_CALLER_WINDOW_HOURS moves the window boundary', () => {
     const dir = mkdtempSync(join(tmpdir(), 'patrol-event-caller-custom-'))
     try {
-      const gh = makeFakeEventCallerGh(dir, '3')
+      const gh = makeFakeEventCallerGh(dir, '# page_runs 1\n3')
       const res = runEventCallerCli(gh, {
         REPOSITORY: 'kubestellar/console-kb',
         NOW: NOW.toISOString(),
@@ -2172,7 +2264,7 @@ process.exit(${exitCode})
       })
       expect(res.status).toBe(0)
       const argv = readFileSync(join(dir, 'gh.argv'), 'utf8')
-      expect(argv).toContain('created=2026-12-04T12:00:00Z..*')
+      expect(argv).toContain('created=2026-12-04T12:00:00Z..2026-12-06T12:00:00Z')
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
@@ -2222,7 +2314,32 @@ describe('stuck-queued-count lib helpers', () => {
 // a sixth caller lands un-enumerated - the drift suite below pins
 // that direction against `.github/workflows/`).
 describe('event-caller-failure-count lib helpers', () => {
-  it('buildEventCallerFailureUrl targets the repository-wide runs endpoint, status=startup_failure, lower-bound window, no per_page=1', () => {
+  it('buildEventCallerFailureUrl with an upper bound targets the repository-wide runs endpoint, status=startup_failure, BOTH window bounds server-side, no per_page=1', () => {
+    expect(
+      buildEventCallerFailureUrl('kubestellar/console-kb', '2026-12-11T06:00:00Z', 1, '2026-12-12T08:00:00Z'),
+    ).toBe(
+      'repos/kubestellar/console-kb/actions/runs?status=startup_failure&created=2026-12-11T06:00:00Z..2026-12-12T08:00:00Z&per_page=100',
+    )
+  })
+
+  it('buildEventCallerFailureUrl page 2 carries the page parameter; page 1 does not', () => {
+    expect(
+      buildEventCallerFailureUrl('kubestellar/console-kb', '2026-12-11T06:00:00Z', 2, '2026-12-12T08:00:00Z'),
+    ).toBe(
+      'repos/kubestellar/console-kb/actions/runs?status=startup_failure&created=2026-12-11T06:00:00Z..2026-12-12T08:00:00Z&per_page=100&page=2',
+    )
+    expect(
+      buildEventCallerFailureUrl('kubestellar/console-kb', '2026-12-11T06:00:00Z', 1, '2026-12-12T08:00:00Z'),
+    ).not.toContain('&page=')
+  })
+
+  it('buildEventCallerFailureUrl without an upper bound stays open-ended (the no-clock caller form only)', () => {
+    // The open-ended form is the DEFAULT only so a caller with no
+    // clock (a test pinning the lower bound alone) stays valid; the
+    // CLI always passes its own NOW floored to the second - the
+    // open-ended page serves the repository's NEWEST matching runs,
+    // so a historical by-hand re-read counted zero watched names for
+    // a window that held 29 (the founding Aug window, measured live).
     expect(
       buildEventCallerFailureUrl('kubestellar/console-kb', '2026-12-11T06:00:00Z'),
     ).toBe(
@@ -2232,7 +2349,7 @@ describe('event-caller-failure-count lib helpers', () => {
 
   it('no workflow filter and no per_page=1: the name filter rides in the projection, not the URL', () => {
     // `?workflow_id=` would need one call per watched workflow; the
-    // count reads the whole window's page and filters by name in the
+    // count reads the whole window's pages and filters by name in the
     // --jq projection, so the URL carries no workflow segment and
     // no event filter, and keeps the API's page size (the projection
     // needs the full window, unlike the exact-total count modes).
@@ -2240,10 +2357,53 @@ describe('event-caller-failure-count lib helpers', () => {
     // contains the substring per_page=1, and what the guard means is
     // "not the exact-total single-item query" the liveness and
     // stuck-queued counts use, not "no parameter starting with 1".
-    const url = buildEventCallerFailureUrl('kubestellar/console-kb', '2026-12-11T06:00:00Z')
+    const url = buildEventCallerFailureUrl('kubestellar/console-kb', '2026-12-11T06:00:00Z', 1, '2026-12-12T08:00:00Z')
     expect(url).not.toContain('/actions/workflows/')
     expect(url).not.toContain('event=')
     expect(url).not.toMatch(/per_page=1(&|$)/)
+  })
+
+  it('buildEventCallerPageJq emits the raw-count marker and one id line per watched-name run, keyed on names not files', () => {
+    const jq = buildEventCallerPageJq(['Feedback Wanted', 'Label Helper'])
+    // The pagination marker: the page's RAW run count BEFORE the
+    // name filter, so a full mixed page reads as full (the
+    // early-stop truncation guard)
+    expect(jq).toContain('"# page_runs " + tostring')
+    // The membership set: .name == tests joined by or, one filter
+    // over (the projection no longer carries name client-side)
+    expect(jq).toContain('.name == "Feedback Wanted" or .name == "Label Helper"')
+    // The output: ids only, one per line, no TSV columns and no
+    // array-length shape (the single-call count form this walk
+    // replaced)
+    expect(jq).toContain('(.id | tostring)')
+    // No trailing array-length count shape: the single-call form
+    // this walk replaced ended `| length`; the walk's output is the
+    // id lines themselves (the raw-count marker's own `| length`
+    // inside the marker arm is the page-size leg, not the count)
+    expect(jq).not.toContain('] | length')
+    expect(jq).not.toContain('@tsv')
+    // Deliberately NO window_total marker: the response's
+    // server-computed total is repository-wide across ALL names,
+    // watched or not, and emitting it would invite reading the
+    // wrong number as the mode's count
+    expect(jq).not.toContain('window_total')
+  })
+
+  it('buildEventCallerPageJq renders every watch-table name, so the CLI inlines the same set the drift suite pins', () => {
+    const jq = buildEventCallerPageJq(EVENT_CALLER_WATCH_NAMES)
+    for (const name of EVENT_CALLER_WATCH_NAMES) {
+      expect(jq).toContain(`.name == ${JSON.stringify(name)}`)
+    }
+  })
+
+  it('EVENT_CALLER_MAX_PAGES is a positive walk bound, separate from the window default', () => {
+    expect(EVENT_CALLER_MAX_PAGES).toBeGreaterThan(0)
+    expect(EVENT_CALLER_MAX_PAGES).toBe(10)
+    // Separate constant from the window: the bound pages, the window
+    // bounds time; coupling them would widen one by widening the
+    // other (the same separation DEFAULT_EVENT_CALLER_WINDOW_HOURS
+    // keeps from the other windows).
+    expect(typeof EVENT_CALLER_MAX_PAGES).toBe('number')
   })
 
   it('the watch table names the five event-triggered reusable callers, file column joinable on .github/workflows/', () => {
