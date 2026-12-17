@@ -517,6 +517,22 @@ export const EVENT_CALLER_WATCH_NAMES = EVENT_CALLER_WATCH_TABLE.map((e) => e.na
 export const DEFAULT_EVENT_CALLER_WINDOW_HOURS = 26
 
 /**
+ * The page-walk bound for `event-caller-failure-count`: how many
+ * pages of PER_PAGE raw runs the count walk may fetch before the cap
+ * exhaustion is fatal. A 26h window holds at most a few hundred
+ * `startup_failure` runs on the worst day this repository has
+ * recorded (the 2026-12-04/05 burst put 107 in-window runs in this
+ * repository alone, and the repository holds 735 startup_failure
+ * runs after 2026-08-27 in total), so MAX_PAGES x PER_PAGE covers
+ * any real window with headroom; beyond it the mode fails loudly
+ * (never reports a truncated window as a clean one - the same
+ * contract list-runs and queryUnvalidatedCandidates carry). A
+ * separate constant from MAX_PAGES so the burst walk's bound and
+ * this walk's bound can move independently.
+ */
+export const EVENT_CALLER_MAX_PAGES = MAX_PAGES
+
+/**
  * Builds the Actions API endpoint whose `--jq` projection counts the
  * watch table's `startup_failure` runs in the window (the
  * `event-caller-failure-count` mode, issue #4311's script half).
@@ -529,31 +545,78 @@ export const DEFAULT_EVENT_CALLER_WINDOW_HOURS = 26
  * server-side in `created=<since>..*` (the same bound
  * buildRunsUrl applies); the status filter is server-side too, so
  * the projection walks only the window's startup_failure runs. The
- * projection itself is EVENT_CALLER_FAILURE_COUNT_JQ.
+ * projection itself is built by the CLI from
+ * EVENT_CALLER_WATCH_NAMES (buildEventCallerPageJq).
+ *
+ * Why BOTH window bounds server-side (the console #26048 shape, the
+ * burst walk's fetchPage bound): an open-ended `created=<since>..*`
+ * page serves the repository's NEWEST matching runs, not the
+ * window's - the repository holds 735 `startup_failure` runs created
+ * after 2026-08-27, so a historical by-hand query (NOW set to a past
+ * instant, the re-read the runbook's by-hand section teaches) serves
+ * every newer run on page 1 and never reaches its own window at all
+ * (measured live on the Aug 26-29 founding window: the open-ended
+ * query served Dec runs on page 1 and counted zero watched names for
+ * a window that held 29 watched `feedback.yml` runs). The upper
+ * bound is the walk's own NOW floored to the second, so a historical
+ * by-hand run counts exactly its window and a patrol run counts
+ * nothing created after its own clock.
  *
  * @param {string} repository - e.g. "kubestellar/console-kb"
  * @param {string} sinceIso - the window's lower bound (now minus the
  *        window hours), an ISO-88601 UTC instant at second precision
  *        (lookbackCutoff's output)
+ * @param {number} [page] - 1-based page number
+ * @param {string} [untilIso] - the window's upper bound (the walk's
+ *        NOW floored to the second); defaults to open-ended `*`,
+ *        which only a caller with no clock may use (tests that pin
+ *        the lower bound alone)
  * @returns {string} the `gh api` path (no leading slash)
  */
-export function buildEventCallerFailureUrl(repository, sinceIso) {
-  return `repos/${repository}/actions/runs?status=startup_failure&created=${sinceIso}..*&per_page=${PER_PAGE}`
+export function buildEventCallerFailureUrl(repository, sinceIso, page = 1, untilIso = null) {
+  const pagePart = page > 1 ? `&page=${page}` : ''
+  const createdRange = untilIso === null ? `${sinceIso}..*` : `${sinceIso}..${untilIso}`
+  return `repos/${repository}/actions/runs?status=startup_failure&created=${createdRange}&per_page=${PER_PAGE}${pagePart}`
 }
 
 /**
- * The `--jq` projection behind `event-caller-failure-count`: one
- * integer line, the count of the window's startup_failure runs whose
- * workflow `name` is in EVENT_CALLER_WATCH_TABLE. The whole window
- * (at the API's page size) is walked client-side by the projection's
- * `map(select(...)) | length`, so per_page must cover the window's
- * startup_failure runs - 26h of this repository's runs stays under
- * one page in every observed window (the 2026-12-04/05 burst, the
- * largest on record, was 74 runs repository-wide in a day); the
- * mode's page-cap refusal (MAX_PAGES, the same walk list-runs uses)
- * guards the degenerate case rather than this constant.
+ * The `--jq` projection for one page of the
+ * `event-caller-failure-count` walk: the same marker-plus-select
+ * split RUNS_JQ established for the burst class, one filter over.
+ * The watch table's workflow NAMES ride the projection
+ * (`.name == "..."` membership) because the projected page no longer
+ * carries `name` client-side and the runs endpoint exposes no
+ * server-side name filter. The page's RAW run count marker
+ * (`# page_runs <n>`, BEFORE the name filter) is what pagination
+ * keys on: during a watched-name incident the page is full of OTHER
+ * workflows' startup_failure runs too, so a name-filtered count
+ * compared against PER_PAGE would read any full mixed page as
+ * partial and stop pagination early - the exact early-stop
+ * truncation hasMorePages exists to forbid.
+ *
+ * Deliberately NO `# window_total` marker (unlike RUNS_JQ): the
+ * response's server-computed total_count is the repository-wide
+ * startup_failure total for the window, ALL workflow names, watched
+ * or not - emitting it as a "window total" would invite reading the
+ * wrong number as the mode's count. The mode's count is the sum of
+ * the projected id lines.
+ *
+ * Output contract, one value per line:
+ *   - the pagination marker `# page_runs <n>` (the page's raw run
+ *     count, before the name filter; pageRunCount reads it);
+ *   - one line per watched-name run: the run id (`(.id | tostring)`).
+ *
+ * @param {string[]} names - the watch table's workflow names, as the
+ *        Actions API serves them
+ * @returns {string} the jq program for `gh api --jq`
  */
-export const EVENT_CALLER_FAILURE_COUNT_JQ = `[.workflow_runs[] | select(.name as $n | $EVENT_CALLER_NAMES | index($n))] | length`
+export function buildEventCallerPageJq(names) {
+  const membership = names.map((name) => `.name == ${JSON.stringify(name)}`).join(' or ')
+  return `(.workflow_runs
+  | (. | length | "# page_runs " + tostring),
+    (map(select(${membership}))
+    | .[] | (.id | tostring)))`
+}
 
 /**
  * The event-caller verdict from a measured run count (the

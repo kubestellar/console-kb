@@ -2376,8 +2376,15 @@ Operational notes:
   `workflow_run` watch list, no `schedule:` trigger) fails the suite
   until it is added.
 - `EVENT_CALLER_WINDOW_HOURS` (default 26) bounds the window
-  server-side in the `created=<since>..*` parameter; a malformed
-  value exits 1 inside the mode before any query.
+  server-side in the `created=<since>..<until>` parameter, BOTH
+  bounds (the upper bound the walk's own clock floored to the
+  second - the console #26048 correction: an open-ended `..*` page
+  serves the repository's newest matching runs, so the founding Aug
+  window re-read by hand counted zero watched names for a window
+  that held 29); a malformed value exits 1 inside the mode before
+  any query, and the walk pages on each page's RAW run count with a
+  fatal page-cap exhaustion (a truncated window must never read as
+  a clean one).
 - The dedup title `Workflow failure: event-triggered workflow
   failing at startup` is this step's stable title - a different
   class from the burst, stuck-queued and unvalidated trackers.
