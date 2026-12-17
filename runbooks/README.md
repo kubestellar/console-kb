@@ -8,7 +8,7 @@ Unlike the community-contributed `fixes/` (which resolve Kubernetes issues), run
 
 - Is idempotent — safe to re-run at any point
 - Includes validation after every critical step
-- Uses `kubectl wait` instead of `sleep`
+- Prefers `kubectl wait` over `sleep` for wait conditions (see the quality bar's note on the legacy exceptions)
 - Provides explicit failure handling and remediation
 - Is compatible with KubeStellar Console's Mission Control agent
 
@@ -66,7 +66,7 @@ _All originally planned runbooks have been delivered. Future additions tracked v
 
 Runbooks must pass the following quality bar before merge:
 
-1. **No `sleep` commands** — use `kubectl wait --for=condition=... --timeout=Xs`
+1. **No new `sleep` commands** — use `kubectl wait --for=condition=... --timeout=Xs`, or a bounded poll loop when no condition applies (see `verify-cnpg-backup.json`'s step-04 validation for the shape). Four runbooks that predate this bar's enforcement still carry bounded `sleep` waits and are the recognized exceptions, not the pattern: `disaster-recovery.json` and `restore-etcd-snapshot.json` (kubelet static-pod reconciliation around etcd stop/restart), `install-kubestellar-controller.json`'s cluster-stability guard (fixed pauses between three API-server probes), and `verify-cnpg-backup.json`'s poll-loop delay. A change that touches one of those steps should replace the wait with `kubectl wait` or a poll loop in the same PR (#4298).
 2. **Every step has `validation`** — a deterministic command that exits 0 on success
 3. **Every step has `failureHandling`** — actionable remediation, not "check the docs"
 4. **All commands are namespace-explicit** — never rely on the default namespace
