@@ -1179,6 +1179,34 @@ describe('startup-failure-patrol.mjs main() — patrol-summary', () => {
     )
   })
 
+  it('exits 1 on a query_error window carrying a filing-arm action (in-process, the spawn suite cannot attribute this leg)', async () => {
+    // A dead query never reaches any burst step, so only the absent
+    // binding unknown (or the documented dead-query word skipped)
+    // describes it - a query_error status riding the issue arm is a
+    // crossed binding. Driven in-process because v8 does not
+    // attribute a spawned child's execution to the file under test
+    // (the #4149 per-file floor this suite exists for): the spawn
+    // suite holds the CLI contract, this arm holds the coverage.
+    const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => undefined)
+    const { main } = await loadModule()
+    main(
+      'patrol-summary',
+      {
+        ...BASE_ENV,
+        PATROL_STATUS: 'query_error',
+        RUN_COUNT: 'unknown',
+        PATROL_ACTION: 'issue',
+      },
+      capturedStdout().stdout,
+    )
+
+    expect(exitSpy).toHaveBeenCalledWith(1)
+    const errText = stderrSpy.mock.calls.map(([chunk]) => String(chunk)).join('')
+    expect(errText).toContain(
+      "PATROL_ACTION 'issue' does not match PATROL_STATUS 'query_error' (expected unknown|skipped)",
+    )
+  })
+
   it('carries a coherent burst/issue record at info level, exit 0', async () => {
     const cap = capturedStdout()
     const { main } = await loadModule()
