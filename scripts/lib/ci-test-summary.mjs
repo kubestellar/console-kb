@@ -371,7 +371,7 @@ export const CLI_ENTRY_FLOORS = {
   'mission-safety-catalog-scan.mjs': 93.2, // measured 95.23 (local; the drift suite + in-process main() suite drive it, the spawn suite adds the CLI contract)
   'mission-safety-scan.mjs': 87.18, // measured 89.18 (local; the #4248 import-direction inversion moved the scanFileForSafetyIssues rule seam down into lib/mission-safety-rules.mjs (measures 100) and gave this CLI a runCli seam — the in-process suite __tests__/mission-safety-scan-runcli.test.mjs now measures the CLI path the spawn suite cannot)
   'quality-scorer.mjs': 97.25, // measured 99.25 (CI + local)
-  'render-ci-step-summary.mjs': 92.73, // measured 94.73 local after issue #4267's unrendered-events suite plus the scan-summary render test (issue #4282 follow-up: the nineteenth registered event's three result arms now render in-process); measured 88.00 before #4267 and 93.42 after it
+  'render-ci-step-summary.mjs': 92.8, // measured 94.80 local after issue #4267's unrendered-events suite plus the scan-summary render test (issue #4282 follow-up: the nineteenth registered event's three result arms now render in-process) and the scheduled-staleness-summary render test (issue #4299, the twentieth registered event); measured 88.00 before #4267 and 93.42 after it
   'scan-summary.mjs': 90.3, // measured 92.30 (local; issue #4282's in-process runCli suite drives every arm but the argv[1] CLI-entry guard line, the same shape lint-summary.mjs's floor records)
   'scan-pr.mjs': 94.72, // measured 96.72 (CI + local; the MALICIOUS_ALLOWLIST suite __tests__/scan-pr-allowlist.test.mjs lifted it from 81.96 — normalizePath/isAllowlisted and the suppression filter sat at FNDA:0 before it, the #3398 spawn-only shape)
   'scanner.mjs': 0, // measured 0.00 (re-export shim; impl in scanner/)
@@ -379,7 +379,7 @@ export const CLI_ENTRY_FLOORS = {
   'startup-failure-patrol.mjs': 96.06, // measured 96.16 (CI + local; the merged-fork-unvalidated-count mode's case block lowered the file's ratio from 99.28, the #4234 unvalidated-action validation arm lowered it again from 98.06, and the #4238 run-wide action guards lowered it from 96.77 - its spawn + in-process suites hold it)
   'test-kb-quality-ci.mjs': 95.61, // measured 97.61 (CI + local)
   'validate-schema.mjs': 94.55, // measured 96.55 (CI + local; the in-process runCli() suite of issue #4244 lifted it from 61.40)
-  'workflow-failure-notify.mjs': 82.25, // measured 84.25 (CI + local; the canary-summary patrol_liveness leg's suite lifted it from 81.13, and the run-wide CANARY_ACTION vocabulary + coherence guards' suite lifted it from 83.33 - the tracker's #4249 fold; the #4256 scheduled-staleness modes' in-process suite __tests__/workflow-failure-notify-scheduled-staleness-main.test.mjs holds the new case block - the spawn suite alone left it un-instrumented, the #3398 class)
+  'workflow-failure-notify.mjs': 87.86, // measured 89.86 (local; the #4299 magnitude legs and the scheduled-staleness-summary mode's in-process suite __tests__/workflow-failure-notify-scheduled-staleness-summary-main.test.mjs lifted it from 84.25 - the new case block and the two cross-check arms are held in-process, the #3398 class the earlier suites closed; the canary-summary patrol_liveness leg's suite had lifted it from 81.13, and the run-wide CANARY_ACTION vocabulary + coherence guards' suite from 83.33 - the tracker's #4249 fold; the #4256 scheduled-staleness modes' in-process suite __tests__/workflow-failure-notify-scheduled-staleness-main.test.mjs holds its case block)
 };
 
 /**

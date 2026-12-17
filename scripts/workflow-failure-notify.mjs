@@ -18,6 +18,9 @@
  *   node scripts/workflow-failure-notify.mjs patrol-canary-run-count
  *   node scripts/workflow-failure-notify.mjs patrol-canary-body
  *   node scripts/workflow-failure-notify.mjs select-tracker
+ *   node scripts/workflow-failure-notify.mjs scheduled-staleness
+ *   node scripts/workflow-failure-notify.mjs scheduled-staleness-body
+ *   node scripts/workflow-failure-notify.mjs scheduled-staleness-summary
  *   node scripts/workflow-failure-notify.mjs canary-summary
  *
  * select-tracker prints the number of the open issue whose title
@@ -129,8 +132,41 @@
  *                     state (the alarm it filed), not a canary-record
  *                     error, so the leg carries no exit-1 arm of its
  *                     own.
+ *   PATROL_RUN_COUNT - the patrol-liveness step's published run_count
+ *                     output (issue #4299: the magnitude half of the
+ *                     second detector window - the step already writes
+ *                     it to $GITHUB_OUTPUT, and the record step binds
+ *                     only its outcome). Optional; an unbound leg
+ *                     defaults to the literal "unknown", never a
+ *                     number. A bound value must be a non-negative
+ *                     integer (the shape the step's -gt 0 guard
+ *                     publishes), and a count bound while its status
+ *                     leg still reads the absent-measurement
+ *                     "unknown" is a broken binding that exits 1
+ *                     before any emission. The status leg is a STEP
+ *                     OUTCOME, not a count classification, so a
+ *                     "failure" outcome (that step's detected state)
+ *                     does not require a positive count: the wired
+ *                     binding reads steps.patrol-liveness.outcome,
+ *                     which a filing-arm failure or a dead later
+ *                     query can set while the step's own count write
+ *                     never landed - the pair check is polarity-only
+ *                     (measured-status/measured-count), the shape the
+ *                     patrol_liveness leg itself carries.
+ *   LATE_COUNT      - the scheduled-staleness step's published
+ *                     late_count output (the same magnitude half for
+ *                     the third detector window, issue #4299: how
+ *                     many of the watched scheduled workflows were
+ *                     overdue). Optional with the same "unknown"
+ *                     default and the same polarity-only cross-check
+ *                     against SCHEDULED_STALENESS: unknown status +
+ *                     numeric count is a broken binding; a bound
+ *                     count must be a non-negative integer (its
+ *                     -eq 0 guard publishes exactly 0 on the clean
+ *                     arm).
  * canary-summary prints one `alert-canary-summary` JSON line on stdout
- * (`{event, level, status, run_count, patrol_liveness, window_hours,
+ * (`{event, level, status, run_count, patrol_liveness,
+ * scheduled_staleness, patrol_run_count, late_count, window_hours,
  * action}` via the shared logger's summary()) plus the
  * $GITHUB_STEP_SUMMARY table when that variable is set - the
  * every-scheduled-detector-emits-one convention
@@ -215,6 +251,8 @@ import {
 } from './lib/tracker-select.mjs'
 import {
   SCHEDULED_WATCH_TABLE,
+  SCHEDULED_STALENESS_ROWS,
+  buildScheduledStalenessSummaryRecord,
   isStalenessStatus,
   renderScheduledStalenessBody,
 } from './lib/scheduled-set-staleness.mjs'
@@ -695,6 +733,107 @@ export function main(mode, env = process.env) {
       )
       return 0
     }
+    case 'scheduled-staleness-summary': {
+      // The staleness window's own outcome record (issue #4299, the
+      // emitter SCHEDULED_STALENESS_ROWS has described since #4256
+      // with no mode producing it): the canary record's
+      // scheduled_staleness leg carries the step's verdict only, and
+      // the step's published late_count - the magnitude that says
+      // how many of the watched set are overdue - died in the step
+      // log. Runnable by hand today; the workflow half (an
+      // if: always() step in alert-canary.yml reading the
+      // scheduled-staleness step's outputs) needs a workflows-capable
+      // lane and is specced in the runbook's spec 12 update.
+      //
+      // Env contract:
+      //   STALENESS_STATUS - required: "pass" (the step's measured
+      //                      clean arm, late_count=0), "late" (the
+      //                      DETECTED state, a positive late_count -
+      //                      the alarm branch belongs to the step
+      //                      that filed it), or "query_error" (the
+      //                      count mode exited 1 before publishing).
+      //   LATE_COUNT       - the count mode's late_count value, or
+      //                      the literal "unknown" after a failed
+      //                      query; cross-checked against
+      //                      STALENESS_STATUS the way the patrol's
+      //                      STUCK_STATUS/STUCK_RUN_COUNT pair is.
+      //   WATCHED          - optional: the watched-set size for the
+      //                      record's watched leg (default: the
+      //                      lib-pinned watch table's own length, so
+      //                      a by-hand run cannot paste a stale
+      //                      count).
+      const repository = requireEnv('REPOSITORY', env)
+      const stalenessStatus = requireEnv('STALENESS_STATUS', env)
+      if (!isStalenessStatus(stalenessStatus)) {
+        process.stderr.write(
+          `workflow-failure-notify.mjs: scheduled-staleness-summary: STALENESS_STATUS '${stalenessStatus}' is not in the staleness vocabulary (pass|late|query_error)\n`,
+        )
+        process.exit(1)
+      }
+      const lateCountLeg =
+        env.LATE_COUNT === undefined || env.LATE_COUNT === '' ? 'unknown' : env.LATE_COUNT
+      // The same broken-binding cross-check the patrol's stuck legs
+      // carry: only the fallback pair query_error/unknown reads as an
+      // absent measurement, and each verdict requires the count
+      // shape its step publishes (pass pairs with 0, late with a
+      // positive integer). The record is emitted first on every path
+      // past these guards so a refusal stays grep-able.
+      if (stalenessStatus === 'query_error') {
+        if (lateCountLeg !== 'unknown') {
+          process.stderr.write(
+            `workflow-failure-notify.mjs: scheduled-staleness-summary: LATE_COUNT '${lateCountLeg}' does not match STALENESS_STATUS 'query_error' (expected unknown)\n`,
+          )
+          process.exit(1)
+        }
+      } else if (!/^\d+$/.test(lateCountLeg)) {
+        process.stderr.write(
+          `workflow-failure-notify.mjs: scheduled-staleness-summary: LATE_COUNT '${lateCountLeg}' does not match STALENESS_STATUS '${stalenessStatus}' (expected ${stalenessStatus === 'pass' ? '0' : 'a positive integer'})\n`,
+        )
+        process.exit(1)
+      } else if ((stalenessStatus === 'pass') !== (lateCountLeg === '0')) {
+        process.stderr.write(
+          `workflow-failure-notify.mjs: scheduled-staleness-summary: LATE_COUNT '${lateCountLeg}' does not match STALENESS_STATUS '${stalenessStatus}' (expected ${stalenessStatus === 'pass' ? '0' : 'a positive integer'})\n`,
+        )
+        process.exit(1)
+      }
+      let watchedLeg = SCHEDULED_WATCH_TABLE.length
+      if (env.WATCHED !== undefined && env.WATCHED !== '') {
+        if (!/^\d+$/.test(env.WATCHED)) {
+          process.stderr.write(
+            `workflow-failure-notify.mjs: scheduled-staleness-summary: WATCHED '${env.WATCHED}' is not a non-negative integer\n`,
+          )
+          process.exit(1)
+        }
+        watchedLeg = Number(env.WATCHED)
+      }
+      const record = buildScheduledStalenessSummaryRecord({
+        status: stalenessStatus,
+        lateCount: lateCountLeg,
+        watched: watchedLeg,
+      })
+      // The event name stays a literal so the registry-drift scanner
+      // (render-ci-step-summary-registry-drift.test.mjs) keeps
+      // finding this emission site (the check-exec-sites-ledger
+      // convention for summary() calls).
+      log.summary('scheduled-staleness-summary', {
+        level: record.level,
+        status: record.status,
+        late_count: record.late_count,
+        watched: record.watched,
+      })
+      appendStepSummaryTable(
+        'Scheduled-Set Staleness',
+        SCHEDULED_STALENESS_ROWS.map(([key, label]) => [label, record[key]]),
+        { env, appendFile: appendFileSync },
+      )
+      // Emit-before-exit (the patrol-summary contract): "late" is the
+      // DETECTED state and stays exit 0 here - the alarm exit belongs
+      // to the count step that filed - while "query_error" exits 1
+      // after the emission so an if: always() record step re-reddens
+      // the run instead of washing a dead query green.
+      if (record.status === 'query_error') process.exit(1)
+      return 0
+    }
     case 'canary-summary': {
       // The canary run's outcome record (the patrol-summary shape
       // applied one workflow short): the canary is the alerting
@@ -735,6 +874,63 @@ export function main(mode, env = process.env) {
       if (!isPatrolLivenessValue(scheduledStaleness)) {
         process.stderr.write(
           `workflow-failure-notify.mjs: canary-summary: SCHEDULED_STALENESS '${scheduledStaleness}' is not in the step-outcome vocabulary (success|failure|skipped|cancelled) or 'unknown'\n`,
+        )
+        process.exit(1)
+      }
+      // The second window's magnitude leg (issue #4299): the
+      // patrol-liveness step publishes run_count to $GITHUB_OUTPUT,
+      // and the record step binds only its outcome - so the count
+      // dies in the step log and a detected-then-cleared window is
+      // indistinguishable from a still-firing one. The leg is
+      // optional with the absent-measurement default (the literal
+      // "unknown", never a number). A bound value must be a
+      // non-negative integer - the shape the step's -gt 0 guard
+      // publishes - and a count bound while its status leg still
+      // reads the absent-measurement "unknown" is a broken binding
+      // that exits 1 before any emission (a partial record reads as
+      // a run that happened). The cross-check is deliberately
+      // polarity-only, not count-classifying: PATROL_LIVENESS is a
+      // STEP OUTCOME (the wired binding reads
+      // steps.patrol-liveness.outcome), which a filing-arm failure
+      // sets while the step's count write never landed (a dead
+      // select-tracker query exits before the -gt 0 arm, a `gh issue
+      // comment` failure exits after it), so requiring a positive
+      // count under "failure" would refuse the wired run's own
+      // record - the exact refusal shape the #4263 coherence
+      // landing had to widen past.
+      const patrolRunCount = env.PATROL_RUN_COUNT === undefined || env.PATROL_RUN_COUNT === '' ? 'unknown' : env.PATROL_RUN_COUNT
+      if (patrolRunCount !== 'unknown' && !/^\d+$/.test(patrolRunCount)) {
+        process.stderr.write(
+          `workflow-failure-notify.mjs: canary-summary: PATROL_RUN_COUNT '${patrolRunCount}' is neither the literal unknown nor a non-negative integer\n`,
+        )
+        process.exit(1)
+      }
+      if (patrolLiveness === 'unknown' && patrolRunCount !== 'unknown') {
+        process.stderr.write(
+          `workflow-failure-notify.mjs: canary-summary: PATROL_RUN_COUNT '${patrolRunCount}' does not match PATROL_LIVENESS 'unknown' (expected unknown)\n`,
+        )
+        process.exit(1)
+      }
+      // The third window's magnitude leg (the same #4299 shape, one
+      // window later): the scheduled-staleness step publishes
+      // late_count to $GITHUB_OUTPUT, and the same polarity-only
+      // cross-check applies against SCHEDULED_STALENESS - a bound
+      // count must be a non-negative integer (its -eq 0 guard
+      // publishes exactly 0 on the clean arm), and unknown status +
+      // numeric count is the broken-binding pair. The step's
+      // outcome leg is likewise a step outcome, not a count
+      // classification, so no positive-count requirement rides the
+      // "failure" outcome either.
+      const lateCount = env.LATE_COUNT === undefined || env.LATE_COUNT === '' ? 'unknown' : env.LATE_COUNT
+      if (lateCount !== 'unknown' && !/^\d+$/.test(lateCount)) {
+        process.stderr.write(
+          `workflow-failure-notify.mjs: canary-summary: LATE_COUNT '${lateCount}' is neither the literal unknown nor a non-negative integer\n`,
+        )
+        process.exit(1)
+      }
+      if (scheduledStaleness === 'unknown' && lateCount !== 'unknown') {
+        process.stderr.write(
+          `workflow-failure-notify.mjs: canary-summary: LATE_COUNT '${lateCount}' does not match SCHEDULED_STALENESS 'unknown' (expected unknown)\n`,
         )
         process.exit(1)
       }
@@ -789,6 +985,8 @@ export function main(mode, env = process.env) {
         action: canaryAction,
         patrolLiveness,
         scheduledStaleness,
+        patrolRunCount,
+        lateCount,
       })
       // The event name stays a literal so the registry-drift scanner
       // (render-ci-step-summary-registry-drift.test.mjs) keeps
@@ -800,6 +998,8 @@ export function main(mode, env = process.env) {
         run_count: record.run_count,
         patrol_liveness: record.patrol_liveness,
         scheduled_staleness: record.scheduled_staleness,
+        patrol_run_count: record.patrol_run_count,
+        late_count: record.late_count,
         window_hours: record.window_hours,
         action: record.action,
       })
@@ -823,7 +1023,7 @@ export function main(mode, env = process.env) {
     }
     default:
       process.stderr.write(
-        `workflow-failure-notify.mjs: unknown mode '${mode}' (expected comment-body|issue-body|failed-jobs|canary-run-count|canary-body|alert-canary-failure-count|alert-canary-failure-body|patrol-canary-run-count|patrol-canary-body|select-tracker|scheduled-staleness|scheduled-staleness-body|canary-summary)\n`,
+        `workflow-failure-notify.mjs: unknown mode '${mode}' (expected comment-body|issue-body|failed-jobs|canary-run-count|canary-body|alert-canary-failure-count|alert-canary-failure-body|patrol-canary-run-count|patrol-canary-body|select-tracker|scheduled-staleness|scheduled-staleness-body|scheduled-staleness-summary|canary-summary)\n`,
       )
       process.exit(1)
   }

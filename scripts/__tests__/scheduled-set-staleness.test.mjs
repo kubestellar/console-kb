@@ -9,6 +9,7 @@ import {
   EXEMPT_WORKFLOW_FILE,
   isStalenessStatus,
   renderScheduledStalenessBody,
+  buildScheduledStalenessSummaryRecord,
   SCHEDULED_STALENESS_ROWS,
 } from '../lib/scheduled-set-staleness.mjs'
 
@@ -110,6 +111,45 @@ describe('scheduled-set-staleness lib', () => {
 
   it('the summary rows name the three record legs', () => {
     expect(SCHEDULED_STALENESS_ROWS.map(([k]) => k)).toEqual(['watched', 'late_count', 'status'])
+  })
+
+  it('buildScheduledStalenessSummaryRecord names every row key, in row order (no silent table hole)', () => {
+    // The record builder is the emitter the rows described since
+    // #4256 landed them with no mode producing the record (the
+    // citation-rot class issue #4299 filed): every row key must have
+    // a record key behind it, in the same order, so the table the
+    // CLI appends in-process and the table render-ci-step-summary
+    // posts from a tee'd log cannot drift apart.
+    const record = buildScheduledStalenessSummaryRecord({
+      status: 'pass',
+      lateCount: '0',
+    })
+    expect(Object.keys(record).filter((k) => k !== 'level')).toEqual(
+      SCHEDULED_STALENESS_ROWS.map(([k]) => k),
+    )
+  })
+
+  it('buildScheduledStalenessSummaryRecord keeps the count textual and the detected state at info level', () => {
+    // late is the DETECTED state (the alarm branch belongs to the
+    // caller's step), so it maps to info - never a record failure;
+    // late_count keeps its caller-given form through String(...) so
+    // the literal "unknown" after a dead query can never parse as a
+    // clean zero.
+    const detected = buildScheduledStalenessSummaryRecord({
+      status: 'late',
+      lateCount: '3',
+    })
+    expect(detected.level).toBe('info')
+    expect(detected.late_count).toBe('3')
+    expect(typeof detected.late_count).toBe('string')
+
+    const dead = buildScheduledStalenessSummaryRecord({
+      status: 'query_error',
+      lateCount: 'unknown',
+    })
+    expect(dead.level).toBe('error')
+    expect(dead.late_count).toBe('unknown')
+    expect(typeof dead.late_count).toBe('string')
   })
 })
 

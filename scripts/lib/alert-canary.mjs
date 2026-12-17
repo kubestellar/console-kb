@@ -529,6 +529,20 @@ export function isCanaryActionValue(value) {
  *        outcome set), or the literal "unknown" when the step did not
  *        run; defaults to "unknown" - the same absent-measurement
  *        polarity patrol_liveness carries
+ * @param {string} [options.patrolRunCount] - the patrol-liveness
+ *        step's published count (issue #4299's magnitude half: the
+ *        patrol window's `run_count` output, the number the step
+ *        already writes to `$GITHUB_OUTPUT`), or the literal
+ *        "unknown" when the step did not run, its query died before
+ *        the write, or the caller bound nothing; defaults to
+ *        "unknown" - the same absent-measurement polarity
+ *        `patrol_liveness` carries, so a verdict without its
+ *        magnitude reads as unmeasured rather than as a clean zero
+ * @param {string} [options.lateCount] - the scheduled-staleness
+ *        step's published count (the number of overdue workflows the
+ *        third window measured, its `late_count` output), or the
+ *        literal "unknown" on the same three absent paths; defaults
+ *        to "unknown" - the same polarity
  * @returns {Record<string, string|number>} the bounded record
  */
 export function buildCanarySummaryRecord({
@@ -538,6 +552,8 @@ export function buildCanarySummaryRecord({
   action = 'unknown',
   patrolLiveness = 'unknown',
   scheduledStaleness = 'unknown',
+  patrolRunCount = 'unknown',
+  lateCount = 'unknown',
 } = {}) {
   return {
     level: status === 'query_error' ? 'error' : 'info',
@@ -545,6 +561,8 @@ export function buildCanarySummaryRecord({
     run_count: String(runCount),
     patrol_liveness: String(patrolLiveness),
     scheduled_staleness: String(scheduledStaleness),
+    late_count: String(lateCount),
+    patrol_run_count: String(patrolRunCount),
     window_hours: windowHours,
     action,
   }
@@ -564,6 +582,8 @@ export const CANARY_SUMMARY_ROWS = [
   ['run_count', 'Runs in window'],
   ['patrol_liveness', 'Patrol liveness'],
   ['scheduled_staleness', 'Scheduled-set staleness'],
+  ['late_count', 'Overdue workflows'],
+  ['patrol_run_count', 'Patrol runs in window'],
   ['window_hours', 'Window (h)'],
   ['action', 'Action'],
 ]

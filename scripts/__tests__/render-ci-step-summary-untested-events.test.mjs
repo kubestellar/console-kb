@@ -10,6 +10,10 @@
  * or hole-filled table to the job summary.
  *
  * Six of the eighteen registered events reached no renderSummary()
+ * (the count this header opened with; the twentieth registered
+ * event, scheduled-staleness-summary, landed WITH its render test in
+ * the same change - issue #4299 - so it never joins the backlog
+ * table below)
  * assertion anywhere in the tree before this suite (the file sat at
  * 88.00% statements / 63.35% branches, the lowest branch coverage
  * measured in scripts/):
@@ -245,6 +249,52 @@ describe('render-ci-step-summary.mjs renderSummary - previously unrendered event
       action: 'skipped',
     })
     expect(renderSummary(queryError)).toContain('| Runs in window | unknown |')
+    expect(renderSummary(queryError)).toContain('| Result | ❌ query_error |')
+    expect(renderSummary(queryError)).not.toContain('| Result | ✅ pass |')
+  })
+
+  it('renders the scheduled-staleness-summary polarity: pass, late, and query_error (issue #4299)', () => {
+    // Shape workflow-failure-notify.mjs's scheduled-staleness-summary
+    // mode emits via buildScheduledStalenessSummaryRecord(): the
+    // watched set size, the late count (textual - the literal
+    // "unknown" after a dead query), and the window's verdict.
+    const pass = JSON.stringify({
+      event: 'scheduled-staleness-summary',
+      level: 'info',
+      watched: 11,
+      late_count: '0',
+      status: 'pass',
+    })
+    expect(renderSummary(pass)).toContain('| Scheduled workflows watched | 11 |')
+    expect(renderSummary(pass)).toContain('| Overdue workflows | 0 |')
+    expect(renderSummary(pass)).toContain('| Staleness verdict | pass |')
+    expect(renderSummary(pass)).toContain('| Result | ✅ pass |')
+
+    // `late` is the staleness window DETECTING its class - a watched
+    // scheduled workflow overdue beyond its period plus grace, the
+    // alarm condition the canary's staleness step files on.
+    const late = JSON.stringify({
+      event: 'scheduled-staleness-summary',
+      level: 'info',
+      watched: 11,
+      late_count: '3',
+      status: 'late',
+    })
+    expect(renderSummary(late)).toContain('| Overdue workflows | 3 |')
+    expect(renderSummary(late)).toContain('| Result | 🚨 late |')
+    expect(renderSummary(late)).not.toContain('| Result | ✅ pass |')
+
+    // `query_error` is the count query failing; late_count is the
+    // literal "unknown" there, never zero, and the record must never
+    // read as a healthy pass window (the false-all-clear class).
+    const queryError = JSON.stringify({
+      event: 'scheduled-staleness-summary',
+      level: 'error',
+      watched: 11,
+      late_count: 'unknown',
+      status: 'query_error',
+    })
+    expect(renderSummary(queryError)).toContain('| Overdue workflows | unknown |')
     expect(renderSummary(queryError)).toContain('| Result | ❌ query_error |')
     expect(renderSummary(queryError)).not.toContain('| Result | ✅ pass |')
   })

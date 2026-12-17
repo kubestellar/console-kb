@@ -414,6 +414,183 @@ describe('workflow-failure-notify.mjs main() — canary-summary', () => {
       level: 'info',
     })
   })
+
+  it('carries the patrol window\'s published count into the record (issue #4299\'s magnitude half)', async () => {
+    // The patrol-liveness step writes run_count to $GITHUB_OUTPUT
+    // beside its outcome; before the patrol_run_count leg existed
+    // the count died in the step log and a detected-then-cleared
+    // window was indistinguishable from a still-firing one in the
+    // one grep-able line. A success status pairs with any
+    // non-negative integer count (the step publishes its count
+    // before its -gt 0 guard on every measured path).
+    const { main } = await loadModule()
+    const result = main('canary-summary', {
+      ...SUMMARY_ENV,
+      PATROL_LIVENESS: 'success',
+      PATROL_RUN_COUNT: '2',
+    })
+    expect(result).toBe(0)
+    const record = JSON.parse(recordLine(writeSpy))
+    expect(record.patrol_run_count).toBe('2')
+  })
+
+  it('carries the scheduled-set window\'s published late_count into the record', async () => {
+    // The third window's magnitude: the scheduled-staleness step
+    // writes late_count to $GITHUB_OUTPUT, and its detected state
+    // (SCHEDULED_STALENESS failure) requires a positive integer -
+    // the shape its -eq 0 guard publishes on the alarm arm.
+    const { main } = await loadModule()
+    const result = main('canary-summary', {
+      ...SUMMARY_ENV,
+      SCHEDULED_STALENESS: 'failure',
+      LATE_COUNT: '3',
+    })
+    expect(result).toBe(0)
+    const record = JSON.parse(recordLine(writeSpy))
+    expect(record.late_count).toBe('3')
+  })
+
+  it('defaults both unbound magnitude legs to the literal unknown, never a number', async () => {
+    // The absent-measurement polarity: until the workflow half binds
+    // the counts, every record carries the honest "unknown" - an
+    // unbound magnitude is unmeasured, not a measured zero.
+    const { main } = await loadModule()
+    const result = main('canary-summary', { ...SUMMARY_ENV })
+    expect(result).toBe(0)
+    const record = JSON.parse(recordLine(writeSpy))
+    expect(record.patrol_run_count).toBe('unknown')
+    expect(record.late_count).toBe('unknown')
+  })
+
+  it('fails fast on a numeric PATROL_RUN_COUNT riding an unknown status leg, nothing emitted', async () => {
+    // The broken-binding cross-check (the patrol's STUCK_STATUS/
+    // STUCK_RUN_COUNT shape): only the fallback pair unknown/unknown
+    // reads as an absent measurement, so an unknown status riding a
+    // numeric count is a mixed verdict a log pipeline could misread
+    // as a measured count.
+    const { main } = await loadModule()
+    exitSpy.mockImplementation((code) => {
+      throw new Error(`__PROCESS_EXIT_${code}__`)
+    })
+    expect(() =>
+      main('canary-summary', { ...SUMMARY_ENV, PATROL_RUN_COUNT: '2' }),
+    ).toThrow('__PROCESS_EXIT_1__')
+    expect(stderrSpy).toHaveBeenCalledWith(
+      expect.stringContaining("PATROL_RUN_COUNT '2' does not match PATROL_LIVENESS 'unknown'"),
+    )
+    expect(recordLine(writeSpy)).toBeUndefined()
+  })
+
+  it('accepts a detected patrol status with an unbound count: the outcome leg is a step outcome, not a count classification', async () => {
+    // The wired PATROL_LIVENESS binding reads the step's OUTCOME, so
+    // a filing-arm failure can set "failure" while the step's count
+    // write never landed (a dead select-tracker query exits before
+    // the -gt 0 arm, a `gh issue comment` failure exits after it).
+    // Requiring a positive count under "failure" would refuse the
+    // wired run's own record - the exact refusal shape the #4263
+    // coherence landing had to widen past - so the cross-check is
+    // polarity-only and this pair emits at info level, exit 0.
+    const { main } = await loadModule()
+    const result = main('canary-summary', {
+      ...SUMMARY_ENV,
+      PATROL_LIVENESS: 'failure',
+    })
+    expect(result).toBe(0)
+    expect(exitSpy).not.toHaveBeenCalled()
+    const record = JSON.parse(recordLine(writeSpy))
+    expect(record.patrol_liveness).toBe('failure')
+    expect(record.patrol_run_count).toBe('unknown')
+  })
+
+  it('fails fast on a fractional PATROL_RUN_COUNT under any measured status', async () => {
+    // The digit-only shape is what the step's -gt 0 guard publishes;
+    // a fractional value is a broken capture, not a measurement the
+    // window made, whatever the status leg says.
+    const { main } = await loadModule()
+    exitSpy.mockImplementation((code) => {
+      throw new Error(`__PROCESS_EXIT_${code}__`)
+    })
+    expect(() =>
+      main('canary-summary', {
+        ...SUMMARY_ENV,
+        PATROL_LIVENESS: 'failure',
+        PATROL_RUN_COUNT: '1.5',
+      }),
+    ).toThrow('__PROCESS_EXIT_1__')
+    expect(stderrSpy).toHaveBeenCalledWith(
+      expect.stringContaining("PATROL_RUN_COUNT '1.5' is neither the literal unknown nor a non-negative integer"),
+    )
+  })
+
+  it('fails fast on a numeric LATE_COUNT riding an unknown status leg, nothing emitted', async () => {
+    // The third window's twin of the same broken-binding check.
+    const { main } = await loadModule()
+    exitSpy.mockImplementation((code) => {
+      throw new Error(`__PROCESS_EXIT_${code}__`)
+    })
+    expect(() =>
+      main('canary-summary', { ...SUMMARY_ENV, LATE_COUNT: '3' }),
+    ).toThrow('__PROCESS_EXIT_1__')
+    expect(stderrSpy).toHaveBeenCalledWith(
+      expect.stringContaining("LATE_COUNT '3' does not match SCHEDULED_STALENESS 'unknown'"),
+    )
+    expect(recordLine(writeSpy)).toBeUndefined()
+  })
+
+  it('accepts a detected staleness status with a zero count: the outcome leg is a step outcome', async () => {
+    // The wired SCHEDULED_STALENESS binding reads the step's OUTCOME
+    // too, and that step's dead-query arm exits 1 BEFORE publishing
+    // late_count - so a "failure" outcome with no count write is a
+    // wired-run shape, while a "failure" outcome with the count the
+    // alarm arm published (a non-negative integer, 0 included from a
+    // torn write) still emits. The cross-check is polarity-only.
+    const { main } = await loadModule()
+    const result = main('canary-summary', {
+      ...SUMMARY_ENV,
+      SCHEDULED_STALENESS: 'failure',
+      LATE_COUNT: '0',
+    })
+    expect(result).toBe(0)
+    const record = JSON.parse(recordLine(writeSpy))
+    expect(record.scheduled_staleness).toBe('failure')
+    expect(record.late_count).toBe('0')
+  })
+
+  it('fails fast on a fractional LATE_COUNT under any measured status', async () => {
+    const { main } = await loadModule()
+    exitSpy.mockImplementation((code) => {
+      throw new Error(`__PROCESS_EXIT_${code}__`)
+    })
+    expect(() =>
+      main('canary-summary', {
+        ...SUMMARY_ENV,
+        SCHEDULED_STALENESS: 'failure',
+        LATE_COUNT: '2.5',
+      }),
+    ).toThrow('__PROCESS_EXIT_1__')
+    expect(stderrSpy).toHaveBeenCalledWith(
+      expect.stringContaining("LATE_COUNT '2.5' is neither the literal unknown nor a non-negative integer"),
+    )
+  })
+
+  it('accepts the pass-arm zero the staleness step publishes on a measured clean window', async () => {
+    // A "success" status pairs with late_count=0 (the step's -eq 0
+    // clean arm publishes exactly that), and with any non-negative
+    // integer on the patrol leg (its count publishes before the -gt
+    // 0 guard whatever the window measured).
+    const { main } = await loadModule()
+    const result = main('canary-summary', {
+      ...SUMMARY_ENV,
+      SCHEDULED_STALENESS: 'success',
+      LATE_COUNT: '0',
+      PATROL_LIVENESS: 'success',
+      PATROL_RUN_COUNT: '1',
+    })
+    expect(result).toBe(0)
+    const record = JSON.parse(recordLine(writeSpy))
+    expect(record.late_count).toBe('0')
+    expect(record.patrol_run_count).toBe('1')
+  })
 })
 
 describe('workflow-failure-notify.mjs unknown-mode list — canary-summary', () => {
