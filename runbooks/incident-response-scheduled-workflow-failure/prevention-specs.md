@@ -1482,6 +1482,85 @@ REPOSITORY=kubestellar/console-kb CANARY_STATUS=pass RUN_COUNT=100 \
   node scripts/workflow-failure-notify.mjs canary-summary
 ```
 
+The step-update for the magnitude half (issue #4299's workflow half,
+the body the "step-update below" sentence above promises; held by
+`scripts/__tests__/spec12-step-update-drift.test.mjs` in both
+directions, the mission-freshness-audit spec 6 suite's shape): a
+workflows-capable lane replaces the record step's env block with the
+one below - the same step, two new bindings - and appends the
+summary step after it. Applied to `.github/workflows/alert-canary.yml`
+verbatim, replacing the landed step's env block in place (the step
+keeps its name, its `if: always()` and its run line; only the two
+bindings are new):
+
+```yaml
+      - name: Write canary outcome record
+        if: always()
+        env:
+          REPOSITORY: ${{ github.repository }}
+          CANARY_STATUS: ${{ steps.alert-liveness.outcome == 'success' && 'pass' || (steps.alert-liveness.outputs.run_count == '0' && 'stale' || 'query_error') }}
+          RUN_COUNT: ${{ steps.alert-liveness.outputs.run_count || 'unknown' }}
+          PATROL_LIVENESS: ${{ steps.patrol-liveness.outcome || 'unknown' }}
+          PATROL_RUN_COUNT: ${{ steps.patrol-liveness.outputs.run_count || 'unknown' }}
+          SCHEDULED_STALENESS: ${{ steps.scheduled-staleness.outcome || 'unknown' }}
+          LATE_COUNT: ${{ steps.scheduled-staleness.outputs.late_count || 'unknown' }}
+          CANARY_ACTION: ${{ steps.scheduled-staleness.outputs.canary_action || steps.patrol-liveness.outputs.canary_action || steps.alert-liveness.outputs.canary_action || 'unknown' }}
+        run: node scripts/workflow-failure-notify.mjs canary-summary
+
+      - name: Write scheduled-staleness outcome record
+        # The third window's own record (issue #4299's second half):
+        # the canary record above carries the staleness window's
+        # verdict and count as two legs; this step emits the window's
+        # own watched/late_count/status record - the rows
+        # SCHEDULED_STALENESS_ROWS has described since #4256 - so the
+        # watched-set size (the number of scheduled workflows the
+        # cadence check actually measures) rides the run too. The
+        # mode exits 0 on pass and late (late is the DETECTED state;
+        # the alarm belongs to the count step that filed) and 1 on
+        # query_error AFTER emitting, so an always() step re-reddens
+        # a dead query instead of washing it green. STALENESS_STATUS
+        # keys on the step's PUBLISHED COUNT, not its outcome: the
+        # detected arm exits 1 (a red step) with late_count=<N> set,
+        # so an outcome-keyed derivation would read that run as
+        # query_error and the mode's own cross-check (query_error
+        # requires the literal unknown) would refuse the record of
+        # the run that detected the class - the #4263 refusal shape,
+        # one window over. The count is the measurement; the outcome
+        # carries only whether the query lived.
+        if: always()
+        env:
+          REPOSITORY: ${{ github.repository }}
+          STALENESS_STATUS: ${{ steps.scheduled-staleness.outputs.late_count == '0' && 'pass' || (steps.scheduled-staleness.outputs.late_count && 'late' || 'query_error') }}
+          LATE_COUNT: ${{ steps.scheduled-staleness.outputs.late_count || 'unknown' }}
+        run: node scripts/workflow-failure-notify.mjs scheduled-staleness-summary
+```
+
+(Applier notes: the `PATROL_RUN_COUNT` binding reads the
+patrol-liveness step's published `run_count` output, the same output
+`RUN_COUNT` reads from the alert step - the two steps write the same
+key to their own outputs, so the bindings differ only in the step id
+they read. Both new bindings carry `|| 'unknown'`, the
+absent-measurement polarity every leg of this record takes: a
+skipped or dead step leaves its output unset, and an unset output
+must read `unknown`, never a fake zero - the mode's cross-check
+exits 1 on a numeric count under an `unknown` status leg, so a
+half-bound step fails loudly rather than emitting a partial record.
+The `LATE_COUNT` env name is used by BOTH steps deliberately: the
+canary record reads it as the third window's magnitude leg, and the
+staleness summary reads it as its own `late_count` - both bind the
+same published output, so the two records can never disagree about
+the count. `WATCHED` is left unbound in the summary step on purpose:
+the mode defaults it to the lib-pinned watch table's own length, so
+a by-hand run cannot paste a stale count. Until this update lands,
+every canary record reads `patrol_run_count` and `late_count` as the
+literal `unknown`, which is the correct absent-measurement reading.
+The by-hand form for the new mode:
+
+```sh
+REPOSITORY=kubestellar/console-kb STALENESS_STATUS=pass LATE_COUNT=0 \
+  node scripts/workflow-failure-notify.mjs scheduled-staleness-summary
+```
+
 ### Spec 13: `startup-failure-patrol.yml` stuck-queued step (the run-that-never-starts class)
 
 **Landed 2026-12-11** (the workflow-file half of #4181's script half,
@@ -1922,7 +2001,18 @@ LINT_JOB_STATUS=success REPOSITORY=kubestellar/console-kb node scripts/lint-summ
 
 ### Spec 16: `alert-canary.yml` alert-health step (the alert's own job-level failure mode, from #4268)
 
-Not yet landed. The tested script half exists on `master`:
+Not yet landed. The YAML block below is the CORRECTED form (the
+`#4269`/`#4287` three-writer wiring postdates this spec's first
+draft): the original draft wrote `CANARY_ACTION` to `$GITHUB_ENV`
+after the `gh` calls, a shape the landed canary no longer carries
+anywhere - after #4269 every action write in `alert-canary.yml` is a
+`canary_action=` output written AHEAD of the `gh` call it precedes,
+so a `gh` failure under `set -e` cannot lose the write while the
+filing may have landed server-side, and the record step's
+fall-through chain reads step outputs, never job env. The block
+carries that shape; the operational notes name the fourth-writer
+PREPEND rule the landing PR must follow for the chain. The tested
+script half exists on `master`:
 `scripts/workflow-failure-notify.mjs`'s `alert-canary-failure-count`
 and `alert-canary-failure-body` modes, with the pure helpers
 (`healthJq`, `buildHealthArgv`, `alertHealthStatus`,
@@ -1985,6 +2075,7 @@ dedup + alarm shape that step and the patrol-liveness step carry):
           echo "failure_count=$FAILURE_COUNT" >> "$GITHUB_OUTPUT"
           echo "total=$TOTAL_RUNS" >> "$GITHUB_OUTPUT"
           if [ "$FAILURE_COUNT" -eq 0 ]; then
+            echo "canary_action=none" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
@@ -2005,15 +2096,15 @@ dedup + alarm shape that step and the patrol-liveness step carry):
           EXISTING=$(node scripts/workflow-failure-notify.mjs select-tracker)
           BODY=$(node scripts/workflow-failure-notify.mjs alert-canary-failure-body)
           if [ -n "$EXISTING" ]; then
+            echo "canary_action=comment" >> "$GITHUB_OUTPUT"
             gh issue comment "$EXISTING" --repo "$REPOSITORY" --body "$BODY"
-            echo "CANARY_ACTION=comment" >> "$GITHUB_ENV"
           else
+            echo "canary_action=issue" >> "$GITHUB_OUTPUT"
             gh label create workflow-failure --repo "$REPOSITORY" \
               --description "Automated: scheduled workflow failed" \
               --color d93f0b 2>/dev/null || true
             gh issue create --repo "$REPOSITORY" --title "$TITLE" \
               --label "workflow-failure,kind/bug,lifecycle/frozen" --body "$BODY"
-            echo "CANARY_ACTION=issue" >> "$GITHUB_ENV"
           fi
           exit 1
 ```
@@ -2031,9 +2122,34 @@ Operational notes:
   defect-2 class - keep the plain `$(...)` capture, no `|| true`).
 - The exit 1 on a detected window is what reds the canary job; the
   filing itself is the tracker the triage starts from.
-- `CANARY_ACTION` rides `$GITHUB_ENV` as the existing alarm branches
-  already do; the canary-summary record's action vocabulary already
-  carries `issue`/`comment`.
+- `canary_action` rides `$GITHUB_OUTPUT`, written AHEAD of the `gh`
+  call it precedes - the #4269 three-writer shape (itself the
+  homebrew-tap #1028 wiring): under `set -e` a failed `gh` call can no
+  longer lose the write while the filing may have landed server-side,
+  and after #4269 no `CANARY_ACTION` write to `$GITHUB_ENV` remains
+  anywhere in the landed canary. The clean arm above writes
+  `canary_action=none` for the same reason every pass arm does.
+- The step's write makes it a FOURTH writer in the record step's
+  `CANARY_ACTION` fall-through chain, and the chain rule is REVERSE
+  RUN ORDER, not plain prepend: this step runs SECOND of the four
+  writers (after alert-liveness, before patrol-liveness and
+  scheduled-staleness), so the landing PR must insert
+  `steps.alert-health.outputs.canary_action` between
+  `steps.patrol-liveness.outputs.canary_action` and
+  `steps.alert-liveness.outputs.canary_action` - never at the front.
+  Prepending it would read its pass arm's truthy `none` before the
+  later steps' terms and hide a scheduled-staleness filing (the
+  #4287 invisible-filing shape: in GitHub's expression syntax a
+  bound `none` short-circuits the `||` chain, so only the LAST-RUN
+  writer may sit first). A filing run makes the order moot the
+  correct way - the step's `exit 1` skips the later writer steps,
+  leaving only its own output set - but the clean-run order is what
+  the chain must get right, and reverse run order is the only
+  arrangement that does. (The landed file's own comment says a
+  future fourth writer must be PREPENDED; that rule holds for a
+  writer that runs LAST among writers - e.g. a step appended at the
+  job's end. This step does not run last, so its slot is not the
+  front.)
 - The by-hand form works from any checkout between canary runs:
 
 ```sh

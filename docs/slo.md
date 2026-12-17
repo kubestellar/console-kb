@@ -676,7 +676,8 @@ with no mode producing it, registered in
 Both halves' workflow wiring - binding the two counts into the
 canary record step's env, and the `if: always()` step invoking the
 new mode - needs a workflows-capable lane (spec 12's step-update in
-the runbook). The run-wide
+the runbook, whose exact YAML is held in both directions by
+`scripts/__tests__/spec12-step-update-drift.test.mjs`). The run-wide
 `action` leg is guarded the same way (the tracker's #4249 fold, the
 #4238 `PATROL_ACTION` class ported to the canary record - its last
 unguarded leg): `CANARY_ACTION` validates against
