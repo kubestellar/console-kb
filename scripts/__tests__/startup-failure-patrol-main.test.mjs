@@ -2136,4 +2136,68 @@ describe('startup-failure-patrol.mjs main() — event-caller-failure-count', () 
     const errText = stderrSpy.mock.calls.map(([chunk]) => String(chunk)).join('')
     expect(errText).toContain("invalid EVENT_CALLER_STATUS 'green'")
   })
+
+  it('exits 1 on an EVENT_CALLER_STATUS unknown riding a numeric EVENT_CALLER_RUN_COUNT', async () => {
+    // The one pair the mode itself can never print: a successful
+    // event-caller query publishes status=clean|detected, a dead
+    // query exits before any output, so unknown/3 is a broken
+    // binding, not a measurement - the unvalidated arm's twin
+    // (its in-process case above), the same fail-fast class the
+    // stuck arm's twin documents. These are the lines the per-file
+    // coverage floor measures (issue #4296's folded finding: the
+    // guard arms sat at zero tests while every sibling leg carried
+    // both).
+    const { main } = await loadModule()
+    main(
+      'patrol-summary',
+      {
+        ...BASE_ENV,
+        PATROL_STATUS: 'pass',
+        RUN_COUNT: '0',
+        PATROL_ACTION: 'none',
+        EVENT_CALLER_STATUS: 'unknown',
+        EVENT_CALLER_RUN_COUNT: '3',
+      },
+      capturedStdout().stdout,
+    )
+
+    expect(exitSpy).toHaveBeenCalledWith(1)
+    const errText = stderrSpy.mock.calls.map(([chunk]) => String(chunk)).join('')
+    expect(errText).toContain("EVENT_CALLER_RUN_COUNT '3' does not match EVENT_CALLER_STATUS 'unknown' (expected unknown)")
+    // (the spawn suite's twin arm below proves the fail-fast is
+    // BEFORE any emission; the mocked process.exit here returns, so
+    // this suite cannot observe the stop itself - the same note the
+    // stuck arm's twin carries)
+  })
+
+  it('exits 1 on an invalid EVENT_CALLER_ACTION before any emission', async () => {
+    // The action leg's vocabulary guard (the unvalidated arm's
+    // invalid-ACTION twin): a typo in the workflow's env wiring -
+    // a renamed word, a sibling vocabulary carried over - fails the
+    // step instead of emitting a record nothing can interpret. The
+    // spawn suite's twin proves the fail-fast through a real child
+    // process; this in-process arm is what the per-file floor
+    // measures.
+    const { main } = await loadModule()
+    main(
+      'patrol-summary',
+      {
+        ...BASE_ENV,
+        PATROL_STATUS: 'pass',
+        RUN_COUNT: '0',
+        PATROL_ACTION: 'none',
+        EVENT_CALLER_STATUS: 'detected',
+        EVENT_CALLER_RUN_COUNT: '12',
+        EVENT_CALLER_ACTION: 'filed',
+      },
+      capturedStdout().stdout,
+    )
+
+    expect(exitSpy).toHaveBeenCalledWith(1)
+    const errText = stderrSpy.mock.calls.map(([chunk]) => String(chunk)).join('')
+    expect(errText).toContain("invalid EVENT_CALLER_ACTION 'filed' (expected none|issue|comment|cancel_clean|unknown)")
+    // (the spawn suite's twin arm below proves the fail-fast is
+    // BEFORE any emission; the mocked process.exit here returns, so
+    // this suite cannot observe the stop itself)
+  })
 })

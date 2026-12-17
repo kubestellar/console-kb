@@ -1169,6 +1169,60 @@ describe('CLI patrol-summary', () => {
     expect(result.stdout || '').not.toContain('startup-failure-patrol-summary')
   })
 
+  // ── the event-caller arm's guard twins (issue #4311's legs, the
+  // #4296 folded finding): the fourth window's unknown-pair and
+  // action-vocabulary guards landed with zero tests while every
+  // sibling leg above carried both. The pair the mode itself can
+  // never print (a successful event-caller query publishes
+  // status=clean|detected, a dead query exits before any output) and
+  // a typo'd action word have only one source: a broken workflow env
+  // binding - the same fail-fast class the stuck and unvalidated
+  // twins document. These are the spawn arms that prove the
+  // fail-fast is BEFORE any emission (the in-process suite's mocked
+  // process.exit returns, so it cannot observe the stop itself)
+  // ─────────────────────────────────────────────────────────────
+  it('an unknown EVENT_CALLER_STATUS riding a numeric EVENT_CALLER_RUN_COUNT is rejected', () => {
+    const result = spawnSync(process.execPath, [CLI, 'patrol-summary'], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        REPOSITORY: 'kubestellar/console-kb',
+        PATROL_STATUS: 'pass',
+        RUN_COUNT: '0',
+        PATROL_ACTION: 'none',
+        EVENT_CALLER_STATUS: 'unknown',
+        EVENT_CALLER_RUN_COUNT: '3',
+      },
+    })
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain("EVENT_CALLER_RUN_COUNT '3' does not match EVENT_CALLER_STATUS 'unknown' (expected unknown)")
+    // fail-fast before any emission
+    expect(result.stdout || '').not.toContain('startup-failure-patrol-summary')
+  })
+
+  it('an invalid EVENT_CALLER_ACTION is rejected before any emission', () => {
+    const result = spawnSync(process.execPath, [CLI, 'patrol-summary'], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        REPOSITORY: 'kubestellar/console-kb',
+        PATROL_STATUS: 'pass',
+        RUN_COUNT: '0',
+        PATROL_ACTION: 'none',
+        EVENT_CALLER_STATUS: 'detected',
+        EVENT_CALLER_RUN_COUNT: '12',
+        EVENT_CALLER_ACTION: 'filed',
+      },
+    })
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain(
+      "invalid EVENT_CALLER_ACTION 'filed' (expected none|issue|comment|cancel_clean|unknown)",
+    )
+    // fail-fast before any emission: a partial record is worse than
+    // none - it reads as a run that happened
+    expect(result.stdout || '').not.toContain('startup-failure-patrol-summary')
+  })
+
   // ── the run-wide action leg's guards (issue #4238, the tap #1028
   // class wired here): PATROL_ACTION is the one leg the workflow
   // already binds (the summary step's env map reads env.PATROL_ACTION),
