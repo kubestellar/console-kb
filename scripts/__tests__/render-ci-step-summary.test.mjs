@@ -514,6 +514,59 @@ describe('render-ci-step-summary.mjs renderSummary', () => {
     expect(out).toContain('| Result | ✅ pass |')
   })
 
+  // The fourth window (#4311): an event-caller query_error riding a
+  // passing burst window must render the error result, the same
+  // both-window rule the stuck legs carry (#4189's finding), and a
+  // detected event-caller window renders the incident marker.
+  it('renders an event-caller query_error patrol record as a failure even on a passing burst window', () => {
+    const input = JSON.stringify({
+      event: 'startup-failure-patrol-summary',
+      level: 'error',
+      status: 'pass',
+      run_count: '0',
+      stuck_status: 'clean',
+      stuck_run_count: '0',
+      unvalidated_status: 'clean',
+      unvalidated_run_count: '0',
+      event_caller_status: 'query_error',
+      event_caller_run_count: 'unknown',
+      lookback_hours: 26,
+      action: 'none',
+    })
+
+    const out = renderSummary(input)
+
+    expect(out).toContain('| Event-caller status | query_error |')
+    expect(out).toContain('| Event-caller startup failures | unknown |')
+    expect(out).toContain('| Result | ❌ event-caller query_error |')
+    expect(out).not.toContain('| Result | ✅ pass |')
+  })
+
+  it('renders a detected event-caller patrol record as the event-caller incident, not a failure', () => {
+    const input = JSON.stringify({
+      event: 'startup-failure-patrol-summary',
+      level: 'info',
+      status: 'pass',
+      run_count: '0',
+      stuck_status: 'clean',
+      stuck_run_count: '0',
+      unvalidated_status: 'clean',
+      unvalidated_run_count: '0',
+      event_caller_status: 'detected',
+      event_caller_run_count: '5',
+      event_caller_action: 'issue',
+      lookback_hours: 26,
+      action: 'none',
+    })
+
+    const out = renderSummary(input)
+
+    expect(out).toContain('| Event-caller startup failures | 5 |')
+    expect(out).toContain('| Event-caller arm action | issue |')
+    expect(out).toContain('| Result | 🚨 event-caller |')
+    expect(out).not.toContain('| Result | ✅ pass |')
+  })
+
   it('renders the close audit at its baseline as violations-warn, and a fresh breach as the breach result (issue #4229)', () => {
     // The steady state over the recorded war debt: the settled census
     // at its committed baseline keeps the warn result nothing reading

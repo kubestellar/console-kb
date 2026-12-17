@@ -458,6 +458,129 @@ export function unvalidatedStatus(runCount) {
 }
 
 /**
+ * The watch table for `event-caller-failure-count` (issue #4311, the
+ * five event-triggered reusable-caller class): the workflow files
+ * whose startup failures no other detector can see, keyed by the
+ * workflow `name` the runs endpoint reports (not the file name: the
+ * mode's `--jq` projection filters by `.name`, the same split
+ * RUNS_JQ established for the burst class, and `?workflow_id=` would
+ * need one call per file).
+ *
+ * Why a table and not `status=startup_failure` alone: the repository
+ * holds 2,500+ startup_failure runs across every event class; the
+ * count this mode needs is the five event-triggered callers' share
+ * only, and a repository-wide count would false-alarm on the
+ * pull_request_target burst class the list-runs mode already owns.
+ * The name filter rides in the projection, the same shape
+ * SCHEDULED_WATCH_TABLE's file keys and RUNS_JQ's event filter use.
+ *
+ * Why these five and not the pull_request_target callers: the four
+ * `pull_request_target` callers (pr-verifier, greetings, ai-fix,
+ * copilot-automation) sit on the alert's `workflow_run.workflows`
+ * watch list AND on RUNS_JQ's burst event; these five use plain
+ * `pull_request`, `issues` and `issue_comment` events, so both of
+ * those layers and SCHEDULED_WATCH_TABLE's `schedule:` keying miss
+ * them (issue #4311's three-layer gap analysis; feedback.yml sat in
+ * continuous startup_failure 3.4 days in Aug 2026 before a chance
+ * audit found it - #3068/#3069/#3071).
+ *
+ * A both-directions drift suite pins this table to the workflows'
+ * presence in `.github/workflows/`: a deleted workflow file leaves a
+ * stale entry (a count that can never fire on the deleted callee),
+ * and a sixth event-triggered reusable caller lands un-enumerated.
+ * The file column is what the drift suite joins on; the name column
+ * is what the projection filters on.
+ */
+export const EVENT_CALLER_WATCH_TABLE = [
+  { file: 'add-help-wanted.yml', name: 'Add Help Wanted Label' },
+  { file: 'assignment-helper.yml', name: 'Assignment Helper' },
+  { file: 'copilot-dco.yml', name: 'Copilot DCO' },
+  { file: 'feedback.yml', name: 'Feedback Wanted' },
+  { file: 'label-helper.yml', name: 'Label Helper' },
+]
+
+/**
+ * The watch table's workflow names as a plain array (the JSON literal
+ * the mode's `--jq` projection inlines as its membership set). Kept
+ * beside the table it derives from so the two cannot drift apart.
+ */
+export const EVENT_CALLER_WATCH_NAMES = EVENT_CALLER_WATCH_TABLE.map((e) => e.name)
+
+/**
+ * The default window for `event-caller-failure-count`, in hours.
+ * 26h mirrors LOOKBACK_HOURS's slightly-more-than-a-day shape so a
+ * daily patrol never misses a straddling window, and stays
+ * independent of the stuck threshold (6h) and the unvalidated
+ * window (26h by a different default, kept separate so either can
+ * move without dragging the other).
+ */
+export const DEFAULT_EVENT_CALLER_WINDOW_HOURS = 26
+
+/**
+ * Builds the Actions API endpoint whose `--jq` projection counts the
+ * watch table's `startup_failure` runs in the window (the
+ * `event-caller-failure-count` mode, issue #4311's script half).
+ *
+ * Why the repository-wide runs endpoint with the name filter in the
+ * projection, not `?workflow_id=` per file: the runs endpoint does
+ * not expose a server-side name filter, and one call per workflow
+ * would need five queries (plus one per future table entry) where
+ * one query plus a projection serves. The window lower bound is
+ * server-side in `created=<since>..*` (the same bound
+ * buildRunsUrl applies); the status filter is server-side too, so
+ * the projection walks only the window's startup_failure runs. The
+ * projection itself is EVENT_CALLER_FAILURE_COUNT_JQ.
+ *
+ * @param {string} repository - e.g. "kubestellar/console-kb"
+ * @param {string} sinceIso - the window's lower bound (now minus the
+ *        window hours), an ISO-88601 UTC instant at second precision
+ *        (lookbackCutoff's output)
+ * @returns {string} the `gh api` path (no leading slash)
+ */
+export function buildEventCallerFailureUrl(repository, sinceIso) {
+  return `repos/${repository}/actions/runs?status=startup_failure&created=${sinceIso}..*&per_page=${PER_PAGE}`
+}
+
+/**
+ * The `--jq` projection behind `event-caller-failure-count`: one
+ * integer line, the count of the window's startup_failure runs whose
+ * workflow `name` is in EVENT_CALLER_WATCH_TABLE. The whole window
+ * (at the API's page size) is walked client-side by the projection's
+ * `map(select(...)) | length`, so per_page must cover the window's
+ * startup_failure runs - 26h of this repository's runs stays under
+ * one page in every observed window (the 2026-12-04/05 burst, the
+ * largest on record, was 74 runs repository-wide in a day); the
+ * mode's page-cap refusal (MAX_PAGES, the same walk list-runs uses)
+ * guards the degenerate case rather than this constant.
+ */
+export const EVENT_CALLER_FAILURE_COUNT_JQ = `[.workflow_runs[] | select(.name as $n | $EVENT_CALLER_NAMES | index($n))] | length`
+
+/**
+ * The event-caller verdict from a measured run count (the
+ * `event-caller-failure-count` mode's classification, issue #4311's
+ * event-triggered reusable-caller class).
+ *
+ * `detected` is the detected state - one or more of the watched
+ * callers failed to start in the window, the alarm a caller exists
+ * to file - not a mode failure, so a well-formed non-zero count is a
+ * valid output the mode prints (`run_count=N`, `status=detected`,
+ * exit 0); the alarm branch (filing the issue, exiting 1) belongs to
+ * the caller, the same polarity `unvalidatedStatus` applies to its
+ * window. `clean` is the healthy window. `query_error` is a failure
+ * of the mode's own query and must never read as either - the
+ * classification rule lives in `lib/run-count-status.mjs`'s shared
+ * `runCountStatus` (delegated, not restated), the same rule the
+ * other three windows apply.
+ *
+ * @param {number|string} runCount - the measured count, or the literal
+ *        string "unknown" when the query failed
+ * @returns {'clean'|'detected'|'query_error'} the status vocabulary
+ */
+export function eventCallerStatus(runCount) {
+  return runCountStatus(runCount, 'detected', 'clean')
+}
+
+/**
  * The stuck-queued verdict from a measured stuck-run count (the
  * `stuck-queued-count` mode's classification, the run-that-never-starts
  * class).
@@ -751,6 +874,21 @@ export const STUCK_ACTION_VOCABULARY = ['none', 'issue', 'comment', 'cancel_clea
 export const UNVALIDATED_ACTION_VOCABULARY = ['none', 'issue', 'comment', 'cancel_clean', 'unknown']
 
 /**
+ * The closed vocabulary of the record's `event_caller_action` leg
+ * (issue #4311): what the event-caller arm did about the window it
+ * measured - the #4197 `stuck_action` shape applied to the fourth
+ * window. The same five words the other arm legs carry, for the same
+ * reasons: `none` is a MEASURED clean window, never an absent
+ * measurement (that is `unknown`), `issue`/`comment` name the alarm
+ * branch's two filings, and `cancel_clean` is reserved vocabulary (a
+ * re-run that started every failed caller cleanly, so the alarm
+ * branch never ran - nothing is wired here yet). Kept as a constant
+ * beside the other arm vocabularies so the CLI's validation and the
+ * tests' vocabulary assertions cannot drift apart.
+ */
+export const EVENT_CALLER_ACTION_VOCABULARY = ['none', 'issue', 'comment', 'cancel_clean', 'unknown']
+
+/**
  * The closed vocabulary of the record's run-wide `action` leg (issue
  * #4238, the burst arm's filings - the tap sibling's #1028 class,
  * wired here): what the burst arm did about the window it measured.
@@ -857,6 +995,21 @@ export const PATROL_ACTION_VOCABULARY = ['none', 'issue', 'comment', 'clean_wind
  *        defaults to "unknown" (an absent binding must not read as
  *        the measured did-nothing "none", issue #4234 - the #4197
  *        shape applied to the third window)
+ * @param {'clean'|'detected'|'query_error'|'unknown'} [options.eventCallerStatus] -
+ *        from {@link eventCallerStatus} (the event-caller step's own
+ *        vocabulary) or the literal "unknown" when the
+ *        event-triggered-caller window was not measured in this
+ *        run's wiring; defaults to "unknown"
+ * @param {string} [options.eventCallerRunCount] - the event-caller
+ *        window's `run_count` output, or the literal "unknown" after
+ *        a failed query; defaults to "unknown"
+ * @param {'none'|'issue'|'comment'|'cancel_clean'|'unknown'} [options.eventCallerAction] -
+ *        what the event-caller arm's alarm branch did about the
+ *        window it measured, from
+ *        {@link EVENT_CALLER_ACTION_VOCABULARY}; defaults to
+ *        "unknown" (an absent binding must not read as the measured
+ *        did-nothing "none", issue #4311 - the #4197 shape applied
+ *        to the fourth window)
  * @returns {Record<string, string|number>} the bounded record
  */
 export function buildPatrolSummaryRecord({
@@ -870,10 +1023,13 @@ export function buildPatrolSummaryRecord({
   unvalidatedStatus = 'unknown',
   unvalidatedRunCount = 'unknown',
   unvalidatedAction = 'unknown',
+  eventCallerStatus = 'unknown',
+  eventCallerRunCount = 'unknown',
+  eventCallerAction = 'unknown',
 } = {}) {
   return {
     level:
-      status === 'query_error' || stuckStatus === 'query_error' || unvalidatedStatus === 'query_error'
+      status === 'query_error' || stuckStatus === 'query_error' || unvalidatedStatus === 'query_error' || eventCallerStatus === 'query_error'
         ? 'error'
         : 'info',
     status,
@@ -884,6 +1040,9 @@ export function buildPatrolSummaryRecord({
     unvalidated_status: String(unvalidatedStatus),
     unvalidated_run_count: String(unvalidatedRunCount),
     unvalidated_action: String(unvalidatedAction),
+    event_caller_status: String(eventCallerStatus),
+    event_caller_run_count: String(eventCallerRunCount),
+    event_caller_action: String(eventCallerAction),
     lookback_hours: lookbackHours,
     action,
   }
@@ -905,7 +1064,11 @@ export function buildPatrolSummaryRecord({
  * step's position after the stuck step (the port of docs' #7929), and
  * the unvalidated action row sits beside the unvalidated measurements
  * it names (issue #4234, the #4197 convention one window later): a
- * record field without a row is invisible in the summary tab.
+ * record field without a row is invisible in the summary tab. The
+ * event-caller legs follow the unvalidated ones, matching their
+ * step's position after the unvalidated step (issue #4311), and the
+ * event-caller action row sits beside the event-caller measurements
+ * it names (the same convention one window later again).
  */
 export const PATROL_SUMMARY_ROWS = [
   ['status', 'Status'],
@@ -916,6 +1079,9 @@ export const PATROL_SUMMARY_ROWS = [
   ['unvalidated_status', 'Unvalidated-merge status'],
   ['unvalidated_run_count', 'Runs merged unvalidated'],
   ['unvalidated_action', 'Unvalidated arm action'],
+  ['event_caller_status', 'Event-caller status'],
+  ['event_caller_run_count', 'Event-caller startup failures'],
+  ['event_caller_action', 'Event-caller arm action'],
   ['lookback_hours', 'Lookback (h)'],
   ['action', 'Action'],
 ]

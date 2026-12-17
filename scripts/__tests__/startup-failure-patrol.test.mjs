@@ -50,6 +50,11 @@ import {
   pageRunCount,
   stuckQueuedStatus,
   unvalidatedStatus,
+  eventCallerStatus,
+  buildEventCallerFailureUrl,
+  EVENT_CALLER_WATCH_TABLE,
+  EVENT_CALLER_WATCH_NAMES,
+  DEFAULT_EVENT_CALLER_WINDOW_HOURS,
   buildUnvalidatedCandidatesUrl,
   buildRunJobsCountUrl,
   buildCommitPullsUrl,
@@ -1678,6 +1683,58 @@ describe('buildPatrolSummaryRecord', () => {
     expect(keys.indexOf('unvalidated_run_count')).toBeGreaterThan(keys.indexOf('unvalidated_status'))
     expect(keys.indexOf('lookback_hours')).toBeGreaterThan(keys.indexOf('unvalidated_run_count'))
   })
+
+  // ── the event-caller window's legs (issue #4311, the fourth
+  // window, the #4188/#4216/#4234 shape one window later) ──────────
+  it('carries the event-caller legs in the record, defaulting to unknown never clean', () => {
+    const record = buildPatrolSummaryRecord({
+      status: 'pass',
+      runCount: '0',
+      lookbackHours: 26,
+      action: 'none',
+      eventCallerStatus: 'detected',
+      eventCallerRunCount: '4',
+      eventCallerAction: 'issue',
+    })
+    expect(record.event_caller_status).toBe('detected')
+    expect(record.event_caller_run_count).toBe('4')
+    expect(record.event_caller_action).toBe('issue')
+    // the default record carries unknown legs, never clean ones
+    const unbound = buildPatrolSummaryRecord({ status: 'pass', runCount: '0' })
+    expect(unbound.event_caller_status).toBe('unknown')
+    expect(unbound.event_caller_run_count).toBe('unknown')
+    expect(unbound.event_caller_action).toBe('unknown')
+  })
+
+  it('a query_error event-caller leg raises the record level; a detection stays info', () => {
+    const record = buildPatrolSummaryRecord({
+      status: 'pass',
+      runCount: '0',
+      eventCallerStatus: 'query_error',
+      eventCallerRunCount: 'unknown',
+    })
+    expect(record.level).toBe('error')
+    const detection = buildPatrolSummaryRecord({
+      status: 'pass',
+      runCount: '0',
+      eventCallerStatus: 'detected',
+      eventCallerRunCount: '7',
+    })
+    expect(detection.level).toBe('info')
+  })
+
+  it('PATROL_SUMMARY_ROWS renders the event-caller legs after the unvalidated legs', () => {
+    const keys = PATROL_SUMMARY_ROWS.map(([key]) => key)
+    expect(keys).toContain('event_caller_status')
+    expect(keys).toContain('event_caller_run_count')
+    expect(keys).toContain('event_caller_action')
+    // order: the event-caller legs follow the unvalidated legs, and
+    // the action row sits with the measurements it names
+    expect(keys.indexOf('event_caller_status')).toBeGreaterThan(keys.indexOf('unvalidated_action'))
+    expect(keys.indexOf('event_caller_run_count')).toBeGreaterThan(keys.indexOf('event_caller_status'))
+    expect(keys.indexOf('event_caller_action')).toBeGreaterThan(keys.indexOf('event_caller_run_count'))
+    expect(keys.indexOf('lookback_hours')).toBeGreaterThan(keys.indexOf('event_caller_action'))
+  })
 })
 
 describe('renderCleanWindowBody (lib)', () => {
@@ -1957,6 +2014,168 @@ process.exit(${exitCode})
   })
 })
 
+// The event-caller observer's spawn half (issue #4311): the mode's
+// query goes through one gh api call whose --jq projection counts
+// the window's startup_failure runs by watch-table name, so the
+// stubbed-gh shape is the stuck mode's (a bare integer on stdout)
+// with one difference the argv pin carries - the projection is the
+// name-filter expression, not `.total_count`. What a regression
+// here would hide: the window boundary on the real clock, the
+// projection's membership set, and the no-count-line-on-a-dead-query
+// contract (a caller parsing run_count must break on a dead query,
+// never read a partial or stale value as a window).
+describe('event-caller-failure-count (stubbed gh)', () => {
+  function makeFakeEventCallerGh(dir, output, exitCode = 0) {
+    const ghPath = join(dir, 'patrol-event-caller-gh.tmp.mjs')
+    const argvPath = join(dir, 'gh.argv')
+    require('node:fs').writeFileSync(
+      ghPath,
+      `#!/usr/bin/env node
+import { appendFileSync } from 'node:fs'
+const statePath = process.argv[2]
+if (process.argv[3] !== 'api') {
+  process.stderr.write('unexpected gh invocation')
+  process.exit(99)
+}
+appendFileSync(statePath, process.argv.slice(3).join(' ') + '\\n')
+process.stdout.write(${JSON.stringify(String(output))})
+process.exit(${exitCode})
+`,
+    )
+    const wrapperPath = join(dir, 'patrol-event-caller-gh-wrapper.tmp.sh')
+    require('node:fs').writeFileSync(
+      wrapperPath,
+      `#!/usr/bin/env bash\nexec ${process.execPath} '${ghPath}' '${argvPath}' "$@"\n`,
+      { mode: 0o755 },
+    )
+    return wrapperPath
+  }
+
+  function runEventCallerCli(gh, env) {
+    return spawnSync(process.execPath, [CLI, 'event-caller-failure-count'], {
+      encoding: 'utf8',
+      env: { ...process.env, GH: gh, ...env },
+    })
+  }
+
+  it('a detected window prints run_count, status=detected, and exits 0 (the alarm branch is the caller\'s)', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'patrol-event-caller-count-'))
+    try {
+      const gh = makeFakeEventCallerGh(dir, '29')
+      const res = runEventCallerCli(gh, { REPOSITORY: 'kubestellar/console-kb' })
+      expect(res.status).toBe(0)
+      expect((res.stdout || '').trim().split('\n')).toEqual([
+        'run_count=29',
+        'status=detected',
+      ])
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('a clean window prints run_count=0, status=clean, exits 0', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'patrol-event-caller-clean-'))
+    try {
+      const gh = makeFakeEventCallerGh(dir, '0')
+      const res = runEventCallerCli(gh, { REPOSITORY: 'kubestellar/console-kb' })
+      expect(res.status).toBe(0)
+      expect((res.stdout || '').trim().split('\n')).toEqual([
+        'run_count=0',
+        'status=clean',
+      ])
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('a failed query exits 1 with NO count line on stdout', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'patrol-event-caller-dead-'))
+    try {
+      const gh = makeFakeEventCallerGh(dir, '', 1)
+      const res = runEventCallerCli(gh, { REPOSITORY: 'kubestellar/console-kb' })
+      expect(res.status).toBe(1)
+      expect(res.stdout || '').not.toMatch(/run_count=/)
+      expect(res.stderr || '').toMatch(/event-caller-failure-count: gh api failed/)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('an unparsable response exits 1 rather than printing as a count', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'patrol-event-caller-bad-'))
+    try {
+      const gh = makeFakeEventCallerGh(dir, 'not-a-number')
+      const res = runEventCallerCli(gh, { REPOSITORY: 'kubestellar/console-kb' })
+      expect(res.status).toBe(1)
+      expect(res.stdout || '').not.toMatch(/run_count=/)
+      expect(res.stderr || '').toMatch(
+        /event-caller-failure-count: gh api failed for repo=kubestellar\/console-kb status=startup_failure/,
+      )
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('missing REPOSITORY exits 1', () => {
+    const res = runEventCallerCli('gh', {})
+    expect(res.status).toBe(1)
+    expect(res.stderr || '').toMatch(/missing required env var REPOSITORY/)
+    expect(res.stderr || '').not.toMatch(/status=startup_failure/)
+  })
+
+  it('invalid EVENT_CALLER_WINDOW_HOURS exits 1 rather than widening or narrowing the window', () => {
+    const res = runEventCallerCli('gh', {
+      REPOSITORY: 'kubestellar/console-kb',
+      EVENT_CALLER_WINDOW_HOURS: 'abc',
+    })
+    expect(res.status).toBe(1)
+    expect(res.stderr || '').toMatch(/invalid EVENT_CALLER_WINDOW_HOURS 'abc'/)
+  })
+
+  it('NOW overrides the window clock and the query carries the name-filter projection', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'patrol-event-caller-now-'))
+    try {
+      const gh = makeFakeEventCallerGh(dir, '3')
+      const res = runEventCallerCli(gh, {
+        REPOSITORY: 'kubestellar/console-kb',
+        NOW: NOW.toISOString(),
+      })
+      expect(res.status).toBe(0)
+      const argv = readFileSync(join(dir, 'gh.argv'), 'utf8')
+      // 26h before the pinned clock (2026-12-06T12:00:00Z): the
+      // lower-bound window boundary reads the same env clock every
+      // other mode reads
+      expect(argv).toContain('created=2026-12-05T10:00:00Z..*')
+      // the name filter rides in the --jq projection as a JSON
+      // array of the watch table's names, not the URL
+      expect(argv).toContain('--jq')
+      expect(argv).toContain(
+        `[.workflow_runs[] | select(.name as $n | ${JSON.stringify(EVENT_CALLER_WATCH_NAMES)} | index($n))] | length`,
+      )
+      expect(argv).not.toContain('workflow_id')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('a custom EVENT_CALLER_WINDOW_HOURS moves the window boundary', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'patrol-event-caller-custom-'))
+    try {
+      const gh = makeFakeEventCallerGh(dir, '3')
+      const res = runEventCallerCli(gh, {
+        REPOSITORY: 'kubestellar/console-kb',
+        NOW: NOW.toISOString(),
+        EVENT_CALLER_WINDOW_HOURS: '48',
+      })
+      expect(res.status).toBe(0)
+      const argv = readFileSync(join(dir, 'gh.argv'), 'utf8')
+      expect(argv).toContain('created=2026-12-04T12:00:00Z..*')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
 describe('stuck-queued-count lib helpers', () => {
   it('buildStuckQueuedUrl targets the repository-wide runs endpoint, status=queued, upper-bound window, per_page=1', () => {
     expect(
@@ -1982,6 +2201,72 @@ describe('stuck-queued-count lib helpers', () => {
     expect(stuckQueuedStatus(undefined)).toBe('query_error')
     expect(stuckQueuedStatus('NaN')).toBe('query_error')
     expect(stuckQueuedStatus(-1)).toBe('query_error')
+  })
+})
+
+// The event-triggered reusable-caller observer (issue #4311, the
+// five workflows no startup-failure detector can see): their
+// `issues`/`issue_comment`/`pull_request` triggers sit outside the
+// alert's workflow_run watch list, RUNS_JQ's pull_request_target
+// filter and SCHEDULED_WATCH_TABLE's schedule-keying, so a stale-pin
+// startup failure on any of them is invisible until an agent audits
+// run conclusions by hand (feedback.yml, 3.4 days in Aug 2026,
+// #3068/#3069/#3071). What a regression here would hide: the URL
+// shape (one repository-wide query, window server-side, no
+// workflow_id per-file fan-out), the clean/detected/query_error
+// polarity (a dead query must never read as a clean window), and the
+// watch table itself (a deleted workflow file leaves a stale entry;
+// a sixth caller lands un-enumerated - the drift suite below pins
+// that direction against `.github/workflows/`).
+describe('event-caller-failure-count lib helpers', () => {
+  it('buildEventCallerFailureUrl targets the repository-wide runs endpoint, status=startup_failure, lower-bound window, no per_page=1', () => {
+    expect(
+      buildEventCallerFailureUrl('kubestellar/console-kb', '2026-12-11T06:00:00Z'),
+    ).toBe(
+      'repos/kubestellar/console-kb/actions/runs?status=startup_failure&created=2026-12-11T06:00:00Z..*&per_page=100',
+    )
+  })
+
+  it('no workflow filter and no per_page=1: the name filter rides in the projection, not the URL', () => {
+    // `?workflow_id=` would need one call per watched workflow; the
+    // count reads the whole window's page and filters by name in the
+    // --jq projection, so the URL carries no workflow segment and
+    // no event filter, and keeps the API's page size (the projection
+    // needs the full window, unlike the exact-total count modes).
+    const url = buildEventCallerFailureUrl('kubestellar/console-kb', '2026-12-11T06:00:00Z')
+    expect(url).not.toContain('/actions/workflows/')
+    expect(url).not.toContain('event=')
+    expect(url).not.toContain('per_page=1')
+  })
+
+  it('the watch table names the five event-triggered reusable callers, file column joinable on .github/workflows/', () => {
+    expect(EVENT_CALLER_WATCH_TABLE).toEqual([
+      { file: 'add-help-wanted.yml', name: 'Add Help Wanted Label' },
+      { file: 'assignment-helper.yml', name: 'Assignment Helper' },
+      { file: 'copilot-dco.yml', name: 'Copilot DCO' },
+      { file: 'feedback.yml', name: 'Feedback Wanted' },
+      { file: 'label-helper.yml', name: 'Label Helper' },
+    ])
+    expect(EVENT_CALLER_WATCH_NAMES).toEqual(
+      EVENT_CALLER_WATCH_TABLE.map((e) => e.name),
+    )
+  })
+
+  it('the default window is 26h, independent of the stuck threshold', () => {
+    expect(DEFAULT_EVENT_CALLER_WINDOW_HOURS).toBe(26)
+    expect(DEFAULT_EVENT_CALLER_WINDOW_HOURS).not.toBe(DEFAULT_STUCK_THRESHOLD_HOURS)
+  })
+
+  it('eventCallerStatus: only a well-formed 0 reads as clean; unknown never reads as a window', () => {
+    expect(eventCallerStatus(0)).toBe('clean')
+    expect(eventCallerStatus('0')).toBe('clean')
+    expect(eventCallerStatus(1)).toBe('detected')
+    expect(eventCallerStatus('29')).toBe('detected')
+    expect(eventCallerStatus('unknown')).toBe('query_error')
+    expect(eventCallerStatus('')).toBe('query_error')
+    expect(eventCallerStatus(undefined)).toBe('query_error')
+    expect(eventCallerStatus('NaN')).toBe('query_error')
+    expect(eventCallerStatus(-1)).toBe('query_error')
   })
 })
 

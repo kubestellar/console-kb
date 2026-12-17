@@ -99,6 +99,27 @@
  *     (filing the unvalidated-merge issue) belongs to the caller. A
  *     failed or unparsable query - any stage - exits 1 with no count
  *     line, so a dead query can never read as a clean window.
+ *   node scripts/startup-failure-patrol.mjs event-caller-failure-count
+ *     The event-triggered reusable-caller observer (issue #4311):
+ *     counts this repository's startup_failure runs, inside the
+ *     window, whose workflow name is one of the five event-triggered
+ *     reusable-caller workflows no other startup-failure detector
+ *     can see (add-help-wanted, assignment-helper, copilot-dco,
+ *     feedback, label-helper - they fire on `issues`,
+ *     `issue_comment` and `pull_request` events, so the alert's
+ *     workflow_run watch list never arms for them, the patrol's
+ *     burst projection filters to pull_request_target, and the
+ *     staleness table keys on `schedule:`-bearing files only; a
+ *     `workflow_run` arm can never observe a startup_failure source
+ *     run at all). One repository-wide runs query over the window,
+ *     the name filter riding in the --jq projection (the same split
+ *     the burst class uses; `?workflow_id=` would need one call per
+ *     watched workflow), and prints `run_count=<N>` plus
+ *     `status=clean|detected|query_error`. A non-zero count is the
+ *     DETECTED state and still exits 0: the alarm branch (filing the
+ *     event-caller issue) belongs to the caller. A failed or
+ *     unparsable query exits 1 with no count line, so a dead query
+ *     can never read as a clean window.
  *
  * Required env vars (mirroring the alert workflow's context):
  *   REPOSITORY      - e.g. "kubestellar/console-kb"
@@ -235,6 +256,14 @@
  *                     rather than silently widening or narrowing the
  *                     window (the same contract every window env
  *                     carries)
+ *   EVENT_CALLER_WINDOW_HOURS - event-caller-failure-count only:
+ *                     the lookback window over the watched
+ *                     workflows' startup_failure runs (default 26,
+ *                     the same one-daily-slot-plus-slack shape every
+ *                     lookback uses). A malformed value exits 1
+ *                     rather than silently widening or narrowing the
+ *                     window (the same contract every window env
+ *                     carries)
  *   GH              - override the gh binary (used by tests)
  *
  * Exit status: list-runs 0 on a successful query (an empty window is a
@@ -262,7 +291,12 @@
  * count is the detected state, the alarm branch is the caller's) and
  * 1 on a failed or unparsable query at either stage, a capped
  * candidate walk, or a malformed UNVALIDATED_WINDOW_HOURS, so a dead
- * query can never read as a clean window. The unvalidated legs'
+ * query can never read as a clean window; event-caller-failure-count
+ * 0 on a successful query whether the count is zero or non-zero (a
+ * non-zero count is the detected state, the alarm branch is the
+ * caller's) and 1 on a failed or unparsable query or a malformed
+ * EVENT_CALLER_WINDOW_HOURS, so a dead query can never read as a
+ * clean window. The unvalidated legs'
  * cross-check carries the stuck legs' identical rule: only the
  * fallback pair unknown/unknown reads as the absent measurement, a
  * numeric count under the unknown status exits 1 before any
@@ -300,11 +334,16 @@ import {
   PATROL_SUMMARY_ROWS,
   STUCK_ACTION_VOCABULARY,
   UNVALIDATED_ACTION_VOCABULARY,
+  EVENT_CALLER_ACTION_VOCABULARY,
   PATROL_ACTION_VOCABULARY,
   hasMorePages,
   pageRunCount,
   stuckQueuedStatus,
   unvalidatedStatus,
+  eventCallerStatus,
+  buildEventCallerFailureUrl,
+  EVENT_CALLER_WATCH_TABLE,
+  EVENT_CALLER_WATCH_NAMES,
   UNVALIDATED_CANDIDATES_JQ,
   UNVALIDATED_PULL_ASSOCIATION_JQ,
   UNVALIDATED_PULLS_BY_HEAD_JQ,
@@ -317,6 +356,7 @@ import {
   DEFAULT_POLICY_CUTOFF_ISO,
   DEFAULT_STUCK_THRESHOLD_HOURS,
   DEFAULT_UNVALIDATED_WINDOW_HOURS,
+  DEFAULT_EVENT_CALLER_WINDOW_HOURS,
   MAX_PAGES,
   PER_PAGE,
   PATROL_EVENT,
@@ -389,6 +429,29 @@ function unvalidatedWindowHours(env) {
   if (!Number.isFinite(parsed) || parsed <= 0) {
     process.stderr.write(
       `startup-failure-patrol.mjs: invalid UNVALIDATED_WINDOW_HOURS '${raw}' (expected a positive number)\n`,
+    )
+    process.exit(1)
+  }
+  return parsed
+}
+
+/**
+ * The lookback window for `event-caller-failure-count`, from
+ * EVENT_CALLER_WINDOW_HOURS. Malformed input fails loudly rather than
+ * silently widening or narrowing the window — the same contract
+ * unvalidatedWindowHours carries: a NaN window read as "everything"
+ * would count burst-class runs the mode does not own, read as
+ * "nothing", it would never fire on a stale-pin window.
+ * @param {object} env
+ * @returns {number}
+ */
+function eventCallerWindowHours(env) {
+  const raw = env.EVENT_CALLER_WINDOW_HOURS
+  if (raw === undefined || raw === '') return DEFAULT_EVENT_CALLER_WINDOW_HOURS
+  const parsed = Number(raw)
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    process.stderr.write(
+      `startup-failure-patrol.mjs: invalid EVENT_CALLER_WINDOW_HOURS '${raw}' (expected a positive number)\n`,
     )
     process.exit(1)
   }
@@ -981,6 +1044,66 @@ export function main(mode, env = process.env, stdout = process.stdout) {
         )
         process.exit(1)
       }
+      // The event-caller legs (issue #4311, the #4197/#4224 shape
+      // applied to the fourth window): EVENT_CALLER_STATUS and
+      // EVENT_CALLER_RUN_COUNT come from the patrol's "Check for
+      // event-caller startup failures" step. Both are optional so a
+      // caller that measures no event-caller window still gets a
+      // record - with unknown legs, never clean ones. A bound status
+      // is validated against eventCallerStatus's vocabulary and
+      // cross-checked against its count for the same reasons the
+      // stuck and unvalidated legs are: only the fallback pair
+      // unknown/unknown reads as an absent measurement (a successful
+      // query prints clean|detected and a dead query exits before
+      // any output, so an unknown status riding a numeric count is a
+      // broken binding), and a detected status requires a digit-only
+      // count (eventCallerStatus delegates to runCountStatus, which
+      // accepts any positive finite number, so a fractional value
+      // would pass while the diagnostic promises an integer).
+      const eventCallerStatusLeg = env.EVENT_CALLER_STATUS === undefined || env.EVENT_CALLER_STATUS === '' ? 'unknown' : env.EVENT_CALLER_STATUS
+      const eventCallerRunCount = env.EVENT_CALLER_RUN_COUNT === undefined || env.EVENT_CALLER_RUN_COUNT === '' ? 'unknown' : env.EVENT_CALLER_RUN_COUNT
+      if (eventCallerStatusLeg === 'unknown') {
+        if (eventCallerRunCount !== 'unknown') {
+          process.stderr.write(
+            `startup-failure-patrol.mjs: EVENT_CALLER_RUN_COUNT '${eventCallerRunCount}' does not match EVENT_CALLER_STATUS 'unknown' (expected unknown)\n`,
+          )
+          process.exit(1)
+        }
+      } else {
+        const normalizedEventCaller = eventCallerStatus(eventCallerStatusLeg === 'clean' ? 0 : eventCallerStatusLeg === 'detected' ? 1 : 'unknown')
+        if (normalizedEventCaller !== eventCallerStatusLeg) {
+          process.stderr.write(
+            `startup-failure-patrol.mjs: invalid EVENT_CALLER_STATUS '${eventCallerStatusLeg}' (expected clean|detected|query_error)\n`,
+          )
+          process.exit(1)
+        }
+        const normalizedEventCallerCount = eventCallerStatus(eventCallerRunCount)
+        const eventCallerCountIsInteger = /^\d+$/.test(eventCallerRunCount)
+        if (normalizedEventCallerCount !== eventCallerStatusLeg || (eventCallerStatusLeg === 'detected' && !eventCallerCountIsInteger)) {
+          process.stderr.write(
+            `startup-failure-patrol.mjs: EVENT_CALLER_RUN_COUNT '${eventCallerRunCount}' does not match EVENT_CALLER_STATUS '${eventCallerStatusLeg}' (expected ${eventCallerStatusLeg === 'clean' ? '0' : eventCallerStatusLeg === 'detected' ? 'a positive integer' : 'unknown'})\n`,
+          )
+          process.exit(1)
+        }
+      }
+      // The event-caller arm's action leg (issue #4311): what the
+      // event-caller step's alarm branch did about the window the
+      // event-caller legs measured. Optional like they are - unset
+      // means no event-caller action was bound, and the record
+      // carries "unknown", never "none" (an absent binding must not
+      // read as the measured did-nothing; "none" is the measured
+      // clean window's word). A bound value is validated against the
+      // EVENT_CALLER_ACTION_VOCABULARY for the same reason the other
+      // arm action legs are: a typo in the workflow's env wiring
+      // fails the step instead of emitting a record nothing can
+      // interpret.
+      const eventCallerActionLeg = env.EVENT_CALLER_ACTION === undefined || env.EVENT_CALLER_ACTION === '' ? 'unknown' : env.EVENT_CALLER_ACTION
+      if (!EVENT_CALLER_ACTION_VOCABULARY.includes(eventCallerActionLeg)) {
+        process.stderr.write(
+          `startup-failure-patrol.mjs: invalid EVENT_CALLER_ACTION '${eventCallerActionLeg}' (expected ${EVENT_CALLER_ACTION_VOCABULARY.join('|')})\n`,
+        )
+        process.exit(1)
+      }
       // The run-wide action leg (issue #4238, the burst arm's
       // filings - the one leg the workflow already binds): the same
       // fail-fast vocabulary guard the two arm action legs carry, on
@@ -1054,6 +1177,9 @@ export function main(mode, env = process.env, stdout = process.stdout) {
         unvalidatedStatus: unvalidatedStatusLeg,
         unvalidatedRunCount,
         unvalidatedAction,
+        eventCallerStatus: eventCallerStatusLeg,
+        eventCallerRunCount,
+        eventCallerAction: eventCallerActionLeg,
       })
       // The event name stays a literal so the registry-drift scanner
       // (__tests__/render-ci-step-summary-registry-drift.test.mjs)
@@ -1069,6 +1195,9 @@ export function main(mode, env = process.env, stdout = process.stdout) {
         unvalidated_status: record.unvalidated_status,
         unvalidated_run_count: record.unvalidated_run_count,
         unvalidated_action: record.unvalidated_action,
+        event_caller_status: record.event_caller_status,
+        event_caller_run_count: record.event_caller_run_count,
+        event_caller_action: record.event_caller_action,
         lookback_hours: record.lookback_hours,
         action: record.action,
       })
@@ -1099,6 +1228,12 @@ export function main(mode, env = process.env, stdout = process.stdout) {
       // incident marker whose alarm exit belongs to the step that
       // filed the tracker.
       if (unvalidatedStatusLeg === 'query_error') process.exit(1)
+      // The event-caller legs carry the identical rule: a dead
+      // event-caller query re-reds this if: always() step (it can
+      // wash a red out), while a detected window stays an info-level
+      // incident marker whose alarm exit belongs to the step that
+      // filed the tracker.
+      if (eventCallerStatusLeg === 'query_error') process.exit(1)
       return 0
     }
     case 'stuck-queued-count': {
@@ -1171,9 +1306,55 @@ export function main(mode, env = process.env, stdout = process.stdout) {
       stdout.write(`status=${unvalidatedStatus(count)}\n`)
       return 0
     }
+    case 'event-caller-failure-count': {
+      // The event-triggered reusable-caller observer (issue #4311,
+      // the five workflows no startup-failure detector can see):
+      // add-help-wanted, assignment-helper, copilot-dco, feedback
+      // and label-helper run on `issues`/`issue_comment`/`pull_request`
+      // events, so the alert's workflow_run watch list never fires
+      // for them, RUNS_JQ's pull_request_target filter drops their
+      // startup failures, and SCHEDULED_WATCH_TABLE's schedule:
+      // keying has no cadence to compare against. A `workflow_run`
+      // arm can never observe them either (no downstream run starts
+      // for a startup_failure source) - the same argument that
+      // forced the patrol shape itself. The count comes from one
+      // repository-wide runs query over the window, the name filter
+      // riding in the --jq projection (the same split RUNS_JQ
+      // established), and the exit contract mirrors the other count
+      // modes - 0 on a successful query whether the count is zero or
+      // non-zero (the alarm branch belongs to the caller), 1 on a
+      // failed or unparsable query or a malformed window, so a dead
+      // query can never read as a clean window.
+      const repository = requireEnv('REPOSITORY', env)
+      const windowHours = eventCallerWindowHours(env)
+      const now = envNow(env)
+      const sinceIso = lookbackCutoff(windowHours, now)
+      const url = buildEventCallerFailureUrl(repository, sinceIso)
+      const ghBin = env.GH || 'gh'
+      const projection = `[.workflow_runs[] | select(.name as $n | ${JSON.stringify(EVENT_CALLER_WATCH_NAMES)} | index($n))] | length`
+      let count
+      try {
+        count = fetchActions(ghBin, url, MAX_BUFFER_BYTES, projection).trim()
+        if (!/^\d+$/.test(count)) {
+          throw new Error(`unexpected gh output (expected a count, got ${JSON.stringify(count)})`)
+        }
+      } catch (err) {
+        process.stderr.write(
+          `startup-failure-patrol.mjs: event-caller-failure-count: gh api failed for repo=${repository} status=startup_failure window=${sinceIso}..*: ${err.message}\n`,
+        )
+        process.exit(1)
+      }
+      // A non-zero count is the DETECTED state and still exits 0: the
+      // alarm branch (filing the event-caller issue, exiting 1 to red
+      // the caller) belongs to the caller, not this mode - the same
+      // polarity the other count modes carry for their windows.
+      stdout.write(`run_count=${count}\n`)
+      stdout.write(`status=${eventCallerStatus(count)}\n`)
+      return 0
+    }
     default:
       process.stderr.write(
-        `startup-failure-patrol.mjs: unknown mode '${mode}' (expected list-runs|patrol-body|clean-window-body|patrol-summary|stuck-queued-count|merged-fork-unvalidated-count)\n`,
+        `startup-failure-patrol.mjs: unknown mode '${mode}' (expected list-runs|patrol-body|clean-window-body|patrol-summary|stuck-queued-count|merged-fork-unvalidated-count|event-caller-failure-count)\n`,
       )
       process.exit(1)
   }
