@@ -69,6 +69,36 @@ export function listCatalogFiles(dirs, fs, cwd = process.cwd()) {
 }
 
 /**
+ * The shared catalog walk both pass functions ride: reads each file,
+ * skips unreadable ones (the same skip contract runSafetyScan carries),
+ * counts scanned files, and folds the per-file findings the pass's own
+ * visitor returns. Extracted when the second pass (#4322) arrived -
+ * both passes walk identically, so the walk lives in one place.
+ *
+ * @param {string[]} files - repo-relative paths
+ * @param {typeof import('node:fs')} fs - filesystem module
+ * @param {string} cwd - absolute base the paths resolve against
+ * @param {(filePath: string, content: string) => Array<object>} visit -
+ *   the pass's own per-file rule evaluation, returning its findings
+ * @returns {{filesScanned: number, findings: Array<object>}}
+ */
+function walkCatalog(files, fs, cwd, visit) {
+  const findings = []
+  let filesScanned = 0
+  for (const filePath of files) {
+    let content
+    try {
+      content = fs.readFileSync(cwd ? `${cwd}/${filePath}` : filePath, 'utf8')
+    } catch {
+      continue
+    }
+    filesScanned += 1
+    findings.push(...visit(filePath, content))
+  }
+  return { filesScanned, findings }
+}
+
+/**
  * Runs the workflow's own safety rules over the shipped catalog.
  *
  * @param {string[]} files - repo-relative paths
@@ -77,21 +107,10 @@ export function listCatalogFiles(dirs, fs, cwd = process.cwd()) {
  * @returns {{filesScanned: number, findings: Array<{filePath: string, message: string}>}}
  */
 export function scanCatalog(files, fs, cwd = process.cwd()) {
-  const findings = []
-  let filesScanned = 0
-  for (const filePath of files) {
-    let content
-    try {
-      content = fs.readFileSync(cwd ? `${cwd}/${filePath}` : filePath, 'utf8')
-    } catch {
-      // Same skip contract runSafetyScan carries for unreadable files.
-      continue
-    }
-    filesScanned += 1
+  return walkCatalog(files, fs, cwd, (filePath, content) => {
     const { errors } = scanFileForSafetyIssues(filePath, content)
-    for (const message of errors) findings.push({ filePath, message })
-  }
-  return { filesScanned, findings }
+    return errors.map(message => ({ filePath, message }))
+  })
 }
 
 /**
@@ -142,22 +161,11 @@ export { isMaliciousAllowlisted }
  * @returns {{filesScanned: number, findings: Array<{filePath: string, type: string, value: string}>}}
  */
 export function scanCatalogMalicious(files, fs, cwd = process.cwd()) {
-  const findings = []
-  let filesScanned = 0
-  for (const filePath of files) {
-    let content
-    try {
-      content = fs.readFileSync(cwd ? `${cwd}/${filePath}` : filePath, 'utf8')
-    } catch {
-      continue
-    }
-    filesScanned += 1
+  return walkCatalog(files, fs, cwd, (filePath, content) => {
     const result = scanMissionFile(content)
-    if (result.error) continue
-    for (const finding of result.scan?.malicious?.findings ?? []) {
-      if (isMaliciousAllowlisted(filePath, finding)) continue
-      findings.push({ filePath, type: finding.type, value: finding.value })
-    }
-  }
-  return { filesScanned, findings }
+    if (result.error) return []
+    return (result.scan?.malicious?.findings ?? [])
+      .filter(finding => !isMaliciousAllowlisted(filePath, finding))
+      .map(finding => ({ filePath, type: finding.type, value: finding.value }))
+  })
 }
