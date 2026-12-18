@@ -1343,6 +1343,56 @@ still works from any checkout between runs:
 `SCAN_JOB_STATUS=success SCAN_WORKFLOW=stale
 REPOSITORY=kubestellar/console-kb node scripts/scan-summary.mjs`.
 
+An eleventh gap of the same family exists on the alert layer's
+dispatch workflow itself: `scheduled-workflow-failure-issue.yml`
+("Open Issue on Scheduled Workflow Failure") files every
+`Workflow failure:` tracker the records above justify, but its own
+runs leave no bounded, machine-readable record - no `*_SUMMARY:` line
+in any step log, no `$GITHUB_STEP_SUMMARY` entry. Verified live
+2026-12-18 on firing run 49734672045 (concluded `success` after
+commenting on tracker #4278): zero `SUMMARY` record matches in the
+whole log, the only evidence of what the run did being the echoed
+`gh issue comment` block and the resulting issue-URL line. The
+skipped majority is worse: 5351 lifetime runs with the newest 100 all
+`skipped` (the `if:` gate correctly rejecting green watched
+completions), and a skipped run produces zero log lines at all, so
+"the alert saw a green run and correctly did nothing" and "the
+alert's gate drifted so far it never admits anything" read
+identically from the Actions tab - the canary's liveness leg covers
+the never-triggers direction and its health leg the failing one, but
+neither says what a single run DID. This is the class both siblings
+closed for the same workflow this week (homebrew-tap #1113, closed by
+PR #1115; console-marketplace #1428, closed by PR #1430). The tested
+script half has landed: `scripts/alert-issue-summary.mjs` with its
+pure helpers in `scripts/lib/alert-issue-summary.mjs` emit the
+bounded `alert-issue-summary` record (status, job, action,
+watched_count, repository), keyed on the job's own outcome through
+`ALERT_ISSUE_JOB_STATUS` - never on the job's log, because the log is
+exactly what the gap leaves empty - with the `action` leg naming what
+the filing arms did (`comment`/`issue`, `none` for a measured
+did-nothing, the literal `unknown` when unmeasured - never `none`, so
+a gated-out run and a measured did-nothing stay distinguishable), a
+status/action coherence guard that refuses the pairs a wired run can
+never produce, and `watched_count` derived at run time from the
+workflow's own `on.workflow_run.workflows:` watch list (never a
+pasted constant, the homebrew-tap #810 lesson). `skipped` maps to
+`skip` at info level and exit 0 - the job's correct, by-design state
+for a green source run (the polarity the tap sibling's landed script
+established) - so a wired `if: always()` summary step never reddens
+every by-design skip. The event is registered in
+`render-ci-step-summary.mjs`'s `KNOWN_EVENTS`, and coverage is in
+`scripts/__tests__/alert-issue-summary.test.mjs` (in-process, per the
+CLI entry coverage floor). No workflow step invokes the script yet:
+the wiring half - the two filing steps' write-ahead
+`alert_issue_action=` output re-publications plus one
+`if: always()` step at the end of the `open-issue` job - is
+Prevention spec 19 in the scheduled-workflow-failure runbook,
+waiting for a workflows-capable lane; this lane's token cannot push
+`.github/workflows/**`. The by-hand form works from any checkout
+between runs: `ALERT_ISSUE_JOB_STATUS=success
+ALERT_ISSUE_ACTION=comment REPOSITORY=kubestellar/console-kb node
+scripts/alert-issue-summary.mjs`.
+
 ## References
 
 

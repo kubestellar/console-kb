@@ -2393,3 +2393,101 @@ Operational notes:
 ```sh
 REPOSITORY=kubestellar/console-kb node scripts/startup-failure-patrol.mjs event-caller-failure-count
 ```
+
+### Spec 19: `scheduled-workflow-failure-issue.yml` alert-issue-summary step (the dispatch layer's own record, from #4296's folded finding)
+
+Not yet landed. The tested script half exists on `master`:
+`scripts/alert-issue-summary.mjs` with its pure helpers in
+`scripts/lib/alert-issue-summary.mjs` (the `alert-issue-summary`
+record - status, job, action, watched_count, repository - keyed on
+the job's own outcome through `ALERT_ISSUE_JOB_STATUS`, never on the
+job's log), pinned by `scripts/__tests__/alert-issue-summary.test.mjs`
+and registered in `render-ci-step-summary.mjs`'s `KNOWN_EVENTS`. No
+executed line of any workflow invokes the script yet. This spec is
+the durable in-repo home for the step YAML.
+
+The gap this step closes: the dispatch workflow is the only automated
+detector for a job-level `failure` of every workflow in this
+runbook's Scope table and the only filer of every
+`Workflow failure:` tracker, but its own runs leave nothing
+machine-readable behind. Verified live 2026-12-18 on firing run
+49734672045 (concluded `success` after commenting on tracker #4278):
+zero `SUMMARY` record matches in the whole log. The skipped majority
+produces no log at all (5351 lifetime runs, the newest 100 all
+`skipped`), so "the alert saw a green run and correctly did nothing"
+and "the alert's gate drifted so far it never admits anything" read
+identically from the Actions tab. This is the class both siblings
+closed for the same workflow (homebrew-tap #1113/PR #1115,
+console-marketplace #1428/PR #1430).
+
+The wiring has two parts. First, the two filing arms re-publish their
+action write-ahead of the `gh` call they precede (the #4269 shape, so
+a `gh` failure under `set -e` can no longer lose the write while the
+filing may have landed server-side). In `Comment on existing issue`,
+before the `gh issue comment` call:
+
+```yaml
+          echo "alert_issue_action=comment" >> "$GITHUB_OUTPUT"
+```
+
+In `Open new issue`, before the `gh issue create` call:
+
+```yaml
+          echo "alert_issue_action=issue" >> "$GITHUB_OUTPUT"
+```
+
+Second, one summary step at the end of the `open-issue` job:
+
+```yaml
+      - name: Emit CI-observability summary
+        if: always()
+        env:
+          ALERT_ISSUE_JOB_STATUS: ${{ job.status }}
+          ALERT_ISSUE_ACTION: ${{ steps.comment-on-existing-issue.outputs.alert_issue_action || steps.open-new-issue.outputs.alert_issue_action || 'unknown' }}
+          REPOSITORY: ${{ github.repository }}
+        run: node scripts/alert-issue-summary.mjs
+```
+
+The two filing steps need `id:` values for the summary step's
+fall-through binding to read (`id: comment-on-existing-issue` and
+`id: open-new-issue`; the two steps are gated on opposite
+`steps.check.outputs.exists` values so at most one writes an output,
+and the chain's order between them is therefore moot - unlike the
+canary record's CANARY_ACTION chain, whose last-run-first rule
+exists because multiple pass arms there always write `none`).
+
+Operational notes:
+
+- `if: always()` is load-bearing: the record must be emitted on the
+  failed path too, because a dead dedup query or a failed `gh` filing
+  call otherwise leaves the run's only observables in free text.
+- `skipped` maps to `skip` at info level and exit 0 - the job's
+  correct, by-design state for a green source run (the polarity the
+  homebrew-tap sibling's landed `alert_issue_summary.sh` established
+  for this workflow, and the deliberate difference from the
+  lint/scan records, whose `skipped` is `fail` because a skipped
+  check is no window at all; here the skip IS the healthy gate
+  outcome). A wired summary step therefore never reddens every
+  by-design skip, while `failure`/`cancelled` stay `fail` and exit 1
+  after emitting (emit-before-exit).
+- The `action` leg defaults to the literal `unknown` - never `none` -
+  so a gated-out run and a measured did-nothing stay
+  distinguishable, and the coherence guard in the script refuses a
+  skipped status carrying a filing action before any emission.
+- `watched_count` is derived at run time from the workflow's own
+  `on.workflow_run.workflows:` watch list (the script reads the file
+  in the checkout); no count is pasted into the step (the tap #810
+  lesson).
+- The by-hand form works from any checkout between runs:
+
+```sh
+ALERT_ISSUE_JOB_STATUS=success ALERT_ISSUE_ACTION=comment \
+REPOSITORY=kubestellar/console-kb node scripts/alert-issue-summary.mjs
+```
+
+- When this lands, flip the recorded-broken-state constant in the
+  wiring doc-drift suite added with this spec (see below) in the same
+  change, exactly as spec 15's landing flips its
+  `SUMMARY_STEP_INVOKE`, and extend the `SPLIT_HALVES` enumeration in
+  `scripts/__tests__/workflow-half-tracker-drift.test.mjs` with this
+  spec's entry.

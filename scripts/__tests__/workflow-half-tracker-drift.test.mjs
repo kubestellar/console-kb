@@ -199,6 +199,16 @@ const SPLIT_HALVES = [
     // part the script must keep defining is the record it emits.
     scriptNeedle: 'scan-summary',
   },
+  {
+    name: 'alert-dispatch observability-summary step',
+    modeString: 'node scripts/alert-issue-summary.mjs',
+    specHeading:
+      '### Spec 19: `scheduled-workflow-failure-issue.yml` alert-issue-summary step (the dispatch layer\'s own record, from #4296\'s folded finding)',
+    script: 'scripts/alert-issue-summary.mjs',
+    // The invocation names the script's own file, so the load-bearing
+    // part the script must keep defining is the record it emits.
+    scriptNeedle: 'alert-issue-summary',
+  },
 ]
 
 describe('workflow-half tracker drift guards', () => {
