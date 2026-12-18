@@ -349,6 +349,7 @@ export function buildStepSummaryMarkdown(summary) {
  */
 export const CLI_ENTRY_FLOORS = {
   'advanced-quality-scorer.mjs': 98, // measured 100.00 (CI + local)
+  'alert-issue-summary.mjs': 92.29, // measured 94.29 (local; the alert dispatch workflow's record, issue #4296's folded finding - the runCli suite __tests__/alert-issue-summary.test.mjs drives every arm but the argv[1] CLI-entry guard line, the same shape lint-summary.mjs's and scan-summary.mjs's floors record)
   'build-index.mjs': 93.29, // measured 95.29 (CI + local)
   'check-burst-tracker-closes.mjs': 95.8, // measured 97.80 (CI + local)
   'check-exec-sites-ledger.mjs': 93.55, // measured 95.55 (CI + local)

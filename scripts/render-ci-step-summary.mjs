@@ -103,6 +103,7 @@ import { CANARY_SUMMARY_ROWS } from './lib/alert-canary.mjs'
 import { SCHEDULED_STALENESS_ROWS } from './lib/scheduled-set-staleness.mjs'
 import { LINT_SUMMARY_ROWS } from './lib/lint-summary.mjs'
 import { SCAN_SUMMARY_ROWS } from './lib/scan-summary.mjs'
+import { ALERT_ISSUE_SUMMARY_ROWS } from './lib/alert-issue-summary.mjs'
 
 /**
  * Known summary events this renderer understands, and how to format them.
@@ -384,6 +385,28 @@ export const KNOWN_EVENTS = {
     // as a pass.
     result: s =>
       (s.status === 'pass' ? '✅ pass'
+        : s.status === 'fail' ? '❌ fail'
+        : '❓ unknown'),
+  },
+  'alert-issue-summary': {
+    // The (record key, table label) pairs live in
+    // lib/alert-issue-summary.mjs next to the record builder, so the
+    // table this renderer posts from a tee'd log and the table
+    // scripts/alert-issue-summary.mjs appends in-process cannot drift
+    // apart (the SCAN_SUMMARY_ROWS / PATROL_SUMMARY_ROWS convention).
+    fields: ALERT_ISSUE_SUMMARY_ROWS,
+    // `status` keys on the dispatch JOB's own outcome, never on the
+    // job's log (the log is exactly what the gap leaves empty on a
+    // firing run): `skip` is the job's correct, by-design state for a
+    // green source run (the `if:` gate correctly rejected it - the
+    // record exists to name that state, not to fail it, the polarity
+    // the homebrew-tap sibling's landed script carries), `fail`
+    // covers failure/cancelled alike because both leave the alert's
+    // filing duty unperformed by that run, and `unknown` (the
+    // caller's absent-value default) must never read as a pass.
+    result: s =>
+      (s.status === 'pass' ? '✅ pass'
+        : s.status === 'skip' ? '⏭️ skip'
         : s.status === 'fail' ? '❌ fail'
         : '❓ unknown'),
   },
