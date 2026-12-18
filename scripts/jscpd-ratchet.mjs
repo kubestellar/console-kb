@@ -53,6 +53,22 @@ export function summaryTableRows(clones, baselineClones, status) {
   ];
 }
 
+// The ratchet body runs only when this file is invoked as a script
+// (`node jscpd-ratchet.mjs` from the scripts-tests.yml duplication-check
+// job and `npm run duplication-check`). The same import.meta.url guard
+// scan-pr.mjs, check-burst-tracker-closes.mjs and
+// score-and-merge-mission-prs.mjs already carry is load-bearing here:
+// __tests__/jscpd-ratchet.cli.test.mjs imports this module for
+// classifyRatchet/summaryTableRows/JSCPD_VERSION, and before the guard
+// that import executed the whole CLI inside the vitest worker - reading
+// scripts/jscpd-baseline.json from the worker's cwd, shelling out to the
+// REAL npx jscpd over scripts/ (no stub on the import-time PATH), and
+// calling process.exit(1) when the merged tree carried one clone above
+// the baseline. That killed the whole suite as a "Failed Suites" error
+// on PR runs whose tree was mid-ratchet (run 50277592191, 2026-12-18:
+// 6 clones > baseline 5 from the #4325 merge; the exit fired at the
+// import, before any of the file's own tests ran).
+if (import.meta.url === `file://${process.argv[1]}`) {
 const baselinePath = 'jscpd-baseline.json';
 const baseline = JSON.parse(readFileSync(baselinePath, 'utf8'));
 const outDir = mkdtempSync(join(tmpdir(), 'jscpd-'));
@@ -87,4 +103,5 @@ try {
   }
 } finally {
   rmSync(outDir, { recursive: true, force: true });
+}
 }

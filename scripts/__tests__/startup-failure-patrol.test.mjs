@@ -333,7 +333,10 @@ describe('pagination contract', () => {
   })
 })
 
-describe('CLI list-runs (stubbed gh)', () => {
+// Same spawn shape as the stubbed-gh describes around it (CLI subprocess
+// + bash wrapper + Node stub per call), so the same 30s ceiling applies
+// here rather than only to the modes added later.
+describe('CLI list-runs (stubbed gh)', { timeout: 30_000 }, () => {
   // Stubs live in a per-suite tmpdir (created once, removed afterAll):
   // the repo tree stays clean and parallel suites cannot collide on
   // shared fixture filenames.
@@ -1857,7 +1860,7 @@ describe('CLI mode guard', () => {
 // so a dead query can never read as a clean window), the threshold
 // guard (malformed STUCK_THRESHOLD_HOURS fails loudly), and the
 // status vocabulary.
-describe('stuck-queued-count (stubbed gh)', () => {
+describe('stuck-queued-count (stubbed gh)', { timeout: 30_000 }, () => {
   // Stubs live in a per-suite tmpdir (created once, removed
   // afterAll): the repo tree stays clean and parallel suites cannot
   // collide on shared fixture filenames.
@@ -2089,7 +2092,7 @@ process.exit(${exitCode})
 // and the no-count-line-on-a-dead-query contract (a caller parsing
 // run_count must break on a dead query, never read a partial or
 // stale value as a window).
-describe('event-caller-failure-count (stubbed gh)', () => {
+describe('event-caller-failure-count (stubbed gh)', { timeout: 30_000 }, () => {
   // A stub gh whose pages are fixed text: page 1 and (optionally)
   // page 2 bodies, argv appended per call. A page 2 request with no
   // page-2 body answers the page-1 body again (the walk stops on
@@ -2505,7 +2508,16 @@ describe('event-caller-failure-count lib helpers', () => {
 // page + per-run jobs count), the clean/detected/query_error polarity
 // (a dead query at either stage must never read as a clean window),
 // and the page-cap refusal (never silently truncate).
-describe('merged-fork-unvalidated-count (stubbed gh)', () => {
+// Every it() in this describe spawns the CLI as a subprocess against a
+// stub gh, and the stub itself is a Node script behind a bash wrapper, so
+// one test costs 3+ process spawns (CLI + wrapper + stub) plus a route
+// table read per stage: measured 0.8-1.3s per it() warm on an idle box,
+// and the cold full-suite battery on 2026-12-18 timed the clean-window
+// test out at the 5000ms default (180 tests otherwise green in the same
+// file at a 20s timeout). The 30s ceiling is the same budget the
+// burst-audit cap walks carry (#4191/#4316); the assertions' polarity,
+// not the spawn cost, is what these tests pin.
+describe('merged-fork-unvalidated-count (stubbed gh)', { timeout: 30_000 }, () => {
   const stubDir = mkdtempSync(join(tmpdir(), 'patrol-unvalidated-stub-'))
   afterAll(() => rmSync(stubDir, { recursive: true, force: true }))
 

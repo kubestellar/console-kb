@@ -153,7 +153,15 @@ describe('scheduled-set-staleness lib', () => {
   })
 })
 
-describe('workflow-failure-notify.mjs scheduled-staleness CLI', () => {
+// The CLI describes spawn one workflow-failure-notify.mjs subprocess per
+// it() against a stub gh (itself a /bin/sh script), so each test pays a
+// double process spawn plus the notify module graph; measured up to
+// ~0.7s per it() under load, and the cold full-suite battery on
+// 2026-12-18 timed one of these CLI its out at the 5000ms default while
+// the warm rerun passed the file in 5.2s. The 30s ceiling matches the
+// sibling spawn-based suites' budget; the contracts these tests pin are
+// output shape and exit polarity, not spawn speed.
+describe('workflow-failure-notify.mjs scheduled-staleness CLI', { timeout: 30_000 }, () => {
   it('prints late lines and the late_count summary on a healthy set', () => {
     // A run created one hour ago: inside every period+grace budget.
     const oneHourAgo = new Date(Date.now() - 3_600_000).toISOString()
