@@ -6,7 +6,7 @@
   "authorGithub": "bmvinay7",
   "mission": {
     "title": "Install and Configure Falco on Kubernetes",
-    "description": "Falco is a CNCF graduated runtime security tool that detects abnormal behavior on hosts and containers by reading kernel events through a BPF probe. This mission installs Falco via the official Helm chart into a dedicated falco namespace, configures it to use the ruleset embedded in the Falco image so the pods come up cleanly even on restricted-egress clusters, and validates that the BPF driver is running. Two correctness fixes vs the previous mission revision: pass the chart version (8.0.1) instead of the app version (0.43.0), and disable the falcoctl artifact installer that crash-loops the init container when the cluster cannot reach falcosecurity.github.io.",
+    "description": "Falco is a CNCF graduated runtime security tool that detects abnormal behavior on hosts and containers by reading kernel events through a BPF probe. This mission installs Falco via the official Helm chart into a dedicated falco namespace, configures it to use the ruleset embedded in the Falco image so the pods come up cleanly even on restricted-egress clusters, and validates that the BPF driver is running. Two correctness fixes vs the previous mission revision: pass the chart version (9.2.2) instead of the app version (0.45.2), and disable the falcoctl artifact installer that crash-loops the init container when the cluster cannot reach falcosecurity.github.io.",
     "type": "deploy",
     "status": "completed",
     "steps": [
@@ -19,10 +19,10 @@
         ]
       },
       {
-        "title": "Install Falco using chart 8.0.1 (app v0.43.0) with the embedded ruleset",
+        "title": "Install Falco using chart 9.2.2 (app v0.45.2) with the embedded ruleset",
         "description": "The Helm --version flag takes the CHART version, not the application version. Chart 9.2.2 maps to Falco app v0.45.2. Passing an app version like --version 0.45.1 fails with 'chart not found'. Confirm the mapping with helm search repo falcosecurity/falco --versions.\n\nThe two falcoctl --set flags disable the runtime rule downloader. By default the falcoctl-artifact-install init container fetches https://falcosecurity.github.io/falcoctl/index.yaml at pod startup. On clusters with restricted egress (kind, k3d, air-gapped, corporate networks blocking github.io) this hangs and the init container crash-loops. Disabling the downloader is the documented way to use the snapshot of the official ruleset that is baked into the Falco image. Re-enable it later if your cluster has reliable outbound HTTPS to github.io and you want automatic rule updates.\n\n```bash\nhelm install falco falcosecurity/falco \\\n  --namespace falco --create-namespace \\\n  --version 9.2.2 \\\n  --set falcoctl.artifact.install.enabled=false \\\n  --set falcoctl.artifact.follow.enabled=false\n```",
         "commands": [
-          "helm install falco falcosecurity/falco --namespace falco --create-namespace --version 8.0.1 --set falcoctl.artifact.install.enabled=false --set falcoctl.artifact.follow.enabled=false"
+          "helm install falco falcosecurity/falco --namespace falco --create-namespace --version 9.2.2 --set falcoctl.artifact.install.enabled=false --set falcoctl.artifact.follow.enabled=false"
         ]
       },
       {
@@ -84,11 +84,11 @@
       },
       {
         "title": "Refresh the chart index and helm-upgrade Falco",
-        "description": "Check https://github.com/falcosecurity/charts/releases for the latest chart version and substitute it for `<NEW_VERSION>`.\nFind the chart version that matches your target Falco app version with helm search repo falcosecurity/falco --versions. Pass the chart version to --version. Keep the falcoctl --set flags consistent with the install or your pod will start trying to download rules again.\n\n```bash\nhelm repo update\nhelm search repo falcosecurity/falco --versions | head -5\nhelm upgrade falco falcosecurity/falco \\\n  --namespace falco \\\n  --version <NEW_VERSION> \\\n  --reuse-values\nkubectl rollout status daemonset/falco -n falco --timeout=300s\n```",
+        "description": "This mission targets chart 9.2.2. Check https://github.com/falcosecurity/charts/releases before selecting a different version.\nFind the chart version that matches your target Falco app version with helm search repo falcosecurity/falco --versions. Pass the chart version to --version. Keep the falcoctl --set flags consistent with the install or your pod will start trying to download rules again.\n\n```bash\nhelm repo update\nhelm search repo falcosecurity/falco --versions | head -5\nhelm upgrade falco falcosecurity/falco \\\n  --namespace falco \\\n  --version 9.2.2 \\\n  --reuse-values\nkubectl rollout status daemonset/falco -n falco --timeout=300s\n```",
         "commands": [
           "helm repo update",
           "helm search repo falcosecurity/falco --versions | head -5",
-          "helm upgrade falco falcosecurity/falco --namespace falco --version 8.0.1 --reuse-values",
+          "helm upgrade falco falcosecurity/falco --namespace falco --version 9.2.2 --reuse-values",
           "kubectl rollout status daemonset/falco -n falco --timeout=300s"
         ]
       },
@@ -103,16 +103,16 @@
     ],
     "troubleshooting": [
       {
-        "title": "helm install fails with 'no chart version found for falco-0.43.0'",
-        "description": "**Cause:** The Helm --version flag expects the CHART version, not the Falco application version. v0.43.0 is the app version. The matching chart version is 8.0.1, returned by helm search repo falcosecurity/falco --versions.\n\n**Fix:**\nRun helm install with --version 8.0.1. Look up the chart-to-app mapping with helm search repo falcosecurity/falco --versions whenever you target a new app version."
+        "title": "helm install fails with 'no chart version found for falco-0.45.2'",
+        "description": "**Cause:** The Helm --version flag expects the CHART version, not the Falco application version. v0.45.2 is the app version. The matching chart version is 9.2.2, returned by helm search repo falcosecurity/falco --versions.\n\n**Fix:**\nRun helm install with --version 9.2.2. Look up the chart-to-app mapping with helm search repo falcosecurity/falco --versions whenever you target a new app version."
       },
       {
         "title": "falcoctl-artifact-install init container is in CrashLoopBackOff",
-        "description": "**Cause:** By default the falcoctl-artifact-install init container fetches https://falcosecurity.github.io/falcoctl/index.yaml at pod startup and downloads the latest rule artifact. On clusters with restricted or flaky egress (kind, k3d, air-gapped, corporate networks blocking github.io) this hangs and the init container errors out with a 'dial tcp ...:443: i/o timeout'. The pod stays in Init:CrashLoopBackOff. The Falco image already contains a snapshot of the official rules, so the runtime fetch is optional.\n\n**Fix:**\nUpgrade with the two falcoctl artifact flags disabled to use the embedded ruleset.\n\n```bash\nhelm upgrade falco falcosecurity/falco \\\n  --namespace falco \\\n  --version 8.0.1 \\\n  --set falcoctl.artifact.install.enabled=false \\\n  --set falcoctl.artifact.follow.enabled=false\n```\n\nThis is the upstream-documented path for clusters that cannot reach the falcoctl artifact registry. Trade-off: rule updates published after your Falco image was built will not be picked up automatically. Re-enable both flags when your cluster has reliable HTTPS egress to github.io if you want automatic rule updates."
+        "description": "**Cause:** By default the falcoctl-artifact-install init container fetches https://falcosecurity.github.io/falcoctl/index.yaml at pod startup and downloads the latest rule artifact. On clusters with restricted or flaky egress (kind, k3d, air-gapped, corporate networks blocking github.io) this hangs and the init container errors out with a 'dial tcp ...:443: i/o timeout'. The pod stays in Init:CrashLoopBackOff. The Falco image already contains a snapshot of the official rules, so the runtime fetch is optional.\n\n**Fix:**\nUpgrade with the two falcoctl artifact flags disabled to use the embedded ruleset.\n\n```bash\nhelm upgrade falco falcosecurity/falco \\\n  --namespace falco \\\n  --version 9.2.2 \\\n  --set falcoctl.artifact.install.enabled=false \\\n  --set falcoctl.artifact.follow.enabled=false\n```\n\nThis is the upstream-documented path for clusters that cannot reach the falcoctl artifact registry. Trade-off: rule updates published after your Falco image was built will not be picked up automatically. Re-enable both flags when your cluster has reliable HTTPS egress to github.io if you want automatic rule updates."
       },
       {
         "title": "Falco pod stuck in Init:0/2 with 'image pull' errors on slow networks",
-        "description": "**Cause:** The Falco chart pulls falco, falcoctl, and (for the modern-bpf driver) sometimes a driver-loader image. On slow or saturated networks one of the pulls can time out, leaving the pod in ImagePullBackOff or its init step hung.\n\n**Fix:**\nDelete the stuck pod with kubectl delete pod -n falco -l app.kubernetes.io/name=falco so the kubelet retries the pull. If pulls keep timing out, pre-pull on each node with crictl pull falcosecurity/falco:0.43.0 (kind: docker exec kb-test-control-plane crictl pull falcosecurity/falco:0.43.0)."
+        "description": "**Cause:** The Falco chart pulls falco, falcoctl, and (for the modern-bpf driver) sometimes a driver-loader image. On slow or saturated networks one of the pulls can time out, leaving the pod in ImagePullBackOff or its init step hung.\n\n**Fix:**\nDelete the stuck pod with kubectl delete pod -n falco -l app.kubernetes.io/name=falco so the kubelet retries the pull. If pulls keep timing out, pre-pull on each node with crictl pull falcosecurity/falco:0.45.2 (kind: docker exec kb-test-control-plane crictl pull falcosecurity/falco:0.45.2)."
       },
       {
         "title": "Falco pod is Running but no events appear in the logs",
@@ -120,11 +120,11 @@
       },
       {
         "title": "Falco pod is OOMKilled",
-        "description": "**Cause:** The default chart memory limit (512Mi) is enough for an idle cluster but can be exceeded on busy nodes with high syscall throughput.\n\n**Fix:**\nIncrease the memory limit in the chart values and helm-upgrade.\n\n```bash\nhelm upgrade falco falcosecurity/falco \\\n  --namespace falco \\\n  --version 8.0.1 \\\n  --reuse-values \\\n  --set resources.limits.memory=1Gi \\\n  --set resources.requests.memory=512Mi\n```"
+        "description": "**Cause:** The default chart memory limit (1024Mi) is enough for an idle cluster but can be exceeded on busy nodes with high syscall throughput.\n\n**Fix:**\nIncrease the memory limit in the chart values and helm-upgrade.\n\n```bash\nhelm upgrade falco falcosecurity/falco \\\n  --namespace falco \\\n  --version 9.2.2 \\\n  --reuse-values \\\n  --set resources.limits.memory=2Gi \\\n  --set resources.requests.memory=512Mi\n```"
       },
       {
         "title": "BPF probe fails to attach on the kernel running on this node",
-        "description": "**Cause:** The modern-bpf driver requires CO-RE-capable kernels (Linux 5.8 and newer for the full feature set, 4.18 with reduced features). Some hardened or older distributions strip BTF info or specific tracepoints, which prevents the probe from attaching.\n\n**Fix:**\nFall back to the kernel-module driver if your kernel does not support modern-bpf, or to legacy-bpf as a middle ground.\n\n```bash\nhelm upgrade falco falcosecurity/falco \\\n  --namespace falco \\\n  --version 8.0.1 \\\n  --reuse-values \\\n  --set driver.kind=kmod\n```\n\nThe kmod driver builds a kernel module on first start and requires kernel headers on the node."
+        "description": "**Cause:** The modern-bpf driver (modern_ebpf in chart values) requires CO-RE-capable kernels (Linux 5.8 and newer for the full feature set, 4.18 with reduced features). Some hardened or older distributions strip BTF info or specific tracepoints, which prevents the probe from attaching.\n\n**Fix:**\nFall back to the kernel-module driver (driver.kind=kmod) if your kernel does not support modern eBPF.\n\n```bash\nhelm upgrade falco falcosecurity/falco \\\n  --namespace falco \\\n  --version 9.2.2 \\\n  --reuse-values \\\n  --set driver.kind=kmod\n```\n\nIf the driver loader needs to build a kernel module, matching kernel headers must be available on the node."
       }
     ],
     "versionNotes": [
@@ -133,10 +133,16 @@
         "changes": "Modern Falco chart layout with the falcoctl artifact downloader enabled by default. Ships the four-stage init pipeline: falcoctl-artifact-install, falcoctl-artifact-follow, falco-driver-loader, then the falco main container. The artifact install stage requires HTTPS egress to falcosecurity.github.io unless disabled.",
         "deprecations": "Older mission revisions referenced --version 0.43.0 (the app version). The Falco chart switched to a separate chart-version line (8.x.y) starting with chart 3.0.0 (Feb 2023). Always look up the chart version before passing --version.",
         "migrationSteps": "When upgrading from a pre-3.0.0 chart, helm uninstall the old release and helm install fresh with the new chart, because the Helm-managed resource shapes changed substantially in 3.0.0."
+      },
+      {
+        "version": "falco chart 9.2.2 (app v0.45.2)",
+        "changes": "Align installation, upgrade, and troubleshooting to chart 9.2.2. The chart enables falcoctl artifact install (init container) and follow (sidecar) by default, uses driver.kind=auto, and sets a 512Mi memory request and 1024Mi memory limit.",
+        "deprecations": "The Helm --version flag still expects the chart version, not the application version. Legacy eBPF is not listed as a driver option in this chart; use modern_ebpf or kmod.",
+        "migrationSteps": "Refresh the Helm repository, upgrade to chart 9.2.2 using --reuse-values, and retain the disabled artifact install/follow settings for restricted-egress clusters. Verify the DaemonSet rollout and Falco logs after upgrading."
       }
     ],
     "resolution": {
-      "summary": "After helm-installing chart 8.0.1 with the falcoctl artifact flags disabled, the falco DaemonSet rolls out and each pod reports 1/1 Ready with the falco container in Running state. Reading /etc/shadow inside any pod produces a 'Sensitive file opened for reading by non-trusted program' Warning event in the Falco logs, confirming the BPF probe is attached and the embedded ruleset is loaded. The root cause of the previous mission failing on kind and other restricted-egress clusters was that helm install --version 0.43.0 always errored with 'chart not found' because 0.43.0 is the app version not the chart version, and that even when the chart version was correct the falcoctl-artifact-install init container hung trying to reach falcosecurity.github.io and crash-looped the pod. This corrected mission pins chart 8.0.1, disables the runtime artifact downloader so the embedded ruleset is used, waits for the DaemonSet rollout, and triggers a sample event to validate end-to-end.",
+      "summary": "After helm-installing chart 9.2.2 with the falcoctl artifact flags disabled, the expected result is that the falco DaemonSet rolls out and each pod reports 1/1 Ready with the falco container in Running state. Reading /etc/shadow inside any pod produces a 'Sensitive file opened for reading by non-trusted program' Warning event in the Falco logs, confirming the BPF probe is attached and the embedded ruleset is loaded. The root cause of the previous mission failing on kind and other restricted-egress clusters was that an earlier revision used helm install --version 0.43.0, which failed with 'chart not found' because 0.43.0 was the app version, not the chart version, and that even when the chart version was correct the falcoctl-artifact-install init container hung trying to reach falcosecurity.github.io and crash-looped the pod. This corrected mission pins chart 9.2.2, disables the runtime artifact downloader so the embedded ruleset is used, waits for the DaemonSet rollout, and triggers a sample event to validate end-to-end.",
       "codeSnippets": [
         "helm repo add falcosecurity https://falcosecurity.github.io/charts\nhelm repo update",
         "helm install falco falcosecurity/falco --namespace falco --create-namespace --version 9.2.2 --set falcoctl.artifact.install.enabled=false --set falcoctl.artifact.follow.enabled=false",
