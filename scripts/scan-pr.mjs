@@ -74,10 +74,80 @@ export function runScan(files, { isFullScan } = {}) {
 }
 
 /**
+ * The maximum number of bytes of the rendered report ONE stdout call may
+ * carry (issue #4338, the giant-write loss class).
+ *
+ * `runCli` used to hand the whole per-file Markdown report to a single
+ * `stdout(report)` call - ~452KB on the 1,747-file catalog. The Actions
+ * runner stores only the first 64 KiB (65,536 bytes) of one oversized
+ * stdout write, cutting mid-line, and every subsequent stream event from
+ * that write is silently absent from the stored log. Verified live on six
+ * `--all` runs (2026-10-03 through 2026-12-18): all cut at the same
+ * content point, all carrying zero `mission-scan-summary` lines - the
+ * record PR #3324 landed for issue #3252 never survived the majority
+ * path it was filed for. The counterexample that pins the mechanism:
+ * `validate-schema.mjs` logs the same-size catalog one line per file and
+ * its record survives the same workflow shape, so the loss is a property
+ * of the single oversized write, not of the total output size.
+ *
+ * 16 KiB is comfortably under the 64 KiB threshold while keeping the
+ * chunk count small (a full-catalog report is ~28 chunks, not thousands
+ * of per-line calls). The bound is exported so the drift suite can pin
+ * it below the measured threshold.
+ */
+export const REPORT_WRITE_CHUNK_BYTES = 16 * 1024;
+
+/**
+ * Splits `text` into ordered chunks of at most `chunkBytes` UTF-8 bytes
+ * (issue #4338's chunker): every byte is delivered exactly once, in
+ * order, and every chunk except the last is exactly the bound. Slicing
+ * by UTF-16 code units could split a surrogate pair or a multi-byte
+ * character at the boundary, so the split walks the string and only
+ * closes a chunk at a code-unit boundary whose accumulated UTF-8 byte
+ * length fits the bound (a trailing partial character rolls into the
+ * next chunk).
+ *
+ * @param {string} text - the report string to chunk
+ * @param {number} [chunkBytes] - the per-chunk byte bound
+ * @returns {string[]} ordered chunks whose concatenation is `text`
+ */
+export function chunkReportForStream(text, chunkBytes = REPORT_WRITE_CHUNK_BYTES) {
+  const chunks = [];
+  let start = 0;
+  while (start < text.length) {
+    let end = Math.min(start + chunkBytes, text.length);
+    // Shrink until the slice's UTF-8 byte length fits the bound: a
+    // multi-byte character straddling the boundary belongs to the next
+    // chunk, never to a truncated one.
+    while (end > start && Buffer.byteLength(text.slice(start, end), 'utf8') > chunkBytes) {
+      end--;
+    }
+    if (end === start) end = start + 1; // single char larger than the bound: deliver it whole
+    chunks.push(text.slice(start, end));
+    start = end;
+  }
+  return chunks;
+}
+
+// Back-compat alias for the drift suite's import surface: the chunk
+// count helper name the suite pins (`countReportChunks`) reads better
+// at the assertion site than the chunker's own name.
+export { chunkReportForStream as countReportChunks };
+
+/**
  * In-process CLI entry point. Runs the scan, writes `scan-results.md`,
  * mirrors the report into `$GITHUB_STEP_SUMMARY` when set, emits the
  * `mission-scan-summary` structured line, and returns a POSIX exit
  * code (0 = clean scan, 1 = at least one failure).
+ *
+ * Emission ORDER (issue #4338): the structured summary line is emitted
+ * BEFORE the report reaches stdout, and the report itself is written in
+ * bounded chunks (REPORT_WRITE_CHUNK_BYTES), never as one oversized
+ * string - the runner drops everything past the first 64 KiB of a
+ * single write, which silently swallowed this record on every `--all`
+ * run since PR #3324 landed it. The file destinations
+ * (`scan-results.md`, `$GITHUB_STEP_SUMMARY`) keep their single-write
+ * shape: they do not ride the runner's stdout log stream.
  *
  * `argv`, `env`, `stdout`, `stderr`, `clock`, `writeFile`, `appendFile`,
  * and `discoverFiles` are injectable so tests can drive the CLI path
@@ -131,17 +201,12 @@ export function runCli({
   const durationMs = clock() - startedAt;
 
   writeFile('scan-results.md', report, 'utf8');
-  stdout(report);
 
-  // Surface the same report in the GitHub Actions run summary for every
-  // trigger (PR, push, schedule, workflow_dispatch) — not just the PR-comment
-  // path — so a scheduled/push scan regressing is visible without opening raw
-  // logs. GITHUB_STEP_SUMMARY is already set by the Actions runner for every
-  // job; no workflow YAML change is required to write to it.
-  if (env.GITHUB_STEP_SUMMARY) {
-    appendFile(env.GITHUB_STEP_SUMMARY, `${report}\n`, 'utf8');
-  }
-
+  // Emit the structured record BEFORE any report byte reaches stdout
+  // (issue #4338): the record is one bounded line, and emitting it first
+  // means no oversized report write can push it past what the runner
+  // stores of the stream. The verdict banners below still come last, but
+  // they are one-line bounded writes, so they survive on their own.
   log.summary('mission-scan-summary', {
     level: hasFailures ? 'error' : 'info',
     trigger,
@@ -150,6 +215,28 @@ export function runCli({
     failedCount,
     durationMs,
   });
+
+  // Write the report in bounded chunks, never as one oversized string:
+  // the Actions runner stores only the first 64 KiB of a single stdout
+  // write (see REPORT_WRITE_CHUNK_BYTES), so the pre-fix single
+  // `stdout(report)` call delivered 65,536 bytes of a ~452KB report and
+  // silently dropped the rest - the tail file sections, this record, and
+  // the verdict. Chunked writes are the shape validate-schema.mjs's
+  // surviving per-line logging already proved works at this output size.
+  for (const chunk of chunkReportForStream(report)) {
+    stdout(chunk);
+  }
+
+  // Surface the same report in the GitHub Actions run summary for every
+  // trigger (PR, push, schedule, workflow_dispatch) — not just the PR-comment
+  // path — so a scheduled/push scan regressing is visible without opening raw
+  // logs. GITHUB_STEP_SUMMARY is already set by the Actions runner for every
+  // job; no workflow YAML change is required to write to it. The append
+  // stays a single write: it targets a file, not the runner's stdout log
+  // stream, so the 64 KiB single-write loss does not apply to it.
+  if (env.GITHUB_STEP_SUMMARY) {
+    appendFile(env.GITHUB_STEP_SUMMARY, `${report}\n`, 'utf8');
+  }
 
   if (hasFailures) {
     stderr('\n❌ Scan completed with failures.');

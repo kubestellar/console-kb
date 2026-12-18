@@ -1255,7 +1255,13 @@ structured record (`scripts-test-summary`, `jscpd-ratchet-summary`,
 `mission-content-validation-summary`, `mission-freshness-audit-summary`,
 `startup-failure-patrol-summary`, `alert-canary-summary`,
 `burst-tracker-close-audit-summary`, `build-index-summary`,
-`mission-scan-summary`, `mission-auto-merge-summary`), and because the
+`mission-scan-summary`, `mission-auto-merge-summary`; `mission-scan-summary`
+is additionally emitted before its report and in bounded 16 KiB stdout
+chunks, because the Actions runner stores only the first 64 KiB of a
+single oversized stdout write and the pre-fix single ~452 KB report write
+silently dropped the record on every `--all` run - the issue #4338 loss
+class, live on every push/schedule/dispatch run of `Scan Mission Files`
+from PR #3324's landing until that fix), and because the
 job is `pull_request`-triggered (not `schedule`), the
 `workflow_run`-watched alert never fires for it either: a red run's
 only observable is the red check icon on the PR itself. The tested
