@@ -363,7 +363,7 @@ export const CLI_ENTRY_FLOORS = {
   'generate-cncf-missions.mjs': 83.61, // measured 85.61 (CI + local)
   'generate-cncf-outreach-issues.mjs': 83.71, // measured 85.71 (CI + local)
   'generate-platform-missions.mjs': 94.58, // measured 96.58 (CI + local)
-  'jscpd-ratchet.mjs': 83.18, // measured 85.18 (CI + local)
+  'jscpd-ratchet.mjs': 94.66, // measured 96.66 (local + CI run 50320251537 after 01ecd7cf landed the runCli seam; the import.meta.url guard the review fix required had un-measured the CLI body - 32.14 against this entry's old 83.18 floor reddened both npm-test jobs - and the 85.18 the old entry recorded was the accidental import-time execution the run-50277592191 suite kill proved was never test coverage; the in-process suite __tests__/jscpd-ratchet-runcli.test.mjs holds the wiring the spawn suite's v8 attribution cannot)
   'lint-summary.mjs': 93.65, // measured 95.65 (CI + local; only the argv[1] CLI-entry guard line stays un-instrumented, the runCli seam carries the rest)
   'merge-search-state.mjs': 94.42, // measured 96.42 CI / 100 local
   'mission-content-validation.mjs': 94.18, // measured 96.18 (CI + local)
