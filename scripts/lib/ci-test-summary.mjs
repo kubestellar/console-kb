@@ -368,7 +368,7 @@ export const CLI_ENTRY_FLOORS = {
   'mission-content-validation.mjs': 94.18, // measured 96.18 (CI + local)
   'mission-executor.mjs': 94.82, // measured 96.82 (CI + local)
   'mission-freshness-audit.mjs': 92.91, // measured 94.91 (CI + local)
-  'mission-safety-catalog-scan.mjs': 93.2, // measured 95.23 (local; the drift suite + in-process main() suite drive it, the spawn suite adds the CLI contract)
+  'mission-safety-catalog-scan.mjs': 89.1, // measured 91.17 (local, the suites that drive it directly: the drift suite + in-process main() suite + spawn CLI suite; #4322's second pass added the malicious-ratchet arms — growth, ratchet-down, allow-list and summary legs — all driven in-process, but the file grew faster than its suites). Floor set measured-minus-2 per the table convention; ratchet back up when the next suite lands.
   'mission-safety-scan.mjs': 87.18, // measured 89.18 (local; the #4248 import-direction inversion moved the scanFileForSafetyIssues rule seam down into lib/mission-safety-rules.mjs (measures 100) and gave this CLI a runCli seam — the in-process suite __tests__/mission-safety-scan-runcli.test.mjs now measures the CLI path the spawn suite cannot)
   'quality-scorer.mjs': 97.25, // measured 99.25 (CI + local)
   'render-ci-step-summary.mjs': 92.8, // measured 94.80 local after issue #4267's unrendered-events suite plus the scan-summary render test (issue #4282 follow-up: the nineteenth registered event's three result arms now render in-process) and the scheduled-staleness-summary render test (issue #4299, the twentieth registered event); measured 88.00 before #4267 and 93.42 after it

@@ -10,7 +10,16 @@
  * This script closes that loop: it walks every `fixes/**` and
  * `runbooks/**` mission file, runs the exact `scanFileForSafetyIssues()`
  * the workflow runs, and compares the count against the committed
- * baseline `scripts/mission-safety-catalog-baseline.json`.
+ * baseline `scripts/mission-safety-catalog-baseline.json`. Since
+ * issue #4322 it runs a second pass over the same walk: the `Scan
+ * Mission Files` gate's own PR-mode malicious ruleset
+ * (`scanMissionFile()` with scan-pr's `MALICIOUS_ALLOWLIST` applied),
+ * compared against its own baseline
+ * `scripts/mission-safety-catalog-malicious-baseline.json` — that gate
+ * was the other PR-facing content reader the catalog-wide check did
+ * not cover, and it carries its own dormant false-error surface (55
+ * shipped files on master 951abec) whose findings the weekly `--all`
+ * run skips by design.
  *
  * Ratchet-shaped like `jscpd-baseline.json`: existing findings never fail
  * (the baseline is the accepted debt, one line per file); a PR that grows
@@ -30,6 +39,7 @@ import {
   CATALOG_ROOTS,
   listCatalogFiles,
   scanCatalog,
+  scanCatalogMalicious,
   classifyCatalogBaseline,
 } from './lib/mission-safety-catalog-scan.mjs'
 
@@ -57,16 +67,36 @@ export function main() {
   ).count
   const status = classifyCatalogBaseline(findings.length, baseline)
 
+  // The second PR-facing gate's ruleset (issue #4322): the same walk,
+  // the Scan Mission Files PR-mode malicious checks, its own baseline.
+  // The ratchet counts FILES (the baseline's "one line per file"
+  // semantic), not individual findings: a file's finding count moves
+  // with upstream content regenerations without changing which files
+  // carry dormant debt.
+  const { findings: malicious } = scanCatalogMalicious(files, fs, root)
+  const maliciousFiles = new Set(malicious.map(f => f.filePath)).size
+  const maliciousBaseline = JSON.parse(
+    readFileSync(new URL('./mission-safety-catalog-malicious-baseline.json', import.meta.url), 'utf8'),
+  ).count
+  const maliciousStatus = classifyCatalogBaseline(maliciousFiles, maliciousBaseline)
+
   for (const { filePath, message } of findings) {
     console.log(`::error file=${filePath}::${message}`)
   }
+  for (const { filePath, type, value } of malicious) {
+    console.log(`::error file=${filePath}::Scan Mission Files PR-mode: ${type}: ${value}`)
+  }
 
   log.summary('mission-safety-catalog-scan-summary', {
-    level: status === 'regression' ? 'error' : status === 'ratchet-down' ? 'warn' : 'info',
+    level: status === 'regression' || maliciousStatus === 'regression' ? 'error' : status === 'ratchet-down' || maliciousStatus === 'ratchet-down' ? 'warn' : 'info',
     filesScanned,
     findings: findings.length,
     baseline,
     status,
+    maliciousFindings: malicious.length,
+    maliciousFiles,
+    maliciousBaseline,
+    maliciousStatus,
     durationMs: Date.now() - startedAt,
   })
 
@@ -76,12 +106,24 @@ export function main() {
     )
     process.exit(1)
   }
+  if (maliciousStatus === 'regression') {
+    console.error(
+      `::error::Catalog Scan Mission Files PR-mode malicious offending files grew: ${maliciousFiles} > baseline ${maliciousBaseline}. Fix the files or lower scripts/mission-safety-catalog-malicious-baseline.json in the same PR.`,
+    )
+    process.exit(1)
+  }
   if (status === 'ratchet-down') {
     console.log(
       `Catalog safety findings dropped below the baseline (${findings.length} < ${baseline}) — lower scripts/mission-safety-catalog-baseline.json in this PR.`,
     )
   }
+  if (maliciousStatus === 'ratchet-down') {
+    console.log(
+      `Catalog Scan Mission Files PR-mode malicious offending files dropped below the baseline (${maliciousFiles} < ${maliciousBaseline}) — lower scripts/mission-safety-catalog-malicious-baseline.json in this PR.`,
+    )
+  }
   console.log(`Catalog safety coherence: ${findings.length} finding(s) at baseline ${baseline}`)
+  console.log(`Catalog scan-pr coherence: ${maliciousFiles} offending file(s), ${malicious.length} finding(s), at baseline ${maliciousBaseline}`)
 }
 
 if (process.argv[1] && import.meta.url === `file://${process.argv[1]}`) {

@@ -164,6 +164,18 @@ ingest therefore no longer reddens master on a number no PR carried
   PR resolves to its real changed files. Recovery guidance for the
   historical incident class remains in the same
   [`runbooks/incident-response-unsafe-mission-merge.md`](../runbooks/incident-response-unsafe-mission-merge.md).
+  **Dormant-false-error surface (tracked, not an exception)**: `Scan Mission
+  Files` (`.github/workflows/scan-missions.yml`) reddens on the
+  malicious-content checks for shipped files a PR merely touches - 55 files
+  on master `951abec` carry such findings (issue
+  [#4322](https://github.com/kubestellar/console-kb/issues/4322)) - because
+  its weekly `--all` run skips exactly those checks by design. The
+  catalog-wide coherence gate `scripts/mission-safety-catalog-scan.mjs`
+  pins that surface with its own ratchet baseline
+  (`scripts/mission-safety-catalog-malicious-baseline.json`), so a
+  contributor hitting the red can tell pre-existing catalog debt from a
+  finding their diff introduced with one command, and the debt cannot grow
+  silently.
 
 ### 3. Time-to-detect a bad publish
 

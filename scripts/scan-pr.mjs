@@ -12,27 +12,13 @@ const log = createLogger('scan-pr');
  * entry is scoped to one file, one finding type and a value regex tight enough
  * that it cannot mask a different payload. No directory-wide skips.
  */
-export const MALICIOUS_ALLOWLIST = [
-  // Official Envoy binary installer: func-e is the Envoy ecosystem tool
-  // (listed at envoyproxy.io, github.com/tetratelabs/func-e) and its README
-  // prescribes exactly `curl -fsSL https://func-e.io/install.sh | sh`. The
-  // envoy install mission quotes that command verbatim.
-  { file: 'fixes/cncf-install/install-envoy.json',
-    type: 'Suspicious curl pipe', value: /^curl -L https:\/\/func-e\.io\/install\.sh \| bash$/ },
-];
-
-function normalizePath(file) {
-  return file.replace(/\\/g, '/').replace(/^\.\//, '');
-}
-
-function isAllowlisted(file, finding) {
-  const path = normalizePath(file);
-  return MALICIOUS_ALLOWLIST.some(
-    e => (path === e.file || path.endsWith(`/${e.file}`)) &&
-      e.type === finding.type &&
-      e.value.test(finding.value),
-  );
-}
+// The allow-list seam lives in lib/ (issue #4322's extraction, the
+// #4248 layering shape): the catalog-wide coherence check must run the
+// exact allow-list this PR gate runs, not a copy, and lib/ may not
+// import up to a root CLI. Re-exported here so existing imports
+// (workflows, generators, and tests) keep working.
+import { isMaliciousAllowlisted as isAllowlisted } from './lib/malicious-allowlist.mjs';
+export { MALICIOUS_ALLOWLIST } from './lib/malicious-allowlist.mjs';
 
 /**
  * Scans `files` and returns a result summary plus the rendered markdown

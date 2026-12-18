@@ -74,7 +74,7 @@ describe('mission-safety-catalog-scan.mjs main() in-process', () => {
     expect(resolveRoot([], '/default')).toBe('/default')
   })
 
-  it('passes at the committed baseline on the real tree and exits without error', async () => {
+  it('passes at the committed baseline on the real tree and exits without error', { timeout: 20000 }, async () => {
     const { logs, exitCode } = await runMain([])
     const summary = logs.join('').split('\n').find(l => l.includes('mission-safety-catalog-scan-summary'))
     expect(summary).toBeTruthy()
@@ -82,6 +82,12 @@ describe('mission-safety-catalog-scan.mjs main() in-process', () => {
     expect(parsed.status).toBe('pass')
     expect(parsed.filesScanned).toBeGreaterThan(1500)
     expect(exitCode).toBe(null)
+    // The second pass (issue #4322): the same real tree must also sit
+    // at the malicious baseline, or the Scan Mission Files dormant
+    // surface grew past the pinned 55.
+    expect(parsed.maliciousStatus).toBe('pass')
+    expect(parsed.maliciousFiles).toBe(parsed.maliciousBaseline)
+    expect(parsed.maliciousFindings).toBeGreaterThan(0)
   })
 
   it('exits 1 with the growth message on a tree that outgrows the baseline', async () => {

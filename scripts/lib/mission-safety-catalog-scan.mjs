@@ -109,3 +109,55 @@ export function classifyCatalogBaseline(count, baseline) {
   if (count < baseline) return 'ratchet-down'
   return 'pass'
 }
+
+/**
+ * The second PR-facing content gate's ruleset (issue #4322): the
+ * `Scan Mission Files` gate (`.github/workflows/scan-missions.yml`)
+ * drives `scanMissionFile()` from scripts/scanner/ through
+ * scripts/scan-pr.mjs's `runScan()`, whose PR-mode failures include the
+ * malicious/suspicious-command checks the safety rules do not carry.
+ * Its allow-list is part of that ruleset, so the catalog pass applies
+ * it too — the envoy entry keeps its meaning here exactly as it does
+ * in the PR scan. Both seams are imported from their subdirectory
+ * homes (never up through a root-level re-export shim), the layering
+ * contract scripts/__tests__/import-direction-drift.test.mjs holds.
+ */
+import { scanMissionFile } from '../scanner/index.mjs'
+import { isMaliciousAllowlisted } from './malicious-allowlist.mjs'
+
+export { isMaliciousAllowlisted }
+
+/**
+ * Runs the Scan Mission Files gate's own rules over the shipped
+ * catalog, PR-mode style: the malicious findings the PR scan reddens
+ * on, after the allow-list suppression. Schema and parse failures are
+ * the PR scan's own findings, not dormant-debt ones (the gate reddens
+ * on them for any NEW file, and a shipped file that stops parsing has
+ * its own CI), so this pass counts malicious findings only — the exact
+ * surface the issue measured (55 files on master 951abec).
+ *
+ * @param {string[]} files - repo-relative paths
+ * @param {typeof import('node:fs')} fs - filesystem module
+ * @param {string} cwd - absolute base the paths resolve against
+ * @returns {{filesScanned: number, findings: Array<{filePath: string, type: string, value: string}>}}
+ */
+export function scanCatalogMalicious(files, fs, cwd = process.cwd()) {
+  const findings = []
+  let filesScanned = 0
+  for (const filePath of files) {
+    let content
+    try {
+      content = fs.readFileSync(cwd ? `${cwd}/${filePath}` : filePath, 'utf8')
+    } catch {
+      continue
+    }
+    filesScanned += 1
+    const result = scanMissionFile(content)
+    if (result.error) continue
+    for (const finding of result.scan?.malicious?.findings ?? []) {
+      if (isMaliciousAllowlisted(filePath, finding)) continue
+      findings.push({ filePath, type: finding.type, value: finding.value })
+    }
+  }
+  return { filesScanned, findings }
+}
