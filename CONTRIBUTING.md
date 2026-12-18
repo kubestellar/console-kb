@@ -125,6 +125,26 @@ module graph because `MISSION_TIMEOUT_MS` is captured at import time. When
 adding cases that change import-time settings, isolate that import rather than
 resetting the shared module graph before every test.
 
+A fourth ratchet rides inside the same `npm test`: the slow-shaped-test timeout
+gate (`scripts/__tests__/slow-shaped-test-timeout-drift.test.mjs`, issue #4328's
+accepted Option A) walks every `scripts/__tests__/*.test.mjs` and fails when a
+"slow-shaped" file carries no explicit per-test timeout. A slow shape is a test
+whose per-test wall cost can approach vitest's 5000ms default `testTimeout` on
+a loaded runner: a subprocess spawn of a script/CLI inside an `it()` body, a
+module-graph re-import (`vi.resetModules()` + dynamic import), or an
+enumeration of the real `fixes/`/`runbooks/` catalog or repository tree. Such a
+test ships green on a quiet runner and red on a loaded one (seven prior
+instances: #3156/#3851/#3903, #3387, #4191, #4316, #4326), so the gate asks
+every flagged file to carry a recognized timeout: `vi.setConfig({ testTimeout
+})`, a `{ timeout: <n> }` options object on the `describe`/`it` (preferred at
+describe level, so an unprotected sibling test in the same file cannot hide
+behind a protected one), or the legacy trailing-number form. Only for a
+file reviewed as honestly sub-second per test, an entry in
+`scripts/slow-shaped-test-exemptions.json` carrying its measured reason. Ledger
+entries are not permanent: the gate fails an entry whose file is gone, already
+carries a timeout, or no longer has a slow shape, and the four files the gate
+was filed against (#4329's timeouts) must never ride it.
+
 #### Run integration testing for install missions
 
 For install missions, run the mission executor against a disposable cluster (for example, Kind) before opening your PR. This mirrors the integration-style validation done by automation.
@@ -209,6 +229,13 @@ node check-exec-sites-ledger.mjs --strict
 ```
 
 A third ratchet rides inside `npm test` itself: when the vitest coverage collector runs (CI always, locally via `CI_COVERAGE=1`), `scripts/ci-test-summary.mjs` compares each top-level `scripts/*.mjs` CLI entry point's measured statements percentage against the per-file floor table `CLI_ENTRY_FLOORS` in `scripts/lib/ci-test-summary.mjs` (issue #4149). v8 coverage does not attribute a spawned child process's execution to the file under test, so a CLI mode tested only through `spawnSync` measures as uncovered — the per-file floor is what fails that PR instead of a follow-up finding. A new top-level `scripts/*.mjs` file must add its floor to the table in the same PR (the gate names un-enumerated files); a suite that raises a file's coverage should bump its floor in the same PR. Floors move up, never down.
+
+A fourth ratchet rides inside the same suite: the slow-shaped-test timeout
+gate (`scripts/__tests__/slow-shaped-test-timeout-drift.test.mjs`, issue
+#4328's accepted Option A), described under "Run the script test suite" above.
+It needs no separate command: it reddens `npm test` itself when a new
+spawn/re-import/catalog-walk test file lands with no explicit timeout and no
+measured exemption entry.
 
 #### The quality bar
 
