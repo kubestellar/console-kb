@@ -1049,7 +1049,13 @@ describe('helper layer in-process (ghBin stub through runCli)', () => {
     }
   })
 
-  it('refuses to judge a close-event history still full at the events cap', () => {
+  // The events-cap twin spawns EVENTS_PAGE_CAP + 1 = 21 stub `gh` processes,
+  // each parsing the same embedded route table as the listing-cap walk below,
+  // so it needs ~6s wall clock against the 5s default and flakes on any
+  // loaded runner (measured 5.88s on master d82b3e4e, 2 of 3 battery runs
+  // failing on 2026-12-18; the walk's polarity, not its speed, is what this
+  // pins - the same 97af8e92 fix the listing-cap twin already carries).
+  it('refuses to judge a close-event history still full at the events cap', { timeout: 30_000 }, () => {
     const dir = mkdtempSync(join(tmpdir(), 'burst-audit-events-cap-'))
     try {
       // Every events page comes back full, so the history walk hits
