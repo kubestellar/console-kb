@@ -12,14 +12,27 @@
  * behind and a gated-out (skipped) one cannot read as anything other
  * than its own named state. The mode's contract is behavior-tested
  * in `scripts/__tests__/alert-issue-summary.test.mjs` (in-process,
- * per the CLI entry coverage floor); the workflow step that would
+ * per the CLI entry coverage floor); the workflow half that would
  * invoke it lives under
  * `.github/workflows/scheduled-workflow-failure-issue.yml` (an
- * `if: always()` step at the end of the `open-issue` job, plus the
- * two filing steps' write-ahead `alert_issue_action=` output
- * re-publications - Prevention spec 19 carries the exact YAML) and
- * needs a workflows-capable lane, so the step is pending and
+ * `if: always()` summary JOB that `needs` the gated `open-issue` job
+ * and reads `needs.open-issue.result`, plus the two filing steps'
+ * write-ahead `alert_issue_action=` output re-publications and the
+ * job-level output lift - Prevention spec 19 carries the exact YAML)
+ * and needs a workflows-capable lane, so the job is pending and
  * `docs/slo.md`'s eleventh-gap entry documents it as such.
+ *
+ * The placement is a spec 19 correction (issue #4336, the
+ * homebrew-tap #1124 class): the original draft placed the summary
+ * step INSIDE the `open-issue` job, but a step-level `if: always()`
+ * cannot override the job-level `if:` gate that rejects every green
+ * watched completion, so the record would land only on firing runs -
+ * the sibling landed that shape and measured 53 post-merge dispatch
+ * runs at 100% skipped with empty log archives. The placement pins
+ * below hold the corrected form in the spec AND require the landed
+ * wiring to keep it: a future lane applying the old step shape, or a
+ * refactor moving the invocation back inside the gated job, fails
+ * this suite.
  *
  * This is the kb instance of the lint-summary wiring drift shape
  * (`scripts/__tests__/lint-summary-wiring-doc-drift.test.mjs`, itself
@@ -149,15 +162,15 @@ describe('alert-issue-summary wiring doc drift', () => {
     expect(entry).not.toMatch(/is Prevention spec 19 in the[\s\S]*?waiting for a workflows-capable lane/)
   })
 
-  it('Prevention spec 19 carries the step YAML while the step is unwired', () => {
-    // The durable spec home: the exact step text a workflows-capable
+  it('Prevention spec 19 carries the summary-JOB YAML while the workflow half is unwired', () => {
+    // The durable spec home: the exact job text a workflows-capable
     // lane applies. While the step is unwired the spec must carry it;
     // the flip arm above owns the landed-state wording.
     expect(spec).toContain(
       '### Spec 19: `scheduled-workflow-failure-issue.yml` alert-issue-summary step',
     )
     expect(spec).toContain('node scripts/alert-issue-summary.mjs')
-    expect(spec).toContain('ALERT_ISSUE_JOB_STATUS: ${{ job.status }}')
+    expect(spec).toContain('ALERT_ISSUE_JOB_STATUS: ${{ needs.open-issue.result }}')
     expect(spec).toContain('alert_issue_action=comment')
     expect(spec).toContain('alert_issue_action=issue')
     if (!wired) {
@@ -165,6 +178,67 @@ describe('alert-issue-summary wiring doc drift', () => {
     } else {
       expect(spec).toContain('**Landed')
     }
+  })
+
+  it('Prevention spec 19 never carries the gated-job step shape (the #4336 placement correction)', () => {
+    // The step-level placement cannot reach the skipped majority (a
+    // step-level if: always() cannot override the job-level gate), so
+    // the spec must never again present it as the wiring a lane
+    // applies - the homebrew-tap #1124 lesson, written down before
+    // the wiring lands here.
+    expect(spec).not.toContain('ALERT_ISSUE_JOB_STATUS: ${{ job.status }}')
+    // The corrected form's summary job block, with both load-bearing
+    // properties named: the needs-based gate bypass and the
+    // needs-read status binding (never the summary job's own
+    // job.status, which would read success on every healthy run).
+    expect(spec).toContain('needs: open-issue')
+    expect(spec).toContain('if: always()')
+    expect(spec).toContain('ALERT_ISSUE_JOB_STATUS: ${{ needs.open-issue.result }}')
+    expect(spec).toContain("ALERT_ISSUE_ACTION: ${{ needs.open-issue.outputs.alert_issue_action || 'unknown' }}")
+    // The job-output lift the summary job's action binding reads.
+    expect(spec).toContain('alert_issue_action: ${{ steps.comment-on-existing-issue.outputs.alert_issue_action')
+    // The correction is recorded as a correction (a reader diffing
+    // against the sibling repos' first landings needs the why).
+    expect(spec).toContain('the homebrew-tap #1124 class')
+  })
+
+  it('while the workflow half is unwired, the workflow carries no gated-job summary step (the grep-for-it diagnostic stays true)', () => {
+    if (wired) return // the placement arms below own the wired state
+    expect(workflow).not.toContain('node scripts/alert-issue-summary.mjs')
+  })
+
+  it('once wired, the workflow invokes the script from a summary job, never from inside the gated open-issue job', () => {
+    if (!wired) return // the pending arm above owns the unwired state
+    // The placement pin (issue #4336): the invocation must sit in a
+    // summary:-level job whose needs reads open-issue, because the
+    // record exists to name the gate-skipped majority and a step
+    // inside the gated job can never run on one. Splitting the file
+    // at the summary job's key and checking the invocation appears
+    // only in the tail half holds the placement structurally, not
+    // just textually.
+    const summaryIdx = workflow.indexOf('  summary:')
+    const openIssueIdx = workflow.indexOf('  open-issue:')
+    expect(
+      summaryIdx,
+      'the alert-issue-summary invocation is wired but no `  summary:` job exists - ' +
+        'a step inside the gated open-issue job cannot reach the gate-skipped runs ' +
+        '(issue #4336, the homebrew-tap #1124 class); apply Prevention spec 19\'s summary job',
+    ).toBeGreaterThan(-1)
+    expect(openIssueIdx).toBeGreaterThan(-1)
+    const summaryJobBlock = workflow.slice(summaryIdx)
+    const gatedJobBlock = workflow.slice(openIssueIdx, summaryIdx > openIssueIdx ? summaryIdx : undefined)
+    expect(summaryJobBlock).toContain('needs: open-issue')
+    expect(summaryJobBlock).toContain('if: always()')
+    expect(summaryJobBlock).toContain('ALERT_ISSUE_JOB_STATUS: ${{ needs.open-issue.result }}')
+    expect(summaryJobBlock).toContain('node scripts/alert-issue-summary.mjs')
+    // And the gated job itself must not carry the invocation (the
+    // #1124 shape: a step there runs only on firing runs).
+    expect(
+      gatedJobBlock,
+      'the alert-issue-summary invocation sits inside the gated open-issue job, ' +
+        'where it can never run on a gate-skipped run (issue #4336, the homebrew-tap ' +
+        '#1124 class); move it to the summary job Prevention spec 19 carries',
+    ).not.toContain('node scripts/alert-issue-summary.mjs')
   })
 
   it('the dispatch workflow stays the check the record describes (no silent rename)', () => {

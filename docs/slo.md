@@ -1365,7 +1365,7 @@ in any step log, no `$GITHUB_STEP_SUMMARY` entry. Verified live
 commenting on tracker #4278): zero `SUMMARY` record matches in the
 whole log, the only evidence of what the run did being the echoed
 `gh issue comment` block and the resulting issue-URL line. The
-skipped majority is worse: 5351 lifetime runs with the newest 100 all
+skipped majority is worse: 5499 lifetime runs with the newest 100 all
 `skipped` (the `if:` gate correctly rejecting green watched
 completions), and a skipped run produces zero log lines at all, so
 "the alert saw a green run and correctly did nothing" and "the
@@ -1390,14 +1390,18 @@ workflow's own `on.workflow_run.workflows:` watch list (never a
 pasted constant, the homebrew-tap #810 lesson). `skipped` maps to
 `skip` at info level and exit 0 - the job's correct, by-design state
 for a green source run (the polarity the tap sibling's landed script
-established) - so a wired `if: always()` summary step never reddens
+established) - so a wired `if: always()` summary job never reddens
 every by-design skip. The event is registered in
 `render-ci-step-summary.mjs`'s `KNOWN_EVENTS`, and coverage is in
 `scripts/__tests__/alert-issue-summary.test.mjs` (in-process, per the
 CLI entry coverage floor). No workflow step invokes the script yet:
 the wiring half - the two filing steps' write-ahead
-`alert_issue_action=` output re-publications plus one
-`if: always()` step at the end of the `open-issue` job - is
+`alert_issue_action=` output re-publications, the job-level output
+lift, and one `if: always()` summary JOB that `needs` the gated
+`open-issue` job and reads `needs.open-issue.result` (never a step
+inside the gated job: a step-level `if: always()` cannot override a
+job-level gate, so the record would never land on the skipped
+majority - issue #4336, the homebrew-tap #1124 class) - is
 Prevention spec 19 in the scheduled-workflow-failure runbook,
 waiting for a workflows-capable lane; this lane's token cannot push
 `.github/workflows/**`. The by-hand form works from any checkout

@@ -2396,15 +2396,32 @@ REPOSITORY=kubestellar/console-kb node scripts/startup-failure-patrol.mjs event-
 
 ### Spec 19: `scheduled-workflow-failure-issue.yml` alert-issue-summary step (the dispatch layer's own record, from #4296's folded finding)
 
-Not yet landed. The tested script half exists on `master`:
+Not yet landed. The YAML below is the CORRECTED form (issue #4336,
+the homebrew-tap #1124 class): the original draft placed the summary
+step INSIDE the `open-issue` job, whose job-level `if:` gate rejects
+every green watched completion - and a step-level `if: always()`
+cannot override a job-level gate, so the whole job (step included)
+skips, and the record would land only on firing runs. The homebrew-tap
+sibling landed that shape and measured the result (its #1124: 53
+post-merge dispatch runs, 100% `skipped`, every log archive a
+22-byte empty zip). This repository's own workflow carries the same
+numbers (verified 2026-12-18: 5499 lifetime runs, the newest 100 all
+`skipped`, the `open-issue` job itself concluded `skipped` on each),
+so the corrected form puts the record in its own `if: always()` job
+that `needs` the gated job - the placement the landed
+`scorecard.yml`/`stale.yml` summary jobs (spec 17) already use for
+the same reason a reusable-caller shape forces: the summary must run
+even when the needed job did not.
+
+The tested script half exists on `master`:
 `scripts/alert-issue-summary.mjs` with its pure helpers in
 `scripts/lib/alert-issue-summary.mjs` (the `alert-issue-summary`
 record - status, job, action, watched_count, repository - keyed on
-the job's own outcome through `ALERT_ISSUE_JOB_STATUS`, never on the
-job's log), pinned by `scripts/__tests__/alert-issue-summary.test.mjs`
+the dispatch job's own outcome through `ALERT_ISSUE_JOB_STATUS`,
+never on the job's log), pinned by `scripts/__tests__/alert-issue-summary.test.mjs`
 and registered in `render-ci-step-summary.mjs`'s `KNOWN_EVENTS`. No
 executed line of any workflow invokes the script yet. This spec is
-the durable in-repo home for the step YAML.
+the durable in-repo home for the job YAML.
 
 The gap this step closes: the dispatch workflow is the only automated
 detector for a job-level `failure` of every workflow in this
@@ -2413,14 +2430,14 @@ runbook's Scope table and the only filer of every
 machine-readable behind. Verified live 2026-12-18 on firing run
 49734672045 (concluded `success` after commenting on tracker #4278):
 zero `SUMMARY` record matches in the whole log. The skipped majority
-produces no log at all (5351 lifetime runs, the newest 100 all
+produces no log at all (5499 lifetime runs, the newest 100 all
 `skipped`), so "the alert saw a green run and correctly did nothing"
 and "the alert's gate drifted so far it never admits anything" read
 identically from the Actions tab. This is the class both siblings
 closed for the same workflow (homebrew-tap #1113/PR #1115,
 console-marketplace #1428/PR #1430).
 
-The wiring has two parts. First, the two filing arms re-publish their
+The wiring has three parts. First, the two filing arms re-publish their
 action write-ahead of the `gh` call they precede (the #4269 shape, so
 a `gh` failure under `set -e` can no longer lose the write while the
 filing may have landed server-side). In `Comment on existing issue`,
@@ -2436,19 +2453,43 @@ In `Open new issue`, before the `gh issue create` call:
           echo "alert_issue_action=issue" >> "$GITHUB_OUTPUT"
 ```
 
-Second, one summary step at the end of the `open-issue` job:
+Second, lift the filing action out of the job through a job-level
+output (a sibling job cannot read another job's step outputs), added
+to the `open-issue` job:
 
 ```yaml
+    outputs:
+      alert_issue_action: ${{ steps.comment-on-existing-issue.outputs.alert_issue_action || steps.open-new-issue.outputs.alert_issue_action || 'unknown' }}
+```
+
+Third, one summary JOB at the end of the workflow (NOT a step inside
+the `open-issue` job - a step-level `if: always()` cannot override
+the job-level `if:` gate, which is the #4336 finding; the shape is
+the landed `scorecard.yml`/`stale.yml` summary job's, spec 17):
+
+```yaml
+  summary:
+    name: Emit CI-observability summary
+    needs: open-issue
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Emit CI-observability summary
-        if: always()
         env:
-          ALERT_ISSUE_JOB_STATUS: ${{ job.status }}
-          ALERT_ISSUE_ACTION: ${{ steps.comment-on-existing-issue.outputs.alert_issue_action || steps.open-new-issue.outputs.alert_issue_action || 'unknown' }}
+          ALERT_ISSUE_JOB_STATUS: ${{ needs.open-issue.result }}
+          ALERT_ISSUE_ACTION: ${{ needs.open-issue.outputs.alert_issue_action || 'unknown' }}
           REPOSITORY: ${{ github.repository }}
         run: node scripts/alert-issue-summary.mjs
 ```
 
-The two filing steps need `id:` values for the summary step's
+The two filing steps need `id:` values for the job output's
 fall-through binding to read (`id: comment-on-existing-issue` and
 `id: open-new-issue`; the two steps are gated on opposite
 `steps.check.outputs.exists` values so at most one writes an output,
@@ -2458,22 +2499,43 @@ exists because multiple pass arms there always write `none`).
 
 Operational notes:
 
-- `if: always()` is load-bearing: the record must be emitted on the
-  failed path too, because a dead dedup query or a failed `gh` filing
-  call otherwise leaves the run's only observables in free text.
-- `skipped` maps to `skip` at info level and exit 0 - the job's
-  correct, by-design state for a green source run (the polarity the
-  homebrew-tap sibling's landed `alert_issue_summary.sh` established
-  for this workflow, and the deliberate difference from the
-  lint/scan records, whose `skipped` is `fail` because a skipped
-  check is no window at all; here the skip IS the healthy gate
-  outcome). A wired summary step therefore never reddens every
-  by-design skip, while `failure`/`cancelled` stay `fail` and exit 1
-  after emitting (emit-before-exit).
+- `needs: [open-issue]` + `if: always()` is load-bearing twice over:
+  it makes the summary job run on the failed path (a dead dedup query
+  or a failed `gh` filing call otherwise leaves the run's only
+  observables in free text) AND on the gate-skipped majority - a
+  needed job's `result` is `skipped` when its gate rejected the run,
+  which is the only mechanism GitHub offers that reaches the ~99%
+  run class this record was filed to cover. The homebrew-tap
+  sibling's first landing put the step inside the gated job and the
+  record never landed on a single skipped run (its #1124); the
+  corrected shape is the one this spec carries.
+- `ALERT_ISSUE_JOB_STATUS` reads `needs.open-issue.result`, never
+  the summary job's own `job.status`: inside the summary job,
+  `job.status` reports the summary job's own outcome (`success` on
+  every healthy run), turning every record into `status: "pass"` -
+  the crossed-binding class the coherence guards exist for. Only the
+  needed job's result names what the dispatch job did.
+- `skipped` maps to `skip` at info level and exit 0 - the dispatch
+  job's correct, by-design state for a green source run (the
+  polarity the homebrew-tap sibling's landed
+  `alert_issue_summary.sh` established for this workflow, and the
+  deliberate difference from the lint/scan records, whose `skipped`
+  is `fail` because a skipped check is no window at all; here the
+  skip IS the healthy gate outcome). A wired summary job therefore
+  never reddens every by-design skip, while `failure`/`cancelled`
+  stay `fail` and exit 1 after emitting (emit-before-exit) - the
+  summary job going red on a failed dispatch run is what carries the
+  failure to the workflow conclusion.
 - The `action` leg defaults to the literal `unknown` - never `none` -
   so a gated-out run and a measured did-nothing stay
   distinguishable, and the coherence guard in the script refuses a
-  skipped status carrying a filing action before any emission.
+  skipped status carrying a filing action before any emission (a
+  gate-skipped run can never claim a filing it never reached).
+- The summary job needs no `npm ci`: `scripts/alert-issue-summary.mjs`'s
+  import chain (`lib/logger.mjs`, `lib/step-summary-table.mjs`,
+  `lib/alert-issue-summary.mjs`) is node-builtin-only, the same
+  property the landed scan-summary summary jobs rely on (they invoke
+  `scripts/scan-summary.mjs` with a bare `node` after checkout).
 - `watched_count` is derived at run time from the workflow's own
   `on.workflow_run.workflows:` watch list (the script reads the file
   in the checkout); no count is pasted into the step (the tap #810
@@ -2490,4 +2552,8 @@ REPOSITORY=kubestellar/console-kb node scripts/alert-issue-summary.mjs
   change, exactly as spec 15's landing flips its
   `SUMMARY_STEP_INVOKE`, and extend the `SPLIT_HALVES` enumeration in
   `scripts/__tests__/workflow-half-tracker-drift.test.mjs` with this
-  spec's entry.
+  spec's entry. The placement pins the suite added with the #4336
+  correction flip with it: the landed workflow must invoke the
+  script from a `summary:`-level job reading
+  `needs.open-issue.result`, never from inside the gated
+  `open-issue` job.

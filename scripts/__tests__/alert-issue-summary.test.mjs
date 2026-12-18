@@ -405,6 +405,44 @@ describe('runCli: the in-process wiring of scripts/alert-issue-summary.mjs', () 
     expect(record.action).toBe('unknown')
   })
 
+  it('accepts the skipped value only a summary-job binding produces (the #4336 needs-result arm)', async () => {
+    // The summary-job wiring (Prevention spec 19's corrected form,
+    // issue #4336) binds ALERT_ISSUE_JOB_STATUS to
+    // needs.open-issue.result, whose value on a gate-skipped needed
+    // job is `skipped` - the one binding shape that reaches the
+    // ~99% run class. This arm pins that the mode treats exactly
+    // that value as the by-design skip, with no action bound (the
+    // job-output lift falls through to `unknown` on a gated-out
+    // run, both filing steps having never run).
+    const { runCli } = await loadModule()
+    const code = runCli({
+      env: {
+        ...BASE_ENV,
+        // The summary job's shape: needs.open-issue.result on a
+        // gate-skipped run, with the action lift's fall-through.
+        ALERT_ISSUE_JOB_STATUS: 'skipped',
+        ALERT_ISSUE_ACTION: undefined,
+      },
+      stdout: (l) => stdout.push(l),
+      stderr: () => {},
+      logger: fakeLogger,
+    })
+    expect(code).toBe(0)
+    const record = emittedRecord()
+    expect(record.status).toBe('skip')
+    expect(record.action).toBe('unknown')
+    expect(record.level).toBe('info')
+    // And the coherence guard stays armed for this value: a summary
+    // job on a gate-skipped run can never have a filing action, and
+    // a mis-bound lift must fail fast rather than ride the record.
+    expect(
+      validateAlertIssueCliEnv({
+        ALERT_ISSUE_JOB_STATUS: 'skipped',
+        ALERT_ISSUE_ACTION: 'comment',
+      }).error,
+    ).toContain("cannot describe a 'skipped' job")
+  })
+
   it('maps failure and cancelled to fail, emitting first and exiting 1 (emit-before-exit)', async () => {
     const { runCli } = await loadModule()
     for (const outcome of ['failure', 'cancelled']) {
