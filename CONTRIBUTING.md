@@ -153,6 +153,20 @@ node scripts/scan-pr.mjs fixes/your-category/your-fix.yaml
 node scripts/scan-pr.mjs runbooks/your-runbook.json
 ```
 
+One caveat when the file you touched is already on `master`: the malicious-content
+checks (curl pipes, backticks, privileged containers and the like) fire on some
+shipped catalog files - the runbook that quotes Helm's official install script, a
+mission whose pod spec documents `privileged: true` - so a red here on a file you
+did not author is pre-existing catalog debt, not your diff's fault. The weekly
+`--all` run the workflow performs skips exactly these checks, which is why the
+debt sits dormant until a PR touches the file. The catalog-wide coherence gate
+(`node scripts/mission-safety-catalog-scan.mjs` from the repository root) pins
+that dormant surface with a ratchet baseline
+(`scripts/mission-safety-catalog-malicious-baseline.json`), so whether a file
+carries pre-existing debt is a one-command check. Check whether the flagged
+string is one you introduced; if it is not, point at the finding in your PR
+description and proceed.
+
 #### Run the other PR gates locally
 
 Every check that will judge your PR has a local entry point. Running them before pushing saves a review round-trip:

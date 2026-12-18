@@ -69,6 +69,36 @@ export function listCatalogFiles(dirs, fs, cwd = process.cwd()) {
 }
 
 /**
+ * The shared catalog walk both pass functions ride: reads each file,
+ * skips unreadable ones (the same skip contract runSafetyScan carries),
+ * counts scanned files, and folds the per-file findings the pass's own
+ * visitor returns. Extracted when the second pass (#4322) arrived -
+ * both passes walk identically, so the walk lives in one place.
+ *
+ * @param {string[]} files - repo-relative paths
+ * @param {typeof import('node:fs')} fs - filesystem module
+ * @param {string} cwd - absolute base the paths resolve against
+ * @param {(filePath: string, content: string) => Array<object>} visit -
+ *   the pass's own per-file rule evaluation, returning its findings
+ * @returns {{filesScanned: number, findings: Array<object>}}
+ */
+function walkCatalog(files, fs, cwd, visit) {
+  const findings = []
+  let filesScanned = 0
+  for (const filePath of files) {
+    let content
+    try {
+      content = fs.readFileSync(cwd ? `${cwd}/${filePath}` : filePath, 'utf8')
+    } catch {
+      continue
+    }
+    filesScanned += 1
+    findings.push(...visit(filePath, content))
+  }
+  return { filesScanned, findings }
+}
+
+/**
  * Runs the workflow's own safety rules over the shipped catalog.
  *
  * @param {string[]} files - repo-relative paths
@@ -77,21 +107,10 @@ export function listCatalogFiles(dirs, fs, cwd = process.cwd()) {
  * @returns {{filesScanned: number, findings: Array<{filePath: string, message: string}>}}
  */
 export function scanCatalog(files, fs, cwd = process.cwd()) {
-  const findings = []
-  let filesScanned = 0
-  for (const filePath of files) {
-    let content
-    try {
-      content = fs.readFileSync(cwd ? `${cwd}/${filePath}` : filePath, 'utf8')
-    } catch {
-      // Same skip contract runSafetyScan carries for unreadable files.
-      continue
-    }
-    filesScanned += 1
+  return walkCatalog(files, fs, cwd, (filePath, content) => {
     const { errors } = scanFileForSafetyIssues(filePath, content)
-    for (const message of errors) findings.push({ filePath, message })
-  }
-  return { filesScanned, findings }
+    return errors.map(message => ({ filePath, message }))
+  })
 }
 
 /**
@@ -108,4 +127,45 @@ export function classifyCatalogBaseline(count, baseline) {
   if (count > baseline) return 'regression'
   if (count < baseline) return 'ratchet-down'
   return 'pass'
+}
+
+/**
+ * The second PR-facing content gate's ruleset (issue #4322): the
+ * `Scan Mission Files` gate (`.github/workflows/scan-missions.yml`)
+ * drives `scanMissionFile()` from scripts/scanner/ through
+ * scripts/scan-pr.mjs's `runScan()`, whose PR-mode failures include the
+ * malicious/suspicious-command checks the safety rules do not carry.
+ * Its allow-list is part of that ruleset, so the catalog pass applies
+ * it too — the envoy entry keeps its meaning here exactly as it does
+ * in the PR scan. Both seams are imported from their subdirectory
+ * homes (never up through a root-level re-export shim), the layering
+ * contract scripts/__tests__/import-direction-drift.test.mjs holds.
+ */
+import { scanMissionFile } from '../scanner/index.mjs'
+import { isMaliciousAllowlisted } from './malicious-allowlist.mjs'
+
+export { isMaliciousAllowlisted }
+
+/**
+ * Runs the Scan Mission Files gate's own rules over the shipped
+ * catalog, PR-mode style: the malicious findings the PR scan reddens
+ * on, after the allow-list suppression. Schema and parse failures are
+ * the PR scan's own findings, not dormant-debt ones (the gate reddens
+ * on them for any NEW file, and a shipped file that stops parsing has
+ * its own CI), so this pass counts malicious findings only — the exact
+ * surface the issue measured (55 files on master 951abec).
+ *
+ * @param {string[]} files - repo-relative paths
+ * @param {typeof import('node:fs')} fs - filesystem module
+ * @param {string} cwd - absolute base the paths resolve against
+ * @returns {{filesScanned: number, findings: Array<{filePath: string, type: string, value: string}>}}
+ */
+export function scanCatalogMalicious(files, fs, cwd = process.cwd()) {
+  return walkCatalog(files, fs, cwd, (filePath, content) => {
+    const result = scanMissionFile(content)
+    if (result.error) return []
+    return (result.scan?.malicious?.findings ?? [])
+      .filter(finding => !isMaliciousAllowlisted(filePath, finding))
+      .map(finding => ({ filePath, type: finding.type, value: finding.value }))
+  })
 }
