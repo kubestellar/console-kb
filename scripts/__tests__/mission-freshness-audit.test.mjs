@@ -11,6 +11,7 @@ import {
   latestStable,
   chartVersionsFromIndexBody,
   auditCatalog,
+  isSafeChartIndexUrl,
 } from '../mission-freshness-audit.mjs'
 
 describe('parseVersion', () => {
@@ -190,6 +191,29 @@ describe('chartVersionsFromIndexBody', () => {
   })
 })
 
+describe('isSafeChartIndexUrl (SSRF guard, issue #4319)', () => {
+  it('allows a public https chart repo URL', () => {
+    expect(isSafeChartIndexUrl('https://charts.example.com')).toBe(true)
+    expect(isSafeChartIndexUrl('https://kubereboot.github.io/charts')).toBe(true)
+    expect(isSafeChartIndexUrl('http://charts.example.com')).toBe(true)
+  })
+  it('rejects loopback, private, link-local and metadata IP literals', () => {
+    expect(isSafeChartIndexUrl('https://169.254.169.254')).toBe(false)
+    expect(isSafeChartIndexUrl('http://localhost')).toBe(false)
+    expect(isSafeChartIndexUrl('https://127.0.0.1')).toBe(false)
+    expect(isSafeChartIndexUrl('http://10.0.0.5')).toBe(false)
+    expect(isSafeChartIndexUrl('http://192.168.1.10')).toBe(false)
+    expect(isSafeChartIndexUrl('http://172.16.0.1')).toBe(false)
+  })
+  it('rejects non-http(s) schemes (file:, ftp:, gopher:)', () => {
+    expect(isSafeChartIndexUrl('file:///etc/passwd')).toBe(false)
+    expect(isSafeChartIndexUrl('ftp://charts.example.com')).toBe(false)
+  })
+  it('rejects bracketed IPv4-mapped IPv6 loopback literals', () => {
+    expect(isSafeChartIndexUrl('http://[::ffff:127.0.0.1]')).toBe(false)
+  })
+})
+
 describe('auditCatalog', () => {
   const tmp = mkdtempSync(join(tmpdir(), 'freshness-audit-'))
   afterAll(() => rmSync(tmp, { recursive: true, force: true }))
@@ -252,6 +276,57 @@ describe('auditCatalog', () => {
     const r = report.results.find((x) => x.file === 'install-demo-unreachable.json')
     expect(r.tier).toBe('unknown')
     expect(r.reason).toContain('unreachable')
+  })
+
+  it('refuses to fetch a private/metadata chart repo URL, classifying it unknown (SSRF, issue #4319)', async () => {
+    // Regression: fetchChartIndex called its injectable fetchImpl with
+    // `${repoUrl}/index.yaml` and no host validation, so a mission whose
+    // `helm repo add` names https://169.254.169.254 (or any loopback/
+    // private literal) made the scheduled audit probe that host from the
+    // runner. The guard must reject the URL BEFORE any network I/O: the
+    // stub's throw fails the test if the fetch is attempted at all.
+    writeFileSync(join(tmp, 'install-demo-metadata.json'), JSON.stringify({
+      mission: { steps: [
+        { description: '```bash\nhelm repo add demo https://169.254.169.254\n```' },
+        { description: '```bash\nhelm install d demo/demo --version 1.0.0\n```' },
+      ] },
+    }))
+    writeFileSync(join(tmp, 'install-demo-loopback.json'), JSON.stringify({
+      mission: { steps: [
+        { description: '```bash\nhelm repo add demo https://127.0.0.1:8080\n```' },
+        { description: '```bash\nhelm install d demo/demo --version 1.0.0\n```' },
+      ] },
+    }))
+    const report = await auditCatalog(tmp, {
+      fetchImpl: async () => { throw new Error('network I/O attempted on a guard-rejected URL') },
+    })
+    const metadata = report.results.find((x) => x.file === 'install-demo-metadata.json')
+    const loopback = report.results.find((x) => x.file === 'install-demo-loopback.json')
+    for (const r of [metadata, loopback]) {
+      expect(r.tier).toBe('unknown')
+      expect(r.reason).toContain('unreachable')
+      // A guard rejection is never a catalog verdict: the pin is not
+      // reported broken, and no latest version is recorded.
+      expect(r.tier).not.toBe('broken')
+    }
+  })
+
+  it('still fetches a public chart repo URL through the injectable fetchImpl', async () => {
+    // The guard must not break the healthy path: a public repo URL still
+    // reaches the fetchImpl seam (which tests and the workflow rely on).
+    writeFileSync(join(tmp, 'install-demo-public.json'), JSON.stringify({
+      mission: { steps: [
+        { description: '```bash\nhelm repo add demo https://charts.example.com\n```' },
+        { description: '```bash\nhelm install d demo/demo --version 1.0.0\n```' },
+      ] },
+    }))
+    const report = await auditCatalog(tmp, {
+      fetchImpl: async (url) => url === 'https://charts.example.com/index.yaml'
+        ? { ok: true, text: async () => chartIndexBody(['1.0.0']) }
+        : { ok: false },
+    })
+    const r = report.results.find((x) => x.file === 'install-demo-public.json')
+    expect(r.tier).toBe('current')
   })
 
   it('sends the GITHUB_TOKEN as a Bearer header to the GitHub releases fallback', async () => {

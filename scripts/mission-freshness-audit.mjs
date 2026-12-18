@@ -56,6 +56,7 @@
 import { readdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { createLogger } from './lib/logger.mjs'
+import { assertSafeFetchUrlLiteral } from './lib/url-fetch-guard.mjs'
 
 const log = createLogger('mission_freshness_audit')
 
@@ -154,7 +155,52 @@ export function latestStable(versions) {
   return versions[0] ?? null
 }
 
+/**
+ * SSRF guard for the chart-index fetch (CWE-918, issue #4319): the URL is
+ * contributor-controlled mission content (`helm repo add <name> <url>` in
+ * any `fixes/cncf-install/*.json`), and the audit runs unattended on a
+ * schedule with no human review between a PR merge and this fetch, so a
+ * mission naming `http://169.254.169.254` or `http://10.0.0.5` would make
+ * the runner probe that host. This is the same URL class
+ * `lib/helm-sources.mjs`'s checkHelmRepoUrl guards for the generators
+ * (#3668's fix); this third `${repoUrl}/index.yaml` fetch site was added
+ * two months after that fix and bypassed it.
+ *
+ * The literal-only variant (`assertSafeFetchUrlLiteral`) is the right scope
+ * here rather than the DNS-resolving `isSafeFetchUrl`: the fetch goes
+ * through the caller's injectable `fetchImpl` (the test seam; the workflow
+ * uses the global `fetch`), so the connection's own DNS resolution is not
+ * one this module controls or pins - `safeFetch` cannot be threaded through
+ * the seam without removing it. The literal check still rejects every
+ * scheme other than http(s), `localhost`, and loopback/private/link-local/
+ * metadata/cloud-CGNAT IP literals (bracketed IPv6 included), which is the
+ * same boundary `mission-content-validation.mjs`'s curl probe draws for its
+ * own injectable-fetch seam. A DNS-rebinding hostname (public name that
+ * resolves privately at connect time) is the tracked residual gap the
+ * generators' `safeFetch` closes on their own fetch path.
+ *
+ * A rejected URL returns null, which `auditCatalog` classifies as
+ * `unknown` with a chart-index-unreachable reason - never `broken`, the
+ * same polarity an unreachable public chart repo already carries: a
+ * guard rejection is an audit-side refusal, not a catalog verdict.
+ *
+ * Exported so the guard's placement (before any network I/O) and its
+ * rejection polarity are pinned by unit tests.
+ *
+ * @param {string} url - the repo URL from extractHelmPin
+ * @returns {boolean} true when `${url}/index.yaml` may be fetched
+ */
+export function isSafeChartIndexUrl(url) {
+  try {
+    assertSafeFetchUrlLiteral(`${url}/index.yaml`)
+    return true
+  } catch {
+    return false
+  }
+}
+
 async function fetchChartIndex(url, fetchImpl) {
+  if (!isSafeChartIndexUrl(url)) return null
   try {
     const res = await fetchImpl(`${url}/index.yaml`)
     if (!res.ok) return null
