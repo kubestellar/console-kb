@@ -192,7 +192,12 @@ function readIndexMissions() {
   return index.missions
 }
 
-describe('docs/slo.md GA4 adoption-signals section drift guards', () => {
+// The main pin's race branch pays the same fresh-rebuild cost as the
+// discriminator describe below (freshGeneratedCount() on a prose lag),
+// so the describe carries the same 30s ceiling: measured 2.0s warm on an
+// idle box but the cold battery run on 2026-12-18 timed it out at 5s
+// with the module-graph re-import under 250-worker contention.
+describe('docs/slo.md GA4 adoption-signals section drift guards', { timeout: 30_000 }, () => {
   const slo = readFileSync(SLO, 'utf-8')
 
   it('keeps the user-facing adoption-signals section (#3973)', () => {
@@ -295,7 +300,19 @@ describe('docs/slo.md GA4 adoption-signals section drift guards', () => {
 // consistency the race case relies on; the stale-index class the pin must
 // keep catching is any tree whose fresh rebuild disagrees with the
 // checked-in index.
-describe('generated-count race discriminator', () => {
+//
+// Every it() in this describe (and the main pin's race branch above) pays
+// the fresh-rebuild cost on its first call: freshMissions() does
+// vi.resetModules() and re-imports build-index.mjs's whole module graph,
+// then computeIndex() walks and parses all ~1,750 shipped mission files
+// (measured ~8.2s standalone on an idle 80-core box, 2026-12-18; ~1.5s
+// warm per later call). Against vitest's 5000ms default that is over the
+// line on any loaded runner: the cold full-suite battery on 2026-12-18
+// timed out 3 of this file's 14 tests in one run while the warm rerun
+// passed in 3.9s. The 30s budget is the ceiling the sibling real-tree
+// suites already carry (runbook-catalog-invariants #3387, the burst-audit
+// cap walks #4191/#4316); a genuinely hung rebuild still fails.
+describe('generated-count race discriminator', { timeout: 30_000 }, () => {
   it('freshGeneratedCount() computes a count from the real tree', async () => {
     const fresh = await freshGeneratedCount()
     expect(fresh).toBeGreaterThan(0)

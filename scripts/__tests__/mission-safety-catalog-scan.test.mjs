@@ -179,7 +179,15 @@ describe('mission-safety-catalog-scan helpers', () => {
   })
 })
 
-describe('shipped catalog coherence with Mission Safety Scan rules', () => {
+// Each real-tree it() re-lists and re-scans the whole shipped catalog
+// (listCatalogFiles + scanCatalog over ~1,750 files, measured ~0.8s warm
+// per it() on an idle box): the cost is I/O- and parse-bound, so a
+// loaded runner can push a single it() past vitest's 5000ms default (the
+// 2026-12-18 cold battery timed out 3 of the PR-mode describe's tests in
+// one run while the warm rerun passed). The 30s ceiling matches the
+// sibling real-tree suites (runbook-catalog-invariants #3387); what these
+// tests pin is the baseline coherence, not the scan speed.
+describe('shipped catalog coherence with Mission Safety Scan rules', { timeout: 30_000 }, () => {
   it('carries exactly the pinned findings, path and message, no more and no fewer', () => {
     const { findings } = currentCatalogFindings()
     const live = findings
@@ -279,7 +287,16 @@ function currentPrModeFindings() {
   return scanCatalogMalicious(files, fs, REPO_ROOT)
 }
 
-describe('shipped catalog coherence with the Scan Mission Files PR-mode rules', () => {
+// The PR-mode pass costs ~3.5-3.9s per real-tree it() even warm
+// (scanCatalogMalicious runs scanMissionFile's JSON-or-YAML parse plus
+// the malicious ruleset over every one of the ~1,750 files, measured
+// 2026-12-18; three its re-pay it because the helper caches nothing), so
+// it sits at the 5000ms default's margin and the cold full-suite battery
+// on 2026-12-18 timed out all three real-tree tests of this describe in
+// one run (5.5-6.6s each) while the warm rerun passed in 9.5s total.
+// The 30s ceiling is the sibling real-tree budget (#3387); a genuinely
+// hung scan still fails.
+describe('shipped catalog coherence with the Scan Mission Files PR-mode rules', { timeout: 30_000 }, () => {
   it('carries exactly the pinned files, path and finding types, no more and no fewer', () => {
     const { findings } = currentPrModeFindings()
     const live = {}

@@ -22,7 +22,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { spawnSync } from 'child_process'
 import { mkdtempSync, writeFileSync, rmSync, chmodSync, readFileSync } from 'fs'
 import { join, resolve, dirname } from 'path'
-import { fileURLToPath } from 'url'
+import { fileURLToPath, pathToFileURL } from 'url'
 import { tmpdir } from 'os'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
@@ -262,6 +262,50 @@ writeFileSync(join(outDir, 'jscpd-report.json'), JSON.stringify({ statistics: { 
       expect(calls[0][1]).toMatch(/^jscpd@\d+\.\d+\.\d+$/)
     } finally {
       rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('imports without executing the ratchet body (the import-time side effect run 50277592191 killed the suite with)', () => {
+    // Before the import.meta.url guard, importing this module for the
+    // helpers executed the whole CLI inside the vitest worker: it read
+    // scripts/jscpd-baseline.json from the worker cwd, spawned the REAL
+    // npx jscpd (no stub is on PATH at import time), and on a tree one
+    // clone above the baseline called process.exit(1) at the import -
+    // surfacing as a "Failed Suites: process.exit unexpectedly called"
+    // error that killed every test in this file (run 50277592191,
+    // 2026-12-18, the #4325 merge at 6 clones > baseline 5). This test
+    // would have caught the shape red: it asserts the import is inert
+    // from a cwd where the baseline file ABSENT, so any import-time
+    // read of jscpd-baseline.json throws ENOENT into the assertion
+    // instead of spawning anything.
+    const importCwd = mkdtempSync(join(tmpdir(), 'jscpd-import-guard-'))
+    try {
+      const probe = join(importCwd, 'import-probe.mjs')
+      writeFileSync(
+        probe,
+        [
+          `import { classifyRatchet, JSCPD_VERSION } from ${JSON.stringify(pathToFileURL(SCRIPT).href)}`,
+          'console.log(JSON.stringify({ imported: true, status: classifyRatchet(5, 5), version: JSCPD_VERSION }))',
+        ].join('\n'),
+      )
+      const result = spawnSync(process.execPath, [probe], {
+        cwd: importCwd,
+        encoding: 'utf8',
+        // Deliberately NO fake npx on PATH: if the ratchet body ran at
+        // import time it would spawn the real npx (slow) or exit 1 on a
+        // regression-shaped tree, both visible as a nonzero status or a
+        // missing probe line.
+        env: { ...process.env, NO_COLOR: '1' },
+        timeout: 30_000,
+      })
+      expect(result.status, `probe stderr: ${result.stderr}`).toBe(0)
+      const line = (result.stdout || '').split('\n').find(l => l.startsWith('{"imported"'))
+      expect(line, 'expected the probe to print its import line').toBeTruthy()
+      expect(JSON.parse(line)).toEqual({ imported: true, status: 'pass', version: JSCPD_VERSION })
+      // And no ratchet output leaked: the CLI body's banner never printed.
+      expect(result.stdout || '').not.toContain('jscpd ratchet:')
+    } finally {
+      rmSync(importCwd, { recursive: true, force: true })
     }
   })
 
