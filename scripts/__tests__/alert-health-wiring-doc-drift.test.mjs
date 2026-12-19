@@ -71,7 +71,7 @@ const SCRIPT = join(REPO_ROOT, 'scripts', 'workflow-failure-notify.mjs')
  * lands the step flips this constant to `true` AND drops the not-yet
  * wording; either half landing alone fails this suite.
  */
-export const HEALTH_STEP_INVOKE = false
+export const HEALTH_STEP_INVOKE = true
 
 /**
  * The ninth-blind-spot entry's own slice of docs/slo.md: from the

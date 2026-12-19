@@ -103,6 +103,66 @@ jobs:
           fi
           exit 1
 
+      - name: Check the alert workflow's recent runs succeeded
+        id: alert-health
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+        # The health half of the alert canary (issue #4268): the
+        # liveness step above counts the alert's runs conclusions-free
+        # (correctly - its runs are overwhelmingly `skipped`, so a
+        # conclusion filter cannot answer "did it run"), which means
+        # an alert stuck failing reads run_count=100 and this canary
+        # reports pass while every protection the alert owes the
+        # watched workflows is offline. This step asks the
+        # complementary question through the tested
+        # alert-canary-failure-count mode: of the runs the same
+        # window counted, how many concluded
+        # `failure`/`startup_failure`. Zero total runs exits 0 here -
+        # that is the liveness step's alarm, not this one's - and a
+        # dead query exits 1 inside the mode so a broken query reds
+        # this step instead of reading as a healthy window.
+        run: |
+          OUT=$(node scripts/workflow-failure-notify.mjs alert-canary-failure-count)
+          FAILURE_COUNT="$(printf '%s\n' "$OUT" | sed -n 's/^failure_count=//p')"
+          TOTAL_RUNS="$(printf '%s\n' "$OUT" | sed -n 's/^total=//p')"
+          echo "Alert workflow failing runs in window: $FAILURE_COUNT of $TOTAL_RUNS"
+          echo "failure_count=$FAILURE_COUNT" >> "$GITHUB_OUTPUT"
+          echo "total=$TOTAL_RUNS" >> "$GITHUB_OUTPUT"
+          if [ "$FAILURE_COUNT" -eq 0 ]; then
+            echo "canary_action=none" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # Dedup + body rendering: the same check-existing-issue shape
+          # the liveness step above uses, against the alert's own
+          # "Workflow failure: <name>" title shape, so a failing-alert
+          # alarm dedups onto the same tracker a dead-alert alarm or a
+          # failing patrol run already files, instead of opening a
+          # second one. The selection is the tested select-tracker mode
+          # (#4156); the alarm text is the tested
+          # alert-canary-failure-body mode.
+          WORKFLOW_NAME="Open Issue on Scheduled Workflow Failure"
+          TITLE="Workflow failure: $WORKFLOW_NAME"
+          export WORKFLOW_NAME
+          export SEARCH_TITLE="$TITLE"
+          export FAILURE_COUNT
+          export TOTAL_RUNS
+          EXISTING=$(node scripts/workflow-failure-notify.mjs select-tracker)
+          BODY=$(node scripts/workflow-failure-notify.mjs alert-canary-failure-body)
+          if [ -n "$EXISTING" ]; then
+            echo "canary_action=comment" >> "$GITHUB_OUTPUT"
+            gh issue comment "$EXISTING" --repo "$REPOSITORY" --body "$BODY"
+          else
+            echo "canary_action=issue" >> "$GITHUB_OUTPUT"
+            gh label create workflow-failure --repo "$REPOSITORY" \
+              --description "Automated: scheduled workflow failed" \
+              --color d93f0b 2>/dev/null || true
+            gh issue create --repo "$REPOSITORY" --title "$TITLE" \
+              --label "workflow-failure,kind/bug,lifecycle/frozen" --body "$BODY"
+          fi
+          exit 1
+
       - name: Check startup-failure patrol ran in last 24h
         id: patrol-liveness
         env:
@@ -272,14 +332,47 @@ jobs:
         # none and hide any later step's filing - the chain must read
         # the only step whose output can be a filing (the last one
         # that ran) before the pass arms that always write none
-        # (issue #4287). A future fourth writer step must be PREPENDED
-        # to this chain, never appended.
+        # (issue #4287). The alert-health step's writer (spec 16,
+        # issue #4268) slots between patrol-liveness and alert-liveness
+        # - its REVERSE RUN ORDER position, second of the four
+        # writers - never at the front; a future writer that runs
+        # LAST among writers is PREPENDED to this chain, never
+        # appended.
         if: always()
         env:
           REPOSITORY: ${{ github.repository }}
           CANARY_STATUS: ${{ steps.alert-liveness.outcome == 'success' && 'pass' || (steps.alert-liveness.outputs.run_count == '0' && 'stale' || 'query_error') }}
           RUN_COUNT: ${{ steps.alert-liveness.outputs.run_count || 'unknown' }}
           PATROL_LIVENESS: ${{ steps.patrol-liveness.outcome || 'unknown' }}
+          PATROL_RUN_COUNT: ${{ steps.patrol-liveness.outputs.run_count || 'unknown' }}
           SCHEDULED_STALENESS: ${{ steps.scheduled-staleness.outcome || 'unknown' }}
-          CANARY_ACTION: ${{ steps.scheduled-staleness.outputs.canary_action || steps.patrol-liveness.outputs.canary_action || steps.alert-liveness.outputs.canary_action || 'unknown' }}
+          LATE_COUNT: ${{ steps.scheduled-staleness.outputs.late_count || 'unknown' }}
+          CANARY_ACTION: ${{ steps.scheduled-staleness.outputs.canary_action || steps.patrol-liveness.outputs.canary_action || steps.alert-health.outputs.canary_action || steps.alert-liveness.outputs.canary_action || 'unknown' }}
         run: node scripts/workflow-failure-notify.mjs canary-summary
+
+      - name: Write scheduled-staleness outcome record
+        # The third window's own record (issue #4299's second half):
+        # the canary record above carries the staleness window's
+        # verdict and count as two legs; this step emits the window's
+        # own watched/late_count/status record - the rows
+        # SCHEDULED_STALENESS_ROWS has described since #4256 - so the
+        # watched-set size (the number of scheduled workflows the
+        # cadence check actually measures) rides the run too. The
+        # mode exits 0 on pass and late (late is the DETECTED state;
+        # the alarm belongs to the count step that filed) and 1 on
+        # query_error AFTER emitting, so an always() step re-reddens
+        # a dead query instead of washing it green. STALENESS_STATUS
+        # keys on the step's PUBLISHED COUNT, not its outcome: the
+        # detected arm exits 1 (a red step) with late_count=<N> set,
+        # so an outcome-keyed derivation would read that run as
+        # query_error and the mode's own cross-check (query_error
+        # requires the literal unknown) would refuse the record of
+        # the run that detected the class - the #4263 refusal shape,
+        # one window over. The count is the measurement; the outcome
+        # carries only whether the query lived.
+        if: always()
+        env:
+          REPOSITORY: ${{ github.repository }}
+          STALENESS_STATUS: ${{ steps.scheduled-staleness.outputs.late_count == '0' && 'pass' || (steps.scheduled-staleness.outputs.late_count && 'late' || 'query_error') }}
+          LATE_COUNT: ${{ steps.scheduled-staleness.outputs.late_count || 'unknown' }}
+        run: node scripts/workflow-failure-notify.mjs scheduled-staleness-summary

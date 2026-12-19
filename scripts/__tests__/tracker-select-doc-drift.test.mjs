@@ -68,17 +68,17 @@ describe('tracker-select doc drift guards', () => {
     for (const body of workflowBodies()) {
       expect(body).toContain('workflow-failure-notify.mjs select-tracker')
     }
-    // The census the spec records: one site in the alert, three in the
-    // canary (the #4256 scheduled-staleness step added the third),
-    // five in the patrol (the spec 13 stuck-queued step added the
-    // sixth, the spec 14 merged-without-validation step added the
-    // seventh, the spec 18 event-caller step added the eighth)
-    // - nine invocations total.
+    // The census the spec records: one site in the alert, four in the
+    // canary (the #4256 scheduled-staleness step added the third, the
+    // #4268 alert-health step the fourth), five in the patrol (the
+    // spec 13 stuck-queued step added the sixth, the spec 14
+    // merged-without-validation step added the seventh, the spec 18
+    // event-caller step added the eighth) - ten invocations total.
     const total = workflowBodies().reduce(
       (sum, body) => sum + body.split('workflow-failure-notify.mjs select-tracker').length - 1,
       0,
     )
-    expect(total).toBe(9)
+    expect(total).toBe(10)
   })
 
   it('spec 11 records the drift gate that landed with the rewiring', () => {

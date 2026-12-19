@@ -580,9 +580,11 @@ report artifact before filing): the wiring as it landed reads
 remediation carries, so the tracker title renders a literal `null`
 and omits `stale-app` - and its dedup capture has no failure check,
 so a dead `gh issue list` query reads as no-open-issue and the create
-branch files a duplicate tracker. A workflows-capable lane must apply
+branch files a duplicate tracker. A workflows-capable lane applied
 the block's title and dedup lines to the live workflow step as a
-follow-up; the runbook block is the mechanical spec for that edit.
+follow-up (the step now reads the three action tiers with `// 0` and
+captures the listing before the select, exiting 1 on a dead query);
+the runbook block is the record of the corrected form that runs.
 The banner below records why the spec existed; the YAML block is
 kept as the record of what runs, the same shape spec 8 keeps. The
 tested script half that landed earlier:
@@ -1339,8 +1341,9 @@ literal-`unknown` absent-measurement default and a polarity-only
 cross-check against its status leg (a bound count must be a
 non-negative integer, and a count bound while its status leg reads
 `unknown` is a broken binding) - the workflow half that binds them
-into the record step's env is the step-update below, waiting for a
-workflows-capable lane. Exit 0 on `pass` and `stale` (a stale window is the canary
+into the record step's env is the step-update below, applied to
+`.github/workflows/alert-canary.yml` by a workflows-capable lane.
+Exit 0 on `pass` and `stale` (a stale window is the canary
 DETECTING its class - the alarm branch belongs to the workflow's
 issue/comment steps, the same distinction `patrol-summary` draws for
 `burst`), 1 on `query_error` or any other value, the record emitted
@@ -1397,9 +1400,9 @@ wiring - the `COUNT -gt 0` arm of both liveness steps and the
 writes moved to `$GITHUB_OUTPUT` ahead of the `gh` calls they
 precede (the homebrew-tap #1028 wiring's shape, so a `gh` failure
 under `set -e` can no longer lose the write while the filing may
-have landed), and the summary binding reads all three writer steps
-- `steps.scheduled-staleness.outputs.canary_action || steps.patrol-liveness.outputs.canary_action || steps.alert-liveness.outputs.canary_action || 'unknown'`
-(the three-writer fall-through chain, ordered last-run first per
+have landed), and the summary binding reads all four writer steps
+- `steps.scheduled-staleness.outputs.canary_action || steps.patrol-liveness.outputs.canary_action || steps.alert-health.outputs.canary_action || steps.alert-liveness.outputs.canary_action || 'unknown'`
+(the four-writer fall-through chain, ordered last-run first per
 issue #4287: the #4249 fold comment's two-term spec predated the
 #4256 landing that added the third writer, and a lane applying it
 verbatim would have read the first real staleness detection's
@@ -1487,9 +1490,10 @@ The step-update for the magnitude half (issue #4299's workflow half,
 the body the "step-update below" sentence above promises; held by
 `scripts/__tests__/spec12-step-update-drift.test.mjs` in both
 directions, the mission-freshness-audit spec 6 suite's shape): a
-workflows-capable lane replaces the record step's env block with the
-one below - the same step, two new bindings - and appends the
-summary step after it. Applied to `.github/workflows/alert-canary.yml`
+workflows-capable lane replaced the record step's env block with the
+one below - the same step, two new bindings - and appended the
+summary step after it, as applied to
+`.github/workflows/alert-canary.yml`
 verbatim, replacing the landed step's env block in place (the step
 keeps its name, its `if: always()` and its run line; only the two
 bindings are new):
@@ -1505,7 +1509,7 @@ bindings are new):
           PATROL_RUN_COUNT: ${{ steps.patrol-liveness.outputs.run_count || 'unknown' }}
           SCHEDULED_STALENESS: ${{ steps.scheduled-staleness.outcome || 'unknown' }}
           LATE_COUNT: ${{ steps.scheduled-staleness.outputs.late_count || 'unknown' }}
-          CANARY_ACTION: ${{ steps.scheduled-staleness.outputs.canary_action || steps.patrol-liveness.outputs.canary_action || steps.alert-liveness.outputs.canary_action || 'unknown' }}
+          CANARY_ACTION: ${{ steps.scheduled-staleness.outputs.canary_action || steps.patrol-liveness.outputs.canary_action || steps.alert-health.outputs.canary_action || steps.alert-liveness.outputs.canary_action || 'unknown' }}
         run: node scripts/workflow-failure-notify.mjs canary-summary
 
       - name: Write scheduled-staleness outcome record
@@ -1925,7 +1929,14 @@ REPOSITORY=kubestellar/console-kb node scripts/startup-failure-patrol.mjs merged
 
 ### Spec 15: `actionlint.yml` lint-summary step (the last repo-local check with no structured record)
 
-Not yet landed. The tested script half exists on `master`:
+**Landed** (the script half on `master`, the workflow half applied
+from this spec by a workflows-capable lane): the `Emit
+CI-observability summary` step in `.github/workflows/actionlint.yml`
+invokes `scripts/lint-summary.mjs` with `if: always()` on every run
+of the lint job, so green and red runs both leave the
+`actionlint-summary` record behind. The YAML block below is the
+applied step, kept as the record of what runs, the same shape spec
+8 keeps. The tested script half exists on `master`:
 `scripts/lint-summary.mjs` with its pure helpers in
 `scripts/lib/lint-summary.mjs` (the
 `actionlint-summary` record - status, job, file_count, repository -
@@ -2005,7 +2016,17 @@ LINT_JOB_STATUS=success REPOSITORY=kubestellar/console-kb node scripts/lint-summ
 
 ### Spec 16: `alert-canary.yml` alert-health step (the alert's own job-level failure mode, from #4268)
 
-Not yet landed. The YAML block below is the CORRECTED form (the
+**Landed** (the script half on `master`, the workflow half applied
+from this spec by a workflows-capable lane): the `Check the alert
+workflow's recent runs succeeded` step in
+`.github/workflows/alert-canary.yml` invokes the
+`alert-canary-failure-count` / `alert-canary-failure-body` modes
+after the liveness step, and its `canary_action` writer sits in the
+record step's `CANARY_ACTION` chain at its REVERSE RUN ORDER
+position (between `steps.patrol-liveness.outputs` and
+`steps.alert-liveness.outputs`), per the operational note below. The
+YAML block below is the applied step, kept as the record of what
+runs, the same shape spec 8 keeps. The YAML block below is the CORRECTED form (the
 `#4269`/`#4287` three-writer wiring postdates this spec's first
 draft): the original draft wrote `CANARY_ACTION` to `$GITHUB_ENV`
 after the `gh` calls, a shape the landed canary no longer carries
@@ -2399,7 +2420,15 @@ REPOSITORY=kubestellar/console-kb node scripts/startup-failure-patrol.mjs event-
 
 ### Spec 19: `scheduled-workflow-failure-issue.yml` alert-issue-summary step (the dispatch layer's own record, from #4296's folded finding)
 
-Not yet landed. The YAML below is the CORRECTED form (issue #4336,
+**Landed** (the script half on `master`, the workflow half applied
+from this spec by a workflows-capable lane): the two filing steps in
+`.github/workflows/scheduled-workflow-failure-issue.yml` carry
+`id:`s and write-ahead `alert_issue_action=` outputs, the
+`open-issue` job lifts the action through a job-level output, and
+the `summary` job at the end of the workflow emits the
+`alert-issue-summary` record on every run, firing or gate-skipped.
+The YAML below is the applied wiring, kept as the record of what
+runs, the same shape spec 8 keeps. The YAML below is the CORRECTED form (issue #4336,
 the homebrew-tap #1124 class): the original draft placed the summary
 step INSIDE the `open-issue` job, whose job-level `if:` gate rejects
 every green watched completion - and a step-level `if: always()`

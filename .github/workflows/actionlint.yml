@@ -21,3 +21,20 @@ jobs:
       - uses: rhysd/actionlint@914e7df21a07ef503a81201c76d2b11c789d3fca # v1.7.12
         env:
           SHELLCHECK_OPTS: --severity=warning
+      - name: Emit CI-observability summary
+        # Prevention spec 15 (runbook incident-response-scheduled-
+        # workflow-failure/prevention-specs.md): the lint job's green
+        # runs left nothing machine-readable behind - no record line,
+        # no step summary, no scanned-file count. The script keys on
+        # the job's own outcome (LINT_JOB_STATUS reads job.status,
+        # never a parse of the actionlint log, which is exactly what
+        # the gap leaves empty on a green run), derives file_count
+        # from .github/workflows/ at run time, and exits 1 on a
+        # non-success status after emitting (emit-before-exit), so an
+        # if: always() step still surfaces the failure through the
+        # job conclusion.
+        if: always()
+        env:
+          LINT_JOB_STATUS: ${{ job.status }}
+          REPOSITORY: ${{ github.repository }}
+        run: node scripts/lint-summary.mjs
