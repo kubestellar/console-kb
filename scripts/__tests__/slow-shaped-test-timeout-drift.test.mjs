@@ -63,7 +63,17 @@ function collectBreaches () {
   for (const file of listTestFiles()) {
     const src = readFileSync(join(TESTS_DIR, file), 'utf8')
     const { riskyTests, heuristics, protected: isProtected } = classifyTestFile(src)
-    if (riskyTests === 0 || isProtected) continue
+    // A shape counts whether it sits inside an it() body (riskyTests)
+    // or at file level (issue #4340's widened heuristics): the gate
+    // asks for a timeout or a ledger entry either way. The first
+    // widening delivery taught only the staleness arm this reading;
+    // the enforcement arm here still skipped riskyTests === 0 files,
+    // so stripping the { timeout: 20000 } from mission-safety-
+    // catalog-scan-main.test.mjs (riskyTests 0, catalog-walk at file
+    // level) kept the gate green - the exact regression the issue
+    // was filed to stop. The pinned headline test below fails on
+    // that reading.
+    if ((riskyTests === 0 && heuristics.length === 0) || isProtected) continue
     if (exempted.has(file)) continue
     breaches.push(`${file} (${riskyTests} slow-shaped test(s): ${heuristics.join(', ')})`)
   }
@@ -96,6 +106,42 @@ describe('slow-shaped test timeout gate (#4328, accepted Option A)', () => {
     ).toEqual([])
   })
 
+  it('the gate reddens when a file-level-only shape loses its timeout (issue #4340 headline, red-first)', () => {
+    // mission-safety-catalog-scan-main.test.mjs carries the
+    // catalog-walk shape ONLY at file level (its it() bodies drive the
+    // CLI's main() with no enumerate token in them), so the per-block
+    // walk reads riskyTests 0 - the first widening delivery taught the
+    // staleness arm the file-level reading but left the enforcement
+    // arm skipping riskyTests === 0 files, and stripping the file's
+    // one { timeout: 20000 } kept the gate green. This pin is that
+    // exact regression: strip every protection form from the real
+    // file in memory and the breach walk must flag it.
+    const file = 'mission-safety-catalog-scan-main.test.mjs'
+    const raw = readFileSync(join(TESTS_DIR, file), 'utf8')
+    const stripped = raw
+      .replace(/\{\s*timeout\s*:\s*[\d_]+\s*\}/g, '{}')
+      .replace(/vi\.setConfig\s*\([^)]*testTimeout[^)]*\)/g, '')
+      .replace(/\},?\s*\d{4,6}\s*\)/g, '})')
+    // sanity: the mutation removes every protection form the
+    // detector recognizes, and the file still carries its shape.
+    expect(classifyTestFile(stripped).protected).toBe(false)
+    expect(classifyTestFile(stripped).heuristics).toContain('catalog-walk')
+    // the gate walk over a tree where only this file is mutated must
+    // produce exactly one breach, naming it.
+    const ledger = readLedger()
+    const exempted = new Map(Object.entries(ledger.exempted || {}))
+    const breaches = []
+    for (const f of listTestFiles()) {
+      const src = readFileSync(join(TESTS_DIR, f), 'utf8')
+      const mutated = f === file ? stripped : src
+      const { riskyTests, heuristics, protected: isProtected } = classifyTestFile(mutated)
+      if ((riskyTests === 0 && heuristics.length === 0) || isProtected) continue
+      if (exempted.has(f)) continue
+      breaches.push(f)
+    }
+    expect(breaches).toEqual([file])
+  })
+
   it('the files this gate was filed against are protected, not exempted', () => {
     // The four files #4329 gave describe-level timeouts must be
     // recognized as protected by their { timeout } options objects -
@@ -126,8 +172,14 @@ describe('slow-shaped test timeout gate (#4328, accepted Option A)', () => {
       }
       if (files.has(file)) {
         const src = readFileSync(join(TESTS_DIR, file), 'utf8')
-        const { riskyTests, protected: isProtected } = classifyTestFile(src)
-        if (riskyTests === 0) problems.push(`${file}: no slow-shaped tests to exempt`)
+        const { riskyTests, heuristics, protected: isProtected } = classifyTestFile(src)
+        // A shape counts whether it sits inside an it() body
+        // (riskyTests) or at file level (issue #4340's widened
+        // heuristics): an entry can only ride the ledger for a real
+        // shape, however the file carries it.
+        if (riskyTests === 0 && heuristics.length === 0) {
+          problems.push(`${file}: no slow-shaped tests to exempt`)
+        }
         if (isProtected) problems.push(`${file}: already carries a timeout; drop the exemption`)
       }
     }
@@ -170,10 +222,29 @@ describe('slow-shaped test timeout gate (#4328, accepted Option A)', () => {
     expect(
       classifyTestFile(`it('scans', () => { const files = listCatalogFiles(['fixes'], fs, REPO_ROOT) })`)
     ).toMatchObject({ riskyTests: 1, heuristics: ['catalog-walk'] })
-    // module-reimport shape (#4326's slo-ga4: vi.resetModules + import)
+    // module-reimport shape (#4326's slo-ga4: vi.resetModules + import).
+    // The imported module here is NOT one of the CLI_DRIVER_IMPORT
+    // CLIs, so only the re-import heuristic fires (importing
+    // build-index.mjs itself would also carry the catalog-walk shape
+    // under the #4340 file-level heuristic).
     expect(
-      classifyTestFile(`it('rebuilds', async () => { vi.resetModules(); await import('../build-index.mjs') })`)
+      classifyTestFile(`it('rebuilds', async () => { vi.resetModules(); await import('../slo-ga4-adoption-signals.mjs') })`)
     ).toMatchObject({ riskyTests: 1, heuristics: ['module-reimport'] })
+    // module-reimport at FILE level (#4340 blind shape 1): the
+    // resetModules call sits in a module-scope helper between it()
+    // blocks, exactly runbook-catalog-invariants' classifyOrphans()
+    // shape - the per-block walk cannot see it, so the file-level
+    // heuristic must.
+    expect(
+      classifyTestFile(`async function classifyOrphans () { vi.resetModules(); const m = await import('../build-index.mjs'); return m }\nit('classifies', async () => { await classifyOrphans() })`)
+    ).toMatchObject({ heuristics: expect.arrayContaining(['module-reimport']) })
+    // catalog-walk via an in-process CLI driver (#4340 blind shape 2):
+    // driving mission-safety-catalog-scan's main() performs the whole
+    // real-tree walk inside the driven module, so no enumerate token
+    // appears in the it() body.
+    expect(
+      classifyTestFile(`it('passes at the committed baseline', async () => { const { main } = await import('../mission-safety-catalog-scan.mjs'); main() })`)
+    ).toMatchObject({ heuristics: expect.arrayContaining(['catalog-walk']) })
     // NOT slow shapes: a doc-drift readFileSync pin, a workflows-dir
     // readdir, a git ls-files helper spawn (constant argv, no script).
     expect(
