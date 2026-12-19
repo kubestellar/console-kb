@@ -126,8 +126,14 @@ describe('slow-shaped test timeout gate (#4328, accepted Option A)', () => {
       }
       if (files.has(file)) {
         const src = readFileSync(join(TESTS_DIR, file), 'utf8')
-        const { riskyTests, protected: isProtected } = classifyTestFile(src)
-        if (riskyTests === 0) problems.push(`${file}: no slow-shaped tests to exempt`)
+        const { riskyTests, heuristics, protected: isProtected } = classifyTestFile(src)
+        // A shape counts whether it sits inside an it() body
+        // (riskyTests) or at file level (issue #4340's widened
+        // heuristics): an entry can only ride the ledger for a real
+        // shape, however the file carries it.
+        if (riskyTests === 0 && heuristics.length === 0) {
+          problems.push(`${file}: no slow-shaped tests to exempt`)
+        }
         if (isProtected) problems.push(`${file}: already carries a timeout; drop the exemption`)
       }
     }
@@ -170,10 +176,29 @@ describe('slow-shaped test timeout gate (#4328, accepted Option A)', () => {
     expect(
       classifyTestFile(`it('scans', () => { const files = listCatalogFiles(['fixes'], fs, REPO_ROOT) })`)
     ).toMatchObject({ riskyTests: 1, heuristics: ['catalog-walk'] })
-    // module-reimport shape (#4326's slo-ga4: vi.resetModules + import)
+    // module-reimport shape (#4326's slo-ga4: vi.resetModules + import).
+    // The imported module here is NOT one of the CLI_DRIVER_IMPORT
+    // CLIs, so only the re-import heuristic fires (importing
+    // build-index.mjs itself would also carry the catalog-walk shape
+    // under the #4340 file-level heuristic).
     expect(
-      classifyTestFile(`it('rebuilds', async () => { vi.resetModules(); await import('../build-index.mjs') })`)
+      classifyTestFile(`it('rebuilds', async () => { vi.resetModules(); await import('../slo-ga4-adoption-signals.mjs') })`)
     ).toMatchObject({ riskyTests: 1, heuristics: ['module-reimport'] })
+    // module-reimport at FILE level (#4340 blind shape 1): the
+    // resetModules call sits in a module-scope helper between it()
+    // blocks, exactly runbook-catalog-invariants' classifyOrphans()
+    // shape - the per-block walk cannot see it, so the file-level
+    // heuristic must.
+    expect(
+      classifyTestFile(`async function classifyOrphans () { vi.resetModules(); const m = await import('../build-index.mjs'); return m }\nit('classifies', async () => { await classifyOrphans() })`)
+    ).toMatchObject({ heuristics: expect.arrayContaining(['module-reimport']) })
+    // catalog-walk via an in-process CLI driver (#4340 blind shape 2):
+    // driving mission-safety-catalog-scan's main() performs the whole
+    // real-tree walk inside the driven module, so no enumerate token
+    // appears in the it() body.
+    expect(
+      classifyTestFile(`it('passes at the committed baseline', async () => { const { main } = await import('../mission-safety-catalog-scan.mjs'); main() })`)
+    ).toMatchObject({ heuristics: expect.arrayContaining(['catalog-walk']) })
     // NOT slow shapes: a doc-drift readFileSync pin, a workflows-dir
     // readdir, a git ls-files helper spawn (constant argv, no script).
     expect(

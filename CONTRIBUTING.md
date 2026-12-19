@@ -131,8 +131,11 @@ accepted Option A) walks every `scripts/__tests__/*.test.mjs` and fails when a
 "slow-shaped" file carries no explicit per-test timeout. A slow shape is a test
 whose per-test wall cost can approach vitest's 5000ms default `testTimeout` on
 a loaded runner: a subprocess spawn of a script/CLI inside an `it()` body, a
-module-graph re-import (`vi.resetModules()` + dynamic import), or an
-enumeration of the real `fixes/`/`runbooks/` catalog or repository tree. Such a
+module-graph re-import (`vi.resetModules()` + dynamic import, wherever in the
+file the call sits), or an enumeration of the real `fixes`/`runbooks/` catalog
+or repository tree - including one performed inside a driven CLI's `main()`
+(issue #4340 widened the detector after two shapes escaped the it()-body-only
+reading). Such a
 test ships green on a quiet runner and red on a loaded one (seven prior
 instances: #3156/#3851/#3903, #3387, #4191, #4316, #4326), so the gate asks
 every flagged file to carry a recognized timeout: `vi.setConfig({ testTimeout
