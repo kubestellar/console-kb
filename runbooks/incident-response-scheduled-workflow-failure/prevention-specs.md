@@ -585,6 +585,29 @@ the block's title and dedup lines to the live workflow step as a
 follow-up (the step now reads the three action tiers with `// 0` and
 captures the listing before the select, exiting 1 on a dead query);
 the runbook block is the record of the corrected form that runs.
+
+**Tier-set widening PENDING on a workflows-capable lane** (the
+second folded finding on this block): the title line as the live
+step runs it names only three of the five action tiers the
+renderer's body tables carry - `stale-chart`, `stale-app` and
+`unknown`, omitting `broken` and `behind-prerelease`. The omission
+is invisible while both omitted tiers hold zero rows (an absent
+tier folds to `0` under `// 0`), but the first week either recurs
+the tracker's title reads those tiers as zero while its own body
+carries their tables. Both recurrence vectors are live: a merged
+mission whose pinned chart version does not resolve against its
+chart index lands in `broken` (the merge-time content validation
+probes the repo URL for reachability, never the pin against the
+index), and a mission pinned below a prerelease latest lands in
+`behind-prerelease` (the catalog carries one mission at a
+prerelease-latest pin today: `install-tremor.json` at
+`v0.13.0-rc.33`, currently classified `current`). The YAML block's
+TITLE line below is the corrected five-tier form; the applying lane
+replaces the live step's TITLE line with it verbatim, and
+`scripts/__tests__/mission-freshness-audit-title-tier-set-drift.test.mjs`
+(the suite landed with this widening) flips its pending arm the
+moment the live step carries all five tiers.
+
 The banner below records why the spec existed; the YAML block is
 kept as the record of what runs, the same shape spec 8 keeps. The
 tested script half that landed earlier:
@@ -623,7 +646,7 @@ existing `contents: read`; the file-level `permissions:` stays
           fi
           node scripts/mission-freshness-audit.mjs tier-body \
             --report /tmp/freshness.json > tier-body.md
-          TITLE="Catalog freshness: stale-chart=$(jq -r '.counts["stale-chart"] // 0' /tmp/freshness.json) stale-app=$(jq -r '.counts["stale-app"] // 0' /tmp/freshness.json) unknown=$(jq -r '.counts.unknown // 0' /tmp/freshness.json)"
+          TITLE="Catalog freshness: broken=$(jq -r '.counts["broken"] // 0' /tmp/freshness.json) behind-prerelease=$(jq -r '.counts["behind-prerelease"] // 0' /tmp/freshness.json) stale-chart=$(jq -r '.counts["stale-chart"] // 0' /tmp/freshness.json) stale-app=$(jq -r '.counts["stale-app"] // 0' /tmp/freshness.json) unknown=$(jq -r '.counts.unknown // 0' /tmp/freshness.json)"
           LISTING=$(gh issue list --repo "$REPOSITORY" --state open \
             --search 'in:title "Catalog freshness:"' --json number,title) || exit 1
           EXISTING=$(printf '%s' "$LISTING" \
@@ -668,12 +691,19 @@ Notes for the applier:
 - `jq` is preinstalled on `ubuntu-latest`; the counts in the title
   come from the same report the body renders, so they cannot disagree.
   The title names exactly the action tiers the renderer's body tables
-  can carry (`stale-chart`, `stale-app`, `unknown`), each read with
+  can carry (`behind-prerelease`, `broken`, `stale-app`, `stale-chart`,
+  `unknown`), each read with
   `// 0`: `auditCatalog` builds `counts` only from the tiers that
   occur, so a tier absent from a report is a zero in the title, never
   a `jq -r` null (the pre-correction title read `broken=null` on every
   report since the broken tier's remediation, and omitted `stale-app`,
-  the largest action tier).
+  the largest action tier). The pre-widening corrected line named only
+  three of the five (omitting `broken` and `behind-prerelease`); the
+  widening is pinned by
+  `scripts/__tests__/mission-freshness-audit-title-tier-set-drift.test.mjs`,
+  which holds this sentence's tier list, the YAML block's TITLE line
+  and the renderer's TIER_COLUMNS to one set, and carries the
+  pending-widening banner below until the live step is widened.
 - When this lands, the doc-drift suite added with the script half
   flips in the same change: its wiring assertions detect the
   `tier-body` invocation in any workflow file and require the
