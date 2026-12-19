@@ -49,7 +49,28 @@ table plus `Mission Freshness Audit` (added by
 `Startup Failure Patrol` and `Alert Workflow Canary` (added with the
 workflows themselves, 2026-12-07).
 A red run is therefore no longer visible only via the Actions tab; it
-produces a tracked GitHub issue within minutes. This runbook's manual
+produces a tracked GitHub issue within minutes - with one known
+exception, on the patrol's own detection path: **the alert cannot tell
+a detected window from a broken patrol**, because the patrol's three
+detector alarm steps (`Check for stuck queued runs`,
+`Check for merged-without-validation runs`,
+`Check for event-caller startup failures`) file their class tracker
+and then `exit 1` by design so a detected window reds the patrol job,
+so every real detection the patrol makes also files a false
+`Workflow failure: Startup Failure Patrol` twin seconds later beside
+the real tracker (first live firing 2026-12-19:
+[#4349](https://github.com/kubestellar/console-kb/issues/4349) and
+[#4350](https://github.com/kubestellar/console-kb/issues/4350), born
+29 seconds apart of the same patrol run; the finding and the
+workflow-side fix live on
+[#4355](https://github.com/kubestellar/console-kb/issues/4355)). When
+triaging a `Workflow
+failure: Startup Failure Patrol` issue, read the run's own
+`startup-failure-patrol-summary` outcome record first: `status: pass`
+with a detected `stuck_status`/`unvalidated_status`/
+`event_caller_status` window is the patrol succeeding, not failing -
+the real incident is the class tracker the same run filed. This
+runbook's manual
 detection steps below remain useful as a fallback (e.g. to corroborate an
 auto-filed issue, or if the alerting workflow itself silently fails — it
 has the same `startup_failure` blind spot as everything else here), and as
