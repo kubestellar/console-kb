@@ -1748,8 +1748,11 @@ concluded `failure` with zero jobs - created at push, flipped to
 `failure` at merge, 404 logs - and no detector this runbook names
 queries that shape (`list-runs` reads `startup_failure`, the stuck
 step reads still-queued, and a `workflow_run` arm can never observe a
-run that never started). This repository carries two instances
-already (PR #4161/#4167, 12 zero-job red runs, merged 2026-12-11);
+run that never started). This repository carries three instances
+already (PR #4161/#4167, 12 zero-job red runs, merged 2026-12-11; PR
+#4324, 9 zero-job red runs, merged 2026-12-18 - the landed step's
+first live catch, issue #4349, triaged green at the merge commit the
+next morning);
 docs, console-marketplace and homebrew-tap carry five more the same
 week. Docs landed this exact step as its PR #7930 (in its alert
 canary, with the patrol-summary record's unvalidated legs following

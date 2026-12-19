@@ -273,6 +273,41 @@ describe('merged-fork-unvalidated-count wiring doc drift', () => {
     expect(wired, `expected the three unvalidated_action writes, got: ${JSON.stringify(writes)}`).toBe(true)
   })
 
+  // The #4324 instance record (issue #4349, the wired step's first
+  // live catch, 2026-12-19): the detection section must keep the
+  // triage outcome of every instance this repository records, the
+  // same both-direction pin the instance-count pins above carry - a
+  // record that names the instance but not its triage leaves the
+  // next reader re-running a validation that already passed, and a
+  // record that claims a triage that was never performed is worse
+  // than none. Red-first verified: before the record landed, the
+  // #4324 pin failed on the then-current text (which named only
+  // #4161/#4167, whose triage the docs #7929 canonical write-up
+  // carries).
+  it('the detection section records the #4324 instance and its triage outcome (issue #4349)', () => {
+    expect(detection).toContain('#4324')
+    expect(detection).toContain('#4349')
+    expect(detection).toMatch(/wired step's first\s+live catch/)
+    // The triage verdict, anchored to the merge commit it ran at so
+    // the claim is checkable, not folklore.
+    expect(detection).toMatch(/bf47b4ec/)
+    expect(detection).toMatch(/passed everything the\s+merge skipped/)
+    // The narrower-than-the-red-runs residual the triage found: the
+    // three PR-only gates. Naming them keeps the prevention
+    // conversation anchored on the real gap (gates with no push arm)
+    // instead of on the 9 red runs the push-event runs already
+    // covered.
+    expect(detection).toContain('mission-content-validation.yml')
+    expect(detection).toContain('kb-quality-enforcement.yml')
+    expect(detection).toContain('mission-safety-scan.yml')
+  })
+
+  it('the slo.md instance count carries the third instance and its first-catch reading', () => {
+    expect(entry).toContain('three')
+    expect(entry).toContain('#4324')
+    expect(entry).toContain('first live catch')
+  })
+
   it('the record the docs describe carries the unvalidated_action leg with the unknown-never-none default', () => {
     // The script half the pending arm above leaves unwired: the
     // record leg exists in the lib builder and the CLI emission, so

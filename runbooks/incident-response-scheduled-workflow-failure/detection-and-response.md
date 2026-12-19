@@ -354,20 +354,53 @@ One further class sits outside that alert's reach:
   nothing on master either: the content landed with zero validation
   of any kind.
 
-  This happened twice in this repository on 2026-12-11:
+  This has happened three times in this repository: twice on
+  2026-12-11,
   [#4161](https://github.com/kubestellar/console-kb/pull/4161)
   (`fix(patrol): honor the policy activation cutoff`, 6 zero-job red
   runs, merged 13:12Z) and
   [#4167](https://github.com/kubestellar/console-kb/pull/4167)
   (`docs(fixes): add landing READMEs for cncf-generated,
   cncf-install, llm-d, and orbit`, 6 zero-job red runs, merged
-  13:11Z). Both were fork PRs (ChinesePrince07/console-kb,
-  kr-subh/console-kb) whose workflows were never approved; the same
-  class landed in four sibling repositories the same week (docs
-  #7909/#7917, console-marketplace #1305, homebrew-tap #860/#962),
-  and docs carries the canonical write-up as its issue
+  13:11Z), and once on 2026-12-18,
+  [#4324](https://github.com/kubestellar/console-kb/pull/4324)
+  (`Fix Falco mission chart version and troubleshooting`, 9 zero-job
+  red runs at head `97fe9ad5`, merged 12:29:20Z). All three were
+  fork PRs (ChinesePrince07/console-kb, kr-subh/console-kb,
+  Saifjafri212213/console-kb) whose workflows were never approved;
+  the same class landed in four sibling repositories the same
+  December-11 week (docs #7909/#7917, console-marketplace #1305,
+  homebrew-tap #860/#962), and docs carries the canonical write-up
+  as its issue
   [#7929](https://github.com/kubestellar/docs/issues/7929) - this
   repository's port of that issue's detector.
+
+  **The #4324 triage record (issue #4349, the wired step's first
+  live catch)**: the merged content was validated by hand at the
+  merge commit `bf47b4ec` on 2026-12-19 and passed everything the
+  merge skipped - the changed-file arms of mission-content-
+  validation, mission-safety-scan, kb-quality-enforcement (score
+  100/100) and scan-pr, the `--all` arms of validate-schema (1747/1747
+  files) and scan-pr, the JSON fixtures fuzz, and the full scripts
+  suite (`252 test files, 3731 passed | 1 expected fail`); the
+  pushed chart 9.2.2 / app 0.45.2 pair matches the published falcosecurity
+  chart index exactly, and all three container tags resolve on
+  Docker Hub (the validation step's three "image not found"
+  warnings are its `crane`-less registry-probe limitation, recorded
+  on the PR itself). What the merge ACTUALLY skipped is narrower
+  than the 9 red runs suggest: push-event runs at the merge commit
+  ran and passed scripts-tests, fuzz, codeql, validate-schema,
+  scan-missions and build-index (the path-filtered `fixes/**`
+  set), so the runs that never ran anywhere are the three
+  PR-only changed-file gates with no push arm
+  (`mission-content-validation.yml`, `kb-quality-enforcement.yml`
+  and `mission-safety-scan.yml`) plus `copilot-dco.yml` (a
+  PR-opened labeler whose DCO verdict the prow `dco` label
+  already carries). No fix-forward was needed; the residual
+  prevention question (the three PR-only gates never re-run their
+  changed-file arms after a fork merge) is upstream of this
+  runbook and stays with the owner: leave `/ok-to-test` before
+  `lgtm`/`approve`, per the prevention note below.
 
   **The tested script half is landed**: the
   `merged-fork-unvalidated-count` mode of

@@ -901,10 +901,14 @@ the merged content lands with zero validation of any kind - and no
 detector queried that shape: `list-runs` reads `startup_failure`
 (these are plain `failure`), `stuck-queued-count` reads runs still
 `queued` (these concluded), and a `workflow_run`-triggered arm can
-never observe a run that never started. This repository carries two
-instances (PR #4161/#4167, 12 zero-job red runs, merged 2026-12-11);
-docs, console-marketplace and homebrew-tap carried five more the same
-week, and docs' issue
+never observe a run that never started. This repository carries three
+instances (PR #4161/#4167, 12 zero-job red runs, merged 2026-12-11; PR
+#4324, 9 zero-job red runs at head `97fe9ad5`, merged 2026-12-18 - the
+wired step's first live catch, issue #4349, triaged green at the merge
+commit the next morning: every skipped gate re-ran and passed, and the
+narrower-than-9-runs residual is the three PR-only changed-file gates
+with no push arm); docs, console-marketplace and homebrew-tap carried
+five more the same December-11 week, and docs' issue
 [#7929](https://github.com/kubestellar/docs/issues/7929) is the
 canonical write-up. **The tested script half has landed** (this
 repository's port of docs' #7929 landed shape, with the #4213 head
