@@ -52,9 +52,20 @@ const WORKFLOW = join(
   'mission-freshness-audit.yml',
 )
 
-/** The corrected title line, byte-identical in both homes. */
+/** The corrected title line as the live workflow runs it (three-tier
+ * form): byte-identical in the workflow while the tier-set widening
+ * is pending. The runbook block carries the WIDENED five-tier line
+ * (the second folded finding on this block); see TITLE_LINE_WIDENED. */
 const TITLE_LINE =
   'TITLE="Catalog freshness: stale-chart=$(jq -r \'.counts["stale-chart"] // 0\' /tmp/freshness.json) stale-app=$(jq -r \'.counts["stale-app"] // 0\' /tmp/freshness.json) unknown=$(jq -r \'.counts.unknown // 0\' /tmp/freshness.json)"'
+
+/** The widened title line the runbook block carries (five action
+ * tiers, the renderer's full vocabulary): the applying lane's target.
+ * Pinned set-wise (not byte-wise, to keep the order a human reads) by
+ * mission-freshness-audit-title-tier-set-drift.test.mjs; this suite
+ * pins its presence in the runbook while the widening is pending. */
+const TITLE_LINE_WIDENED =
+  'TITLE="Catalog freshness: broken=$(jq -r \'.counts["broken"] // 0\' /tmp/freshness.json) behind-prerelease=$(jq -r \'.counts["behind-prerelease"] // 0\' /tmp/freshness.json) stale-chart=$(jq -r \'.counts["stale-chart"] // 0\' /tmp/freshness.json) stale-app=$(jq -r \'.counts["stale-app"] // 0\' /tmp/freshness.json) unknown=$(jq -r \'.counts.unknown // 0\' /tmp/freshness.json)"'
 
 /** The corrected dedup capture: the listing exits the step on a dead query. */
 const DEDUP_CAPTURE = [
@@ -73,8 +84,19 @@ describe('mission-freshness-audit spec 6 corrected YAML drift guards', () => {
     // string null on every report since the broken tier's
     // remediation, and the title omitted the stale-app tier the body
     // renders (62 of 200 missions today).
-    expect(spec6).toContain(TITLE_LINE)
+    //
+    // Since the tier-set widening (the second folded finding on this
+    // block), the runbook block carries the WIDENED five-tier line
+    // (TITLE_LINE_WIDENED below) while the live workflow still runs
+    // the three-tier form above until a workflows-capable lane
+    // applies it; this arm requires the runbook to carry the widened
+    // line, and the widened line must not reintroduce the null
+    // defect (a tier read without `// 0`).
+    expect(spec6).toContain(TITLE_LINE_WIDENED)
     expect(spec6).not.toContain(".counts.broken' /tmp/freshness.json")
+    // The widened line must not coexist with the narrower corrected
+    // form in the same block (one TITLE line, one truth).
+    expect(spec6).not.toContain(TITLE_LINE + '\n')
   })
 
   it('the runbook spec-6 YAML block carries the dead-query-safe dedup capture', () => {
@@ -112,9 +134,16 @@ describe('mission-freshness-audit spec 6 corrected YAML drift guards', () => {
       expect(spec6).toContain('must apply')
       return
     }
-    // Applied: both homes carry the corrected title line and dedup
-    // capture byte-identically, so the record matches what runs.
-    expect(workflow).toContain(TITLE_LINE)
+    // Applied: the workflow carries the corrected (or widened) title
+    // line and the dedup capture. The title line the workflow carries
+    // may be either the three-tier corrected form or the five-tier
+    // widened form (the widening is applied by a later workflows-lane
+    // change, whose same-change runbook flip
+    // mission-freshness-audit-title-tier-set-drift.test.mjs enforces);
+    // whichever form runs, the workflow must carry it exactly as the
+    // runbook block records it, so the record matches what runs.
+    const workflowCarriesWidened = workflow.includes('behind-prerelease=$(jq')
+    expect(workflow).toContain(workflowCarriesWidened ? TITLE_LINE_WIDENED : TITLE_LINE)
     expect(workflow).toContain(DEDUP_CAPTURE)
   })
 })
