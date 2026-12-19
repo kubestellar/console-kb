@@ -77,6 +77,19 @@ const CATALOG_ENUMERATE =
 /** A module-graph re-evaluation inside the test's reach. */
 const REIMPORT = /vi\.resetModules\s*\(\s*\)/
 
+/**
+ * The in-process CLI drivers whose main() walks the real mission
+ * catalog: driving any of them inside an it() body performs the whole
+ * real-tree walk (listCatalogFiles/computeIndex + the scan passes over
+ * ~1,750 files), the same cost the catalog-walk heuristic exists to
+ * flag. The walk is inside the driven module, not the it() body, so
+ * the per-block heuristics cannot see it (issue #4340's blind shape
+ * 2: mission-safety-catalog-scan-main.test.mjs read as unshaped while
+ * its main() path measured 25-31s on a loaded box).
+ */
+const CLI_DRIVER_IMPORT =
+  /import\s*\(\s*['"]\.\.\/(?:mission-safety-catalog-scan|build-index|validate-schema|scan-pr)\.mjs['"]\s*\)/
+
 /** The protection forms the landed convention uses (plus the legacy one). */
 const SET_CONFIG = /vi\.setConfig\s*\([^)]*testTimeout/
 const OPTIONS_TIMEOUT = /\{\s*timeout\s*:\s*\d/
@@ -110,6 +123,24 @@ export function classifyTestFile (src) {
       hit = true
     }
     if (hit) riskyTests++
+  }
+  // File-level slow shapes (issue #4340): two shapes the gate was filed
+  // against escape the per-block walk because their cost trigger sits
+  // OUTSIDE an it() body. A vi.resetModules() anywhere in the file
+  // re-evaluates whatever the file later imports, wherever the call
+  // itself lives (blind shape 1: runbook-catalog-invariants' module-
+  // scope classifyOrphans helper held the whole re-import + computeIndex
+  // walk between it() blocks and read as unshaped); and dynamically
+  // importing one of the CLI_DRIVER_IMPORT modules drives that CLI's
+  // main()/walk in-process, so the real-tree enumeration runs inside
+  // the it() body without any enumerate token appearing there. Both
+  // mark the FILE as carrying the shape, so the gate asks for its
+  // timeout or ledger entry the same way the per-block shapes do.
+  if (REIMPORT.test(src) && !heuristics.has('module-reimport')) {
+    heuristics.add('module-reimport')
+  }
+  if (CLI_DRIVER_IMPORT.test(src)) {
+    heuristics.add('catalog-walk')
   }
   const protectedForm =
     SET_CONFIG.test(src) || OPTIONS_TIMEOUT.test(src) || TRAILING_TIMEOUT.test(src)
