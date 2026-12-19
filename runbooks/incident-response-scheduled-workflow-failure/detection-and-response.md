@@ -21,7 +21,22 @@
 
 An auto-filed `kind/bug` issue titled `Workflow failure: <name>` (see
 "Prevention" above) is the primary signal and normally arrives before any
-manual check below is needed. Use the manual history check as a fallback —
+manual check below is needed - except on the patrol's detection path,
+where that issue can be a false twin: `Startup Failure Patrol`'s three
+detector alarm steps file their class tracker and then `exit 1` by
+design so a detected window reds the patrol job, and the alert files
+on the red (first live firing 2026-12-19:
+[#4350](https://github.com/kubestellar/console-kb/issues/4350), 29
+seconds after the real tracker
+[#4349](https://github.com/kubestellar/console-kb/issues/4349)). Read
+the run's own `startup-failure-patrol-summary` outcome record before
+treating a `Workflow failure: Startup Failure Patrol` issue as a
+broken patrol: `status: pass` with a detected window leg is the patrol
+succeeding - the real incident is the class tracker the same run
+filed, and the exception's mechanism and fix live on the finding
+issue
+[#4355](https://github.com/kubestellar/console-kb/issues/4355). Use
+the manual history check as a fallback —
 to corroborate an auto-filed issue, to catch a failure in
 `mission-safety-scan.yml` (not covered by the automated alert), or to
 triage a firing of the `alert-canary.yml` liveness check (which now
