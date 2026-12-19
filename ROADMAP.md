@@ -37,7 +37,7 @@ Focus: make the funnel measurable where it already can be measured, and fix the 
 
 Focus: the two decisions the owner's parked calls gate.
 
-- **The outreach campaign, both branches.** #4033 holds a verified-ready campaign (180 generated outreach issues, wave-1 candidates identified, the label contract fixed by #4034) parked on the owner's public-facing decision. If approved, the waves execute and the community-share number becomes the campaign's success metric; if not approved, the funnel stays organic and the near-term work above carries the load. Either branch needs the roadmap's measurement half in place first, which is why it sits in Near-Term.
+- **The outreach campaign, declined for now.** #4033 was closed NOT_PLANNED on 2026-12-08 ("no incident or recurrence justifies the cost yet; re-propose with the incident or the repeated instances it would have prevented"): the funnel runs organic and the near-term work above carries the load, as the ruling chose. The re-entry condition is the incident-or-recurrence bar the ruling named - repeated `ksc_fixer_import_error` spikes the current missions cannot absorb, or a documented drop-off pattern in the submission funnel once the GA4 rows fill. If re-proposed, it still needs the measurement half in place first, which is why that work sits in Near-Term.
 - **Generated-catalog scope bound.** 1,400+ `cncf-generated` missions from 195 projects means the generator emits ~7 missions per project on average. The catalog's usefulness to a user searching for a fix is a recall problem at this size; a scope decision (which CNCF projects earn generated missions - by landscape maturity, by mission quality score, by install-mission presence - and which are retired) belongs here, informed by the search signals (`ksc_fixer_search` / `ksc_fixer_search_done` carry `found` / `scanned`).
 - **Runbook catalog growth.** The 11 runbooks are the operational half of the same format and the natural home for multi-cluster operational knowledge the generated missions cannot capture (they derive from project issue data, not operational practice).
 
@@ -55,7 +55,7 @@ Focus: the two decisions the owner's parked calls gate.
 
 ## How to Influence This Roadmap
 
-1. **Upvote issues** using reactions; the campaign decision (#4033) is the highest-leverage one open.
+1. **Upvote issues** using reactions; the highest-leverage open item is evidence: the drop-off audit in Near-Term (auditing the submission funnel's issue-opened-but-no-PR and PR-opened-but-abandoned stages), which needs no GA4 rows and no owner action.
 2. **Comment** on the items you depend on, especially if you import missions and can report whether they worked.
 3. **Open a PR** - CONTRIBUTING.md covers the submission flow; the near-term items above are all contribution-shaped.
 4. **Join the community**: [#kubestellar-dev on Slack](https://cloud-native.slack.com/archives/C097094RZ3M).
