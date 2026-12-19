@@ -63,7 +63,17 @@ function collectBreaches () {
   for (const file of listTestFiles()) {
     const src = readFileSync(join(TESTS_DIR, file), 'utf8')
     const { riskyTests, heuristics, protected: isProtected } = classifyTestFile(src)
-    if (riskyTests === 0 || isProtected) continue
+    // A shape counts whether it sits inside an it() body (riskyTests)
+    // or at file level (issue #4340's widened heuristics): the gate
+    // asks for a timeout or a ledger entry either way. The first
+    // widening delivery taught only the staleness arm this reading;
+    // the enforcement arm here still skipped riskyTests === 0 files,
+    // so stripping the { timeout: 20000 } from mission-safety-
+    // catalog-scan-main.test.mjs (riskyTests 0, catalog-walk at file
+    // level) kept the gate green - the exact regression the issue
+    // was filed to stop. The pinned headline test below fails on
+    // that reading.
+    if ((riskyTests === 0 && heuristics.length === 0) || isProtected) continue
     if (exempted.has(file)) continue
     breaches.push(`${file} (${riskyTests} slow-shaped test(s): ${heuristics.join(', ')})`)
   }
@@ -94,6 +104,42 @@ describe('slow-shaped test timeout gate (#4328, accepted Option A)', () => {
         'with a reason): ' +
         breaches.join('; ')
     ).toEqual([])
+  })
+
+  it('the gate reddens when a file-level-only shape loses its timeout (issue #4340 headline, red-first)', () => {
+    // mission-safety-catalog-scan-main.test.mjs carries the
+    // catalog-walk shape ONLY at file level (its it() bodies drive the
+    // CLI's main() with no enumerate token in them), so the per-block
+    // walk reads riskyTests 0 - the first widening delivery taught the
+    // staleness arm the file-level reading but left the enforcement
+    // arm skipping riskyTests === 0 files, and stripping the file's
+    // one { timeout: 20000 } kept the gate green. This pin is that
+    // exact regression: strip every protection form from the real
+    // file in memory and the breach walk must flag it.
+    const file = 'mission-safety-catalog-scan-main.test.mjs'
+    const raw = readFileSync(join(TESTS_DIR, file), 'utf8')
+    const stripped = raw
+      .replace(/\{\s*timeout\s*:\s*[\d_]+\s*\}/g, '{}')
+      .replace(/vi\.setConfig\s*\([^)]*testTimeout[^)]*\)/g, '')
+      .replace(/\},?\s*\d{4,6}\s*\)/g, '})')
+    // sanity: the mutation removes every protection form the
+    // detector recognizes, and the file still carries its shape.
+    expect(classifyTestFile(stripped).protected).toBe(false)
+    expect(classifyTestFile(stripped).heuristics).toContain('catalog-walk')
+    // the gate walk over a tree where only this file is mutated must
+    // produce exactly one breach, naming it.
+    const ledger = readLedger()
+    const exempted = new Map(Object.entries(ledger.exempted || {}))
+    const breaches = []
+    for (const f of listTestFiles()) {
+      const src = readFileSync(join(TESTS_DIR, f), 'utf8')
+      const mutated = f === file ? stripped : src
+      const { riskyTests, heuristics, protected: isProtected } = classifyTestFile(mutated)
+      if ((riskyTests === 0 && heuristics.length === 0) || isProtected) continue
+      if (exempted.has(f)) continue
+      breaches.push(f)
+    }
+    expect(breaches).toEqual([file])
   })
 
   it('the files this gate was filed against are protected, not exempted', () => {
