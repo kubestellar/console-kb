@@ -67,6 +67,18 @@ jobs:
          (github.event.workflow_run.name == 'Fuzzing' ||
           github.event.workflow_run.name == 'Scripts Tests')))) ||
       github.event.workflow_run.conclusion == 'startup_failure'
+    # Prevention spec 19 (runbook incident-response-scheduled-workflow-
+    # failure/prevention-specs.md, issue #4296): lifts the filing
+    # action out of the job so the summary job below can record it
+    # (a sibling job cannot read another job's step outputs). The
+    # two filing steps write alert_issue_action to $GITHUB_OUTPUT
+    # ahead of the gh call they precede (the #4269 write-ahead
+    # shape, so a gh failure under set -e can no longer lose the
+    # write while the filing may have landed server-side); the two
+    # steps are gated on opposite steps.check.outputs.exists values,
+    # so at most one writes and the fall-through order is moot.
+    outputs:
+      alert_issue_action: ${{ steps.comment-on-existing-issue.outputs.alert_issue_action || steps.open-new-issue.outputs.alert_issue_action || 'unknown' }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -123,6 +135,7 @@ jobs:
 
       - name: Comment on existing issue
         if: steps.check.outputs.exists == 'true'
+        id: comment-on-existing-issue
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPOSITORY: ${{ github.repository }}
@@ -135,6 +148,7 @@ jobs:
           BODY_FILE="$GITHUB_WORKSPACE/workflow-failure-comment.md"
           node scripts/workflow-failure-notify.mjs comment-body > "$BODY_FILE"
 
+          echo "alert_issue_action=comment" >> "$GITHUB_OUTPUT"
           gh issue comment "$ISSUE_NUMBER" \
             --repo "$REPOSITORY" \
             --body-file "$BODY_FILE"
@@ -166,6 +180,7 @@ jobs:
 
       - name: Open new issue
         if: steps.check.outputs.exists == 'false'
+        id: open-new-issue
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPOSITORY: ${{ github.repository }}
@@ -180,6 +195,7 @@ jobs:
 
           node scripts/workflow-failure-notify.mjs issue-body > "$BODY_FILE"
 
+          echo "alert_issue_action=issue" >> "$GITHUB_OUTPUT"
           gh issue create \
             --repo "$REPOSITORY" \
             --title "$TITLE" \
@@ -187,3 +203,38 @@ jobs:
             --body-file "$BODY_FILE"
 
           rm -f "$BODY_FILE"
+
+  # Prevention spec 19's summary JOB, not a step inside the gated
+  # open-issue job: a step-level if: always() cannot override a
+  # job-level gate, so a step there would never run on the
+  # gate-skipped majority (~99% of this workflow's runs - the
+  # homebrew-tap #1124 class, issue #4336). The needs + if: always()
+  # shape is the one the landed scorecard.yml/stale.yml summary jobs
+  # (spec 17) use for the same reason. ALERT_ISSUE_JOB_STATUS reads
+  # needs.open-issue.result, never this job's own job.status (which
+  # reports success on every healthy run); skipped maps to skip at
+  # info level and exit 0 - the dispatch job's correct, by-design
+  # state for a green source run - while failure/cancelled stay fail
+  # and exit 1 after emitting, so a failed dispatch run reddens the
+  # workflow conclusion through this job. No npm ci: the script's
+  # import chain is node-builtin-only (the same property the landed
+  # scan-summary summary jobs rely on).
+  summary:
+    name: Emit CI-observability summary
+    needs: open-issue
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Emit CI-observability summary
+        env:
+          ALERT_ISSUE_JOB_STATUS: ${{ needs.open-issue.result }}
+          ALERT_ISSUE_ACTION: ${{ needs.open-issue.outputs.alert_issue_action || 'unknown' }}
+          REPOSITORY: ${{ github.repository }}
+        run: node scripts/alert-issue-summary.mjs

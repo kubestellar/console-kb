@@ -282,24 +282,28 @@ describe('canary-summary run-wide action leg wiring (the tracker fold on #4249)'
     expect(canary).not.toMatch(/CANARY_ACTION=.*GITHUB_ENV/)
   })
 
-  it('the summary step binds CANARY_ACTION through all three writer steps, last-run precedence first', () => {
-    // The #4269 three-writer binding chain, ordered per #4287: the
+  it('the summary step binds CANARY_ACTION through all four writer steps, last-run precedence first', () => {
+    // The #4269 writer binding chain, ordered per #4287: the
     // summary step reads each liveness/staleness step's canary_action
     // output with the LAST-RUN step first - staleness window, then
-    // patrol, then alert - with the literal unknown last. The order
-    // is load-bearing: step gating means only the last step that ran
-    // can have filed, and every earlier step's pass arm wrote
-    // canary_action=none, so an alert-first || chain returns the
-    // alert window's none and hides any later step's filing - the
-    // invisible-filing shape again (a chain of ANY length reads the
-    // first real detection's filing as action:"none" whenever its
-    // earlier terms are always-written pass arms; the fix is the
-    // order, not the term count). A future fourth writer step must be
-    // PREPENDED to this chain in the same PR - a pin that only
-    // asserted the three step-ids appear in any order would hold a
-    // future append, and an append re-opens this defect.
+    // patrol, then the #4268 alert-health step, then alert - with
+    // the literal unknown last. The order is load-bearing: step
+    // gating means only the last step that ran can have filed, and
+    // every earlier step's pass arm wrote canary_action=none, so an
+    // alert-first || chain returns the alert window's none and hides
+    // any later step's filing - the invisible-filing shape again (a
+    // chain of ANY length reads the first real detection's filing as
+    // action:"none" whenever its earlier terms are always-written
+    // pass arms; the fix is the order, not the term count). The
+    // #4268 alert-health step's writer sits between patrol-liveness
+    // and alert-liveness - its REVERSE RUN ORDER position, second of
+    // the four writers - never at the front; a future writer that
+    // runs LAST among writers must be PREPENDED to this chain in the
+    // same PR - a pin that only asserted the four step-ids appear in
+    // any order would hold a future append, and an append re-opens
+    // this defect.
     expect(canary).toContain(
-      'CANARY_ACTION: ${{ steps.scheduled-staleness.outputs.canary_action || steps.patrol-liveness.outputs.canary_action || steps.alert-liveness.outputs.canary_action || \'unknown\' }}',
+      'CANARY_ACTION: ${{ steps.scheduled-staleness.outputs.canary_action || steps.patrol-liveness.outputs.canary_action || steps.alert-health.outputs.canary_action || steps.alert-liveness.outputs.canary_action || \'unknown\' }}',
     )
   })
 })

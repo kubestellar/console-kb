@@ -117,11 +117,12 @@ describe('spec 12 step-update drift (the #4299 workflow half)', () => {
   })
 
   it("the spec-12 prose's promise is kept: a step-update block follows the 'step-update below' sentence", () => {
-    // The PR #4304 sentence promises "the step-update below". This is
+    // The PR #4304 sentence promises "the step-update below" (applied
+    // to the live workflow by a workflows-capable lane). This is
     // the anchor: the promise must have a body, in the same section,
     // and the body must be the SECOND yaml fence (the first is the
     // original landed record step, which the update amends).
-    expect(spec12).toMatch(/the step-update below, waiting for a[\s\S]*?workflows-capable lane/)
+    expect(spec12).toMatch(/the step-update below, applied to[\s\S]*?workflows-capable lane/)
     const stepUpdate = yamlBlock(spec12, 1)
     expect(
       stepUpdate,

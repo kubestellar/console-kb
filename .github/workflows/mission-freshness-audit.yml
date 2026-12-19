@@ -89,9 +89,10 @@ jobs:
           fi
           node scripts/mission-freshness-audit.mjs tier-body \
             --report /tmp/freshness.json > tier-body.md
-          TITLE="Catalog freshness: broken=$(jq -r '.counts.broken' /tmp/freshness.json) stale-chart=$(jq -r '.counts["stale-chart"]' /tmp/freshness.json) unknown=$(jq -r '.counts.unknown' /tmp/freshness.json)"
-          EXISTING=$(gh issue list --repo "$REPOSITORY" --state open \
-            --search 'in:title "Catalog freshness:"' --json number,title \
+          TITLE="Catalog freshness: stale-chart=$(jq -r '.counts["stale-chart"] // 0' /tmp/freshness.json) stale-app=$(jq -r '.counts["stale-app"] // 0' /tmp/freshness.json) unknown=$(jq -r '.counts.unknown // 0' /tmp/freshness.json)"
+          LISTING=$(gh issue list --repo "$REPOSITORY" --state open \
+            --search 'in:title "Catalog freshness:"' --json number,title) || exit 1
+          EXISTING=$(printf '%s' "$LISTING" \
             | jq -r '.[] | select(.title | startswith("Catalog freshness:")) | .number' | head -n1)
           if [ -n "$EXISTING" ]; then
             gh issue comment "$EXISTING" --repo "$REPOSITORY" --body-file tier-body.md

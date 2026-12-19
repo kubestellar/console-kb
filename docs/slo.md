@@ -687,9 +687,12 @@ with no mode producing it, registered in
 `scripts/__tests__/workflow-failure-notify-scheduled-staleness-summary-main.test.mjs`.
 Both halves' workflow wiring - binding the two counts into the
 canary record step's env, and the `if: always()` step invoking the
-new mode - needs a workflows-capable lane (spec 12's step-update in
-the runbook, whose exact YAML is held in both directions by
-`scripts/__tests__/spec12-step-update-drift.test.mjs`). The run-wide
+new mode - landed too (spec 12's step-update in the runbook,
+applied by a workflows-capable lane; its exact YAML is held in both
+directions by
+`scripts/__tests__/spec12-step-update-drift.test.mjs`), so every
+canary record now carries `patrol_run_count` and `late_count` as
+measured legs and the staleness window leaves its own record. The run-wide
 `action` leg is guarded the same way (the tracker's #4249 fold, the
 #4238 `PATROL_ACTION` class ported to the canary record - its last
 unguarded leg): `CANARY_ACTION` validates against
@@ -1280,11 +1283,14 @@ directory at run time (the homebrew-tap sibling's landed
 `file_count: 0` instance is what a pasted count produces), the event
 registered in `render-ci-step-summary.mjs`'s `KNOWN_EVENTS`, and
 coverage in `scripts/__tests__/lint-summary.test.mjs` (in-process,
-per the CLI entry coverage floor). No workflow step invokes the
-script yet: the wiring half - one `if: always()` step in
-`.github/workflows/actionlint.yml` - is Prevention spec 15 in the
-scheduled-workflow-failure runbook, waiting for a workflows-capable
-lane. The by-hand form works from any checkout between runs:
+per the CLI entry coverage floor). The wiring half - one
+`if: always()` step in `.github/workflows/actionlint.yml` - landed
+too (runbook Prevention spec 15, applied by a workflows-capable
+lane): the lint job now emits the `actionlint-summary` record on
+every exit path, keyed on the job's own outcome through
+`LINT_JOB_STATUS`, so a green or red lint run leaves a grep-able
+record and a derived scanned-file count behind. The by-hand form
+still works from any checkout between runs:
 `LINT_JOB_STATUS=success REPOSITORY=kubestellar/console-kb node
 scripts/lint-summary.mjs`.
 
@@ -1320,12 +1326,15 @@ records five silent-failure incidents of exactly this family before
 `renderAlertHealthBody`) in `scripts/lib/alert-canary.mjs`, covered
 by `scripts/__tests__/alert-canary.test.mjs` and the in-process
 `scripts/__tests__/workflow-failure-notify-alert-health-main.test.mjs`.
-No workflow step invokes `alert-canary-failure-count` yet: the wiring
-half - one `Check the alert workflow's recent runs succeeded` step in
-`alert-canary.yml`, beside the liveness step - is Prevention spec 16
-in the scheduled-workflow-failure runbook, waiting for a
-workflows-capable lane; this lane's token cannot push
-`.github/workflows/**`. The by-hand form works from any checkout
+The wiring half - one `Check the alert workflow's recent runs
+succeeded` step in `alert-canary.yml`, beside the liveness step -
+landed too (runbook Prevention spec 16, applied by a
+workflows-capable lane): of the runs the liveness step counted, the
+step asks how many concluded `failure`/`startup_failure` through the
+tested `alert-canary-failure-count` mode, dedups onto the alert's
+own `Workflow failure:` tracker shape, and reds the canary job on a
+detected window, so an alert fleet stuck failing can no longer read
+as a healthy canary. The by-hand form still works from any checkout
 between canary runs:
 `REPOSITORY=kubestellar/console-kb node
 scripts/workflow-failure-notify.mjs alert-canary-failure-count`.
@@ -1404,18 +1413,18 @@ established) - so a wired `if: always()` summary job never reddens
 every by-design skip. The event is registered in
 `render-ci-step-summary.mjs`'s `KNOWN_EVENTS`, and coverage is in
 `scripts/__tests__/alert-issue-summary.test.mjs` (in-process, per the
-CLI entry coverage floor). No workflow step invokes the script yet:
-the wiring half - the two filing steps' write-ahead
-`alert_issue_action=` output re-publications, the job-level output
-lift, and one `if: always()` summary JOB that `needs` the gated
-`open-issue` job and reads `needs.open-issue.result` (never a step
-inside the gated job: a step-level `if: always()` cannot override a
-job-level gate, so the record would never land on the skipped
-majority - issue #4336, the homebrew-tap #1124 class) - is
-Prevention spec 19 in the scheduled-workflow-failure runbook,
-waiting for a workflows-capable lane; this lane's token cannot push
-`.github/workflows/**`. The by-hand form works from any checkout
-between runs: `ALERT_ISSUE_JOB_STATUS=success
+CLI entry coverage floor). The wiring half - the two filing steps'
+write-ahead `alert_issue_action=` output re-publications, the
+job-level output lift, and one `if: always()` summary JOB that
+`needs` the gated `open-issue` job and reads
+`needs.open-issue.result` (never a step inside the gated job: a
+step-level `if: always()` cannot override a job-level gate, so the
+record would never land on the skipped majority - issue #4336, the
+homebrew-tap #1124 class) - landed too (runbook Prevention spec 19,
+applied by a workflows-capable lane): every dispatch run, firing or
+gate-skipped, now leaves its `alert-issue-summary` record naming the
+job's outcome and the filing action it took. The by-hand form still
+works from any checkout between runs: `ALERT_ISSUE_JOB_STATUS=success
 ALERT_ISSUE_ACTION=comment REPOSITORY=kubestellar/console-kb node
 scripts/alert-issue-summary.mjs`.
 
