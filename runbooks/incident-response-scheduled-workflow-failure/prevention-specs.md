@@ -586,27 +586,28 @@ follow-up (the step now reads the three action tiers with `// 0` and
 captures the listing before the select, exiting 1 on a dead query);
 the runbook block is the record of the corrected form that runs.
 
-**Tier-set widening PENDING on a workflows-capable lane** (the
-second folded finding on this block): the title line as the live
-step runs it names only three of the five action tiers the
-renderer's body tables carry - `stale-chart`, `stale-app` and
-`unknown`, omitting `broken` and `behind-prerelease`. The omission
-is invisible while both omitted tiers hold zero rows (an absent
-tier folds to `0` under `// 0`), but the first week either recurs
-the tracker's title reads those tiers as zero while its own body
-carries their tables. Both recurrence vectors are live: a merged
-mission whose pinned chart version does not resolve against its
-chart index lands in `broken` (the merge-time content validation
-probes the repo URL for reachability, never the pin against the
-index), and a mission pinned below a prerelease latest lands in
+**Tier-set widening applied** (the second folded finding on this
+block, fixed): the title line now names all five action tiers the
+renderer's body tables carry - `broken`, `behind-prerelease`,
+`stale-chart`, `stale-app` and `unknown`. Before the widening the
+live step named only three, and the omission was invisible while
+both omitted tiers held zero rows (an absent tier folds to `0`
+under `// 0`), but the first week either recurs the tracker's title
+would have read those tiers as zero while its own body carried
+their tables. Both recurrence vectors are live: a merged mission
+whose pinned chart version does not resolve against its chart index
+lands in `broken` (the merge-time content validation probes the repo
+URL for reachability, never the pin against the index), and a
+mission pinned below a prerelease latest lands in
 `behind-prerelease` (the catalog carries one mission at a
 prerelease-latest pin today: `install-tremor.json` at
-`v0.13.0-rc.33`, currently classified `current`). The YAML block's
-TITLE line below is the corrected five-tier form; the applying lane
-replaces the live step's TITLE line with it verbatim, and
+`v0.13.0-rc.33`, currently classified `current`). The live step's
+TITLE line now carries the widened five-tier form verbatim, and
 `scripts/__tests__/mission-freshness-audit-title-tier-set-drift.test.mjs`
-(the suite landed with this widening) flips its pending arm the
-moment the live step carries all five tiers.
+holds the runbook block, the exactness sentence and the live
+workflow line to the renderer's `TIER_COLUMNS`-derived action-tier
+set (a future sixth action tier fails the set-equality arm the day
+it lands, naming the exact tier the title is missing).
 
 The banner below records why the spec existed; the YAML block is
 kept as the record of what runs, the same shape spec 8 keeps. The
