@@ -2620,3 +2620,145 @@ REPOSITORY=kubestellar/console-kb node scripts/alert-issue-summary.mjs
   script from a `summary:`-level job reading
   `needs.open-issue.result`, never from inside the gated
   `open-issue` job.
+
+### Spec 20: `build-index.yml` slo.md prose refresh (the auto-index commit's doc half, from #4363)
+
+**Unlanded** (the script half on `master`, the workflow half below
+waiting for a workflows-capable lane): `build-index.yml`'s
+`Commit and push index` step runs the tested
+`scripts/slo-prose-refresh.mjs` CLI after `node scripts/build-index.mjs`
+and before the commit, and `git add` carries `docs/slo.md` beside
+`fixes/index.json`, so the one prose number `docs/slo.md` quotes from
+the index can never lag the index past one auto-commit.
+
+The race this closes: the index is refreshed by automation
+(`build-index.yml` re-commits after every mission merge;
+`platform-install-gen.yml` regenerates 4x daily) while the prose count
+in `docs/slo.md`'s adoption-signals section is refreshed by hand, and
+the drift pin
+(`scripts/__tests__/slo-ga4-adoption-signals-drift.test.mjs`) enforces
+the two agree on `pull_request` CI only. Between an auto-ingest merge
+and the next hand refresh, every mission-adding PR inherits the lag as
+a red pin (measured Dec 19-20 2026: prose 1,712, index 1,713, reddening
+#4361 and #4362's Scripts Tests and Fuzzing runs), and the PR author
+cannot fix it from their own branch without being stranded by the next
+auto-ingest (documented on PR #4095's branch: a doc refresh to the new
+number was reverted by the next update-branch merge).
+
+The tested script half exists on `master`:
+`scripts/slo-prose-refresh.mjs` with its pure helpers in
+`scripts/lib/slo-prose-refresh.mjs` (count the generated missions an
+index carries with the same author-default rule the drift pin applies,
+format en-US thousands separators, splice the ONE `<N> generated ones`
+site), pinned by `scripts/__tests__/slo-prose-refresh.test.mjs` and
+registered in `render-ci-step-summary.mjs`'s `KNOWN_EVENTS`
+(`slo-prose-refresh-summary`, its rows in
+`SLO_PROSE_REFRESH_ROWS`). The script is idempotent and fail-safe on
+every path: `current` (prose already matches - writes nothing),
+`absent` (the anchor sentence is missing or duplicated - writes
+nothing, never inserts prose the doc does not carry; that class is the
+drift pin's to catch), `updated` (rewrites the one number), and
+`input_error` (unreadable or unparseable input - exits 1 after
+emitting the record). No executed line of any workflow invokes the
+script yet. This spec is the durable in-repo home for the step YAML.
+
+The step's YAML, the exact replacement for `build-index.yml`'s
+`Commit and push index` step (the two `slo-prose-refresh.mjs` lines
+and the widened `git add` are the change; the retry loop, the
+concurrency-guard comment and the `generatedAt` no-op check stay as
+they are):
+
+```yaml
+      - name: Commit and push index
+        if: steps.changes.outputs.changed == 'true'
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+          # The concurrency guard above serializes runs of this workflow,
+          # but master can still move between this run's checkout and its
+          # push: actions/checkout pins the triggering SHA, so a run queued
+          # behind another one starts from a tree that predates the earlier
+          # run's auto-index commit, and any other push to master (human or
+          # bot) has the same effect. fixes/index.json is a generated file,
+          # so rebasing our copy onto a master that also changed it produces
+          # a content conflict (#3914). On a "fetch first" rejection, reset
+          # to the latest master and regenerate the index from that tree
+          # instead, then retry with a short backoff (#3189).
+          attempt=1
+          max_attempts=5
+          while :; do
+            # Refresh the docs/slo.md generated-count prose from the index
+            # this run just rebuilt (issue #4363): idempotent, no-op when
+            # the prose already quotes the index's count, no-op when the
+            # anchor sentence is absent. Without this the prose lags every
+            # auto-ingest and the drift pin reddens the next mission-adding
+            # PR on a number no PR carried.
+            node scripts/slo-prose-refresh.mjs
+            git add fixes/index.json docs/slo.md
+            git commit -s -m "🌱 Auto-update mission index"
+            if git push; then
+              break
+            fi
+            if [ "$attempt" -ge "$max_attempts" ]; then
+              echo "::error::git push failed after ${max_attempts} attempts"
+              exit 1
+            fi
+            echo "Push rejected (attempt ${attempt}/${max_attempts}); regenerating index on latest master and retrying..."
+            attempt=$((attempt + 1))
+            sleep $((attempt * 3))
+            git fetch origin master
+            git reset --hard origin/master
+            node scripts/build-index.mjs
+            # generatedAt changes on every build; ignore it so a run whose
+            # missions are already indexed on master does not push a
+            # timestamp-only commit.
+            if git diff --quiet -I '"generatedAt":' fixes/index.json; then
+              echo "fixes/index.json on latest master already indexes every mission; nothing to push."
+              break
+            fi
+          done
+```
+
+Operational notes:
+
+- The refresh runs INSIDE the retry loop, after every
+  `node scripts/build-index.mjs` rebuild: a rejected push resets to
+  latest master and rebuilds the index there, so the prose refresh
+  must run again against the rebuilt index or the retry path would
+  commit a prose number computed from the pre-reset tree.
+- `git add fixes/index.json docs/slo.md` (not `git add -A`): the
+  commit stays scoped to the two files this workflow owns. The slo.md
+  diff is exactly one number on one line (the splice contract
+  `scripts/lib/slo-prose-refresh.mjs` pins), so a human-authored
+  slo.md edit that rides the same push is never clobbered: the
+  checkout's copy is the tree the PR merged, and the refresh only
+  rewrites the generated-count number in it.
+- `platform-install-gen.yml`'s `Create PR` step needs the same one
+  line (`node scripts/slo-prose-refresh.mjs` after its
+  `Rebuild index` step, and `docs/slo.md` added to its
+  `git add fixes/platform-install/ fixes/index.json` line): that
+  workflow lands its missions through a PR rather than a direct push,
+  so its prose refresh rides the PR and the drift pin sees a
+  consistent tree on the PR's own runs. The same spec governs both
+  sites; land them in one change or in two, each with its own
+  `slo-prose-refresh.mjs` invocation.
+- The script needs no `npm ci`: `scripts/slo-prose-refresh.mjs`'s
+  import chain (`lib/logger.mjs`, `lib/slo-prose-refresh.mjs`) is
+  node-builtin-only, the same property the sibling summary CLIs rely
+  on (`build-index.yml` already runs `node scripts/build-index.mjs`
+  after its own `npm ci` in `scripts/`, and this script adds no
+  dependency).
+- The by-hand form works from any checkout between runs:
+
+```sh
+node scripts/slo-prose-refresh.mjs
+```
+
+- When this lands, flip the recorded-broken-state constants in the
+  wiring doc-drift suite added with this spec (see below) in the same
+  change, exactly as spec 15's landing flips its
+  `SUMMARY_STEP_INVOKE`, and extend the `SPLIT_HALVES` enumeration in
+  `scripts/__tests__/workflow-half-tracker-drift.test.mjs` with this
+  spec's entry.
