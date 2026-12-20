@@ -291,7 +291,14 @@ jobs:
           echo "security_blocked=$BLOCKED" >> "$GITHUB_OUTPUT"
 
       - name: Rebuild index
-        run: node scripts/build-index.mjs
+        run: |
+          node scripts/build-index.mjs
+          # Refresh the docs/slo.md generated-count prose from the index
+          # this run just rebuilt (issue #4363): idempotent, no-op when the
+          # prose already quotes the index's count, no-op when the anchor
+          # sentence is absent, so the PR this workflow opens can never
+          # carry an index/prose pair the drift pin reddens.
+          node scripts/slo-prose-refresh.mjs
 
       - name: Collect reports
         run: |
@@ -378,7 +385,7 @@ jobs:
         run: |
           BRANCH="platform-install-gen-$(date +%Y%m%d)-$((RANDOM % 10000))"
           git checkout -b "$BRANCH"
-          git add fixes/platform-install/ fixes/index.json
+          git add fixes/platform-install/ fixes/index.json docs/slo.md
           if git diff --cached --quiet; then
             echo "No new missions to commit; skipping PR"
             exit 0

@@ -10,15 +10,15 @@
  * same automation re-commits, so the prose can never lag the index
  * past one auto-commit. The splice is behavior-tested in
  * `scripts/__tests__/slo-prose-refresh.test.mjs` (in-process, per
- * the CLI entry coverage floor); the workflow half that would invoke
- * it lives under `.github/workflows/build-index.yml` (one
+ * the CLI entry coverage floor); the workflow half invoking it lives
+ * under `.github/workflows/build-index.yml` (one
  * `node scripts/slo-prose-refresh.mjs` line inside the
  * `Commit and push index` step's retry loop, after every
  * `node scripts/build-index.mjs` rebuild, plus `docs/slo.md` added
- * to that step's `git add` - Prevention spec 20 carries the exact
- * YAML) and needs a workflows-capable lane, so the line is pending
- * and the adoption-signals paragraph in docs/slo.md documents the
- * refresh as automation-owned.
+ * to that step's `git add` - Prevention spec 20 carried the exact
+ * YAML before it landed), landed 2026-12-20 by a workflows-capable
+ * lane, and the adoption-signals paragraph in docs/slo.md documents
+ * the refresh as automation-owned.
  *
  * Both directions are pinned, the same shape every wiring doc-drift
  * suite in this family carries:
@@ -33,7 +33,7 @@
  *   updates the adoption-signals paragraph's automation wording to
  *   the landed voice; either half landing alone fails this suite.
  *
- * The pending pin is anchored to the paragraph's own subject on BOTH
+ * The pin is anchored to the paragraph's own subject on BOTH
  * sides of the flip (the #4096 collision class): docs/slo.md carries
  * several near-identical "waiting for a workflows-capable lane"
  * clauses whose own steps stay genuinely unwired, and an un-anchored
@@ -41,8 +41,7 @@
  * that is right when a sibling entry's clause trips it.
  *
  * Pure filesystem reads: no network, no GitHub API calls, no
- * workflow changes (this lane's token cannot push workflow files,
- * which is why the pending wording exists at all).
+ * workflow changes.
  */
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
@@ -74,7 +73,7 @@ const SCRIPT = join(REPO_ROOT, 'scripts', 'slo-prose-refresh.mjs')
  * flips this constant to `true` AND flips the spec's banner; either
  * half landing alone fails this suite.
  */
-export const REFRESH_STEP_INVOKE = false
+export const REFRESH_STEP_INVOKE = true
 
 /**
  * The adoption-signals paragraph's own slice of docs/slo.md: from the
@@ -208,6 +207,12 @@ describe('slo-prose-refresh wiring doc drift', () => {
     if (!wired) return // the pending arm above owns the unwired state
     expect(workflow).toContain('node scripts/slo-prose-refresh.mjs')
     expect(workflow).toContain('git add fixes/index.json docs/slo.md')
+  })
+
+  it('once wired, platform-install-gen.yml invokes the script after its index rebuild and stages docs/slo.md in its Create PR step', () => {
+    if (!wired) return // the pending arm above owns the unwired state
+    expect(platformGen).toContain('node scripts/slo-prose-refresh.mjs')
+    expect(platformGen).toContain('git add fixes/platform-install/ fixes/index.json docs/slo.md')
   })
 
   it('the build-index workflow stays the check the spec describes (no silent rename)', () => {

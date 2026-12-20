@@ -68,7 +68,14 @@ jobs:
           attempt=1
           max_attempts=5
           while :; do
-            git add fixes/index.json
+            # Refresh the docs/slo.md generated-count prose from the index
+            # this run just rebuilt (issue #4363): idempotent, no-op when the
+            # prose already quotes the index's count, no-op when the anchor
+            # sentence is absent. Without this the prose lags every
+            # auto-ingest and the drift pin reddens the next mission-adding
+            # PR on a number no PR carried.
+            node scripts/slo-prose-refresh.mjs
+            git add fixes/index.json docs/slo.md
             git commit -s -m "🌱 Auto-update mission index"
             if git push; then
               break
