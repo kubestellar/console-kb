@@ -41,7 +41,15 @@ const log = createLogger('score-and-merge-mission-prs')
 const QUALITY_THRESHOLD = genQualityThreshold(70)
 const LABEL = 'cncf-mission-gen'
 const LOOKBACK_HOURS = 6
-const REQUIRED_CHECKS = ['Mission Safety Scan', 'Validate Mission Schema']
+// Job ids as `gh pr checks --json name` reports them: the workflows are
+// NAMED 'Mission Safety Scan' and 'Validate Mission Schema', but their jobs
+// are `safety-scan` (mission-safety-scan.yml:20) and `validate`
+// (validate-schema.yml:26), and `gh pr checks` reports job display names,
+// never workflow names. The gate parses that output with an exact
+// `c.name === name` match (requiredChecksPassed), so the workflow names
+// here made both required checks read `state: missing` on every mission
+// PR and every scored-out merge was refused (issue #4370).
+const REQUIRED_CHECKS = ['safety-scan', 'validate']
 
 function gh(args, opts = {}) {
   return execFileSync('gh', args, { encoding: 'utf8', ...opts })

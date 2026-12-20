@@ -118,9 +118,13 @@ describe('score-and-merge-mission-prs.mjs main() — in-process orchestration', 
       },
       'pr checks': (args) => {
         calls.push(args.join(' '))
+        // Job display names exactly as `gh pr checks --json name` reports
+        // them on a mission PR (#4370): the workflow NAMES are 'Mission
+        // Safety Scan' / 'Validate Mission Schema', but `gh pr checks`
+        // reports the job ids `safety-scan` / `validate`.
         return JSON.stringify([
-          { name: 'Mission Safety Scan', state: 'SUCCESS', bucket: 'pass' },
-          { name: 'Validate Mission Schema', state: 'SUCCESS', bucket: 'pass' },
+          { name: 'safety-scan', state: 'SUCCESS', bucket: 'pass' },
+          { name: 'validate', state: 'SUCCESS', bucket: 'pass' },
         ])
       },
       'pr comment': (args) => {
@@ -158,8 +162,8 @@ describe('score-and-merge-mission-prs.mjs main() — in-process orchestration', 
       'pr diff': () => 'fixes/cncf-generated/example/fix.json\n',
       'pr checks': () =>
         JSON.stringify([
-          { name: 'Mission Safety Scan', state: 'FAILURE', bucket: 'fail' },
-          { name: 'Validate Mission Schema', state: 'SUCCESS', bucket: 'pass' },
+          { name: 'safety-scan', state: 'FAILURE', bucket: 'fail' },
+          { name: 'validate', state: 'SUCCESS', bucket: 'pass' },
         ]),
       'pr comment': (args) => {
         calls.push(args.join(' '))
@@ -175,10 +179,10 @@ describe('score-and-merge-mission-prs.mjs main() — in-process orchestration', 
 
     const commentCall = calls.find((c) => c.startsWith('pr comment'))
     expect(commentCall).toContain(
-      "Auto-merge blocked: quality score 88/100 passed, but required check 'Mission Safety Scan' has not passed (state: FAILURE)",
+      "Auto-merge blocked: quality score 88/100 passed, but required check 'safety-scan' has not passed (state: FAILURE)",
     )
     expect(consoleLogSpy).toHaveBeenCalledWith(
-      "  -> Blocked: required check 'Mission Safety Scan' not passed (state: FAILURE)",
+      "  -> Blocked: required check 'safety-scan' not passed (state: FAILURE)",
     )
     expect(consoleLogSpy).toHaveBeenCalledWith('\nDone: 0 merged, 1 left for review')
   })
@@ -268,8 +272,8 @@ describe('score-and-merge-mission-prs.mjs main() — in-process orchestration', 
       'pr diff': (args) => (args[2] === '301' ? 'fixes/cncf-generated/example/fix.json\n' : 'README.md\n'),
       'pr checks': () =>
         JSON.stringify([
-          { name: 'Mission Safety Scan', state: 'SUCCESS', bucket: 'pass' },
-          { name: 'Validate Mission Schema', state: 'SUCCESS', bucket: 'pass' },
+          { name: 'safety-scan', state: 'SUCCESS', bucket: 'pass' },
+          { name: 'validate', state: 'SUCCESS', bucket: 'pass' },
         ]),
       'pr comment': () => '',
       'pr merge': () => '',
