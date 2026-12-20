@@ -66,15 +66,17 @@ prose already matches; no-op when the anchor sentence is absent, a reworded
 doc the pin must catch rather than this tool paper over), pinned by
 `scripts/__tests__/slo-prose-refresh.test.mjs` and registered in
 `render-ci-step-summary.mjs`'s `KNOWN_EVENTS`
-(`slo-prose-refresh-summary`). No executed line of any workflow invokes
-`slo-prose-refresh.mjs` yet: the workflow half (one line inside
-`build-index.yml`'s `Commit and push index` step, plus `docs/slo.md` staged
-beside `fixes/index.json` in the same commit) is Prevention spec 20 in the
-scheduled-workflow-failure runbook, waiting for a workflows-capable lane;
-until it lands, the prose refresh stays a by-hand step
-(`node scripts/slo-prose-refresh.mjs` from any checkout) and the window
-between an auto-ingest and the next refresh can still redden a
-mission-adding PR.
+(`slo-prose-refresh-summary`). **Both halves have landed**: the script
+half by PR #4366, and the workflow half (one line inside
+`build-index.yml`'s `Commit and push index` step, plus `docs/slo.md`
+staged beside `fixes/index.json` in the same commit, and the same
+invocation in `platform-install-gen.yml`'s `Rebuild index` step with
+`docs/slo.md` in its `Create PR` staging) is Prevention spec 20 in the
+scheduled-workflow-failure runbook, applied 2026-12-20 by a
+workflows-capable lane, so the prose refresh runs on every auto-ingest
+and the window between an auto-ingest and the next hand refresh can no
+longer redden a mission-adding PR. The by-hand form still works from
+any checkout between runs (`node scripts/slo-prose-refresh.mjs`).
 
 ## SLIs and SLOs
 

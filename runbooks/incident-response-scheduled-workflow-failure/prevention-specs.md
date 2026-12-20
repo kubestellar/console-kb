@@ -2623,13 +2623,15 @@ REPOSITORY=kubestellar/console-kb node scripts/alert-issue-summary.mjs
 
 ### Spec 20: `build-index.yml` slo.md prose refresh (the auto-index commit's doc half, from #4363)
 
-**Unlanded** (the script half on `master`, the workflow half below
-waiting for a workflows-capable lane): `build-index.yml`'s
+**Landed 2026-12-20** (the script half by PR #4366, the workflow half
+applied from this spec by a workflows-capable lane): `build-index.yml`'s
 `Commit and push index` step runs the tested
 `scripts/slo-prose-refresh.mjs` CLI after `node scripts/build-index.mjs`
 and before the commit, and `git add` carries `docs/slo.md` beside
 `fixes/index.json`, so the one prose number `docs/slo.md` quotes from
-the index can never lag the index past one auto-commit.
+the index can never lag the index past one auto-commit. The YAML block
+below is the applied step, kept as the record of what runs, the same
+shape spec 15 keeps.
 
 The race this closes: the index is refreshed by automation
 (`build-index.yml` re-commits after every mission merge;
@@ -2659,8 +2661,8 @@ every path: `current` (prose already matches - writes nothing),
 nothing, never inserts prose the doc does not carry; that class is the
 drift pin's to catch), `updated` (rewrites the one number), and
 `input_error` (unreadable or unparseable input - exits 1 after
-emitting the record). No executed line of any workflow invokes the
-script yet. This spec is the durable in-repo home for the step YAML.
+emitting the record). The workflow half landed from this spec: the
+step YAML below is the applied text, kept as the record of what runs.
 
 The step's YAML, the exact replacement for `build-index.yml`'s
 `Commit and push index` step (the two `slo-prose-refresh.mjs` lines
@@ -2735,15 +2737,14 @@ Operational notes:
   slo.md edit that rides the same push is never clobbered: the
   checkout's copy is the tree the PR merged, and the refresh only
   rewrites the generated-count number in it.
-- `platform-install-gen.yml`'s `Create PR` step needs the same one
-  line (`node scripts/slo-prose-refresh.mjs` after its
+- `platform-install-gen.yml`'s `Create PR` step carries the same
+  invocation (`node scripts/slo-prose-refresh.mjs` after its
   `Rebuild index` step, and `docs/slo.md` added to its
-  `git add fixes/platform-install/ fixes/index.json` line): that
+  `git add fixes/platform-install/ fixes/index.json docs/slo.md`
+  line), landed in the same change: that
   workflow lands its missions through a PR rather than a direct push,
   so its prose refresh rides the PR and the drift pin sees a
-  consistent tree on the PR's own runs. The same spec governs both
-  sites; land them in one change or in two, each with its own
-  `slo-prose-refresh.mjs` invocation.
+  consistent tree on the PR's own runs.
 - The script needs no `npm ci`: `scripts/slo-prose-refresh.mjs`'s
   import chain (`lib/logger.mjs`, `lib/slo-prose-refresh.mjs`) is
   node-builtin-only, the same property the sibling summary CLIs rely
@@ -2756,9 +2757,9 @@ Operational notes:
 node scripts/slo-prose-refresh.mjs
 ```
 
-- When this lands, flip the recorded-broken-state constants in the
-  wiring doc-drift suite added with this spec (see below) in the same
-  change, exactly as spec 15's landing flips its
-  `SUMMARY_STEP_INVOKE`, and extend the `SPLIT_HALVES` enumeration in
-  `scripts/__tests__/workflow-half-tracker-drift.test.mjs` with this
-  spec's entry.
+- The landing flipped the recorded-broken-state constant
+  (`REFRESH_STEP_INVOKE`) in the wiring doc-drift suite added with
+  this spec (see below) in the same change, exactly as spec 15's
+  landing flips its `SUMMARY_STEP_INVOKE`; the `SPLIT_HALVES`
+  enumeration in `scripts/__tests__/workflow-half-tracker-drift.test.mjs`
+  already carried this spec's entry.
