@@ -107,6 +107,17 @@ export const REPORT_WRITE_CHUNK_BYTES = 16 * 1024;
  * length fits the bound (a trailing partial character rolls into the
  * next chunk).
  *
+ * The byte-length check alone cannot see a boundary landing between
+ * the high and low halves of a surrogate pair, because a lone high
+ * surrogate encodes as the 3-byte replacement character U+FFFD: the
+ * shrink loop accepts a chunk ending on a dangling high surrogate, and
+ * the runner's stdout path UTF-8 encodes each call independently, so
+ * the stream receives two U+FFFD where the original 4-byte character
+ * belonged (issue #4364). The surrogate-coherence step after the
+ * shrink loop closes that gap: a boundary splitting a pair rolls the
+ * whole pair into the next chunk, and a pair larger than the bound
+ * (only when chunkBytes < 4) is delivered whole in one chunk.
+ *
  * @param {string} text - the report string to chunk
  * @param {number} [chunkBytes] - the per-chunk byte bound
  * @returns {string[]} ordered chunks whose concatenation is `text`
@@ -123,6 +134,20 @@ export function chunkReportForStream(text, chunkBytes = REPORT_WRITE_CHUNK_BYTES
       end--;
     }
     if (end === start) end = start + 1; // single char larger than the bound: deliver it whole
+    // Surrogate coherence (issue #4364): if the boundary sits between
+    // the halves of a surrogate pair, move it back one code unit so the
+    // pair rolls into the next chunk together - per-call UTF-8 encoding
+    // of a dangling half produces U+FFFD, silently corrupting the
+    // stored report. If the whole pair still does not fit (possible
+    // only with a sub-4-byte bound), deliver it whole in one chunk.
+    if (end > start && end < text.length) {
+      const prev = text.charCodeAt(end - 1);
+      const next = text.charCodeAt(end);
+      if (prev >= 0xD800 && prev <= 0xDBFF && next >= 0xDC00 && next <= 0xDFFF) {
+        end--;
+        if (end === start) end = start + 2;
+      }
+    }
     chunks.push(text.slice(start, end));
     start = end;
   }

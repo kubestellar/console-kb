@@ -220,6 +220,57 @@ describe('scan-pr record ordering and write granularity (issue #4338)', { timeou
     expect(chunks[3]).toHaveLength(17)
   })
 
+  it('never closes a chunk inside a surrogate pair (issue #4364)', () => {
+    // The shrink loop's byte-length check cannot see a boundary that
+    // lands between the halves of a surrogate pair: a lone high
+    // surrogate measures as the 3-byte replacement character, so the
+    // loop accepts a chunk ending on a dangling half, and the runner's
+    // stdout path UTF-8 encodes each call independently - the stored
+    // report then carries two U+FFFD where the original 4-byte
+    // character belonged. Mission text embeds contributor-controlled
+    // content (titles, finding values), so an ordinary emoji at a
+    // boundary silently corrupts the record with no review-time
+    // signal. The two assertions pin the seam the corruption rides:
+    // (1) no chunk ends on a high surrogate, and (2) per-call UTF-8
+    // encoding of the chunks reassembles to the original bytes -
+    // Buffer.concat over per-chunk encodings, NOT chunks.join(''),
+    // which would pass even while the stream corrupts.
+    const pair = '🎉' // U+1F389: 2 UTF-16 code units, 4 UTF-8 bytes
+    // Engineer the boundary: bound - 3 ASCII chars + a 4-byte pair
+    // measures exactly the bound with the split landing mid-pair.
+    const mid = 'a'.repeat(REPORT_WRITE_CHUNK_BYTES - 3) + pair + 'b'
+    const midChunks = countReportChunks(mid)
+    for (const chunk of midChunks) {
+      const last = chunk.charCodeAt(chunk.length - 1)
+      expect(
+        !(last >= 0xD800 && last <= 0xDBFF),
+        `chunk ends on a dangling high surrogate (U+${last.toString(16)}): per-call UTF-8 encoding turns it into U+FFFD`,
+      ).toBe(true)
+    }
+    expect(
+      Buffer.concat(midChunks.map(c => Buffer.from(c, 'utf8'))).equals(Buffer.from(mid, 'utf8')),
+    ).toBe(true)
+
+    // Sweep every offset a pair can sit at around the bound, so a
+    // fix that only moves the boundary (instead of holding pair
+    // coherence) cannot pass by luck of one offset.
+    for (let lead = 8; lead >= 0; lead--) {
+      const text = 'a'.repeat(REPORT_WRITE_CHUNK_BYTES - lead) + pair + 'tail'
+      const chunks = countReportChunks(text)
+      for (const chunk of chunks) {
+        const last = chunk.charCodeAt(chunk.length - 1)
+        expect(
+          !(last >= 0xD800 && last <= 0xDBFF),
+          `lead=${lead}: chunk ends on a dangling high surrogate`,
+        ).toBe(true)
+      }
+      expect(
+        Buffer.concat(chunks.map(c => Buffer.from(c, 'utf8'))).equals(Buffer.from(text, 'utf8')),
+        `lead=${lead}: per-call UTF-8 encoding must reassemble the original bytes`,
+      ).toBe(true)
+    }
+  })
+
   it('writes scan-results.md and the step-summary mirror whole, not chunked', () => {
     // The file destinations keep the single-write shape: they do not
     // ride the runner's stdout log stream, so the 64KiB single-write
