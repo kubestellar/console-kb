@@ -390,9 +390,11 @@ workflow files). When your PR lands only the script half:
   while any of the known workflow halves has no workflow file invoking its
   tested mode, that half's spec must stay pointed at from an open tracker
   or a runbook spec section the docs name. The suite enumerates every
-  half the runbook's Prevention section carries (specs 1, 5, 6, 7, 8), so
-  a new spec filed there extends the suite's `SPLIT_HALVES` list in the
-  same change; the two lists must not be allowed to diverge.
+  half the runbook's Prevention section carries (derived from the
+  runbook's own spec headings, so the list never needs a manual
+  spec-number refresh), so a new spec filed there extends the suite's
+  `SPLIT_HALVES` list in the same change; the two lists must not be
+  allowed to diverge.
 
 **Example PR description:**
 

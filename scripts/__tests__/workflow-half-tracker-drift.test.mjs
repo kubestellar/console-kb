@@ -209,6 +209,17 @@ const SPLIT_HALVES = [
     // part the script must keep defining is the record it emits.
     scriptNeedle: 'alert-issue-summary',
   },
+  {
+    name: 'build-index slo.md prose refresh',
+    modeString: 'node scripts/slo-prose-refresh.mjs',
+    specHeading:
+      '### Spec 20: `build-index.yml` slo.md prose refresh (the auto-index commit\'s doc half, from #4363)',
+    script: 'scripts/slo-prose-refresh.mjs',
+    // The invocation names the script's own file, so the load-bearing
+    // part the script must keep defining is the refresh entry point
+    // the spec's step invokes.
+    scriptNeedle: 'runCli',
+  },
 ]
 
 describe('workflow-half tracker drift guards', () => {

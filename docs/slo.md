@@ -43,7 +43,7 @@ The console-side field definitions (which event answers which adoption-metrics r
 the community-vs-generated author split this repo can compute locally from
 `fixes/index.json`'s `author` fields, excluding the automation and placeholder
 identities that are not external contributors (#4087): 18 community-authored missions from 3 authors,
-9 owner-authored under a partner project's name, against 1,712 generated ones, ~1% community content) are mapped in
+9 owner-authored under a partner project's name, against 1,713 generated ones, ~1% community content) are mapped in
 [kubestellar/console#25218](https://github.com/kubestellar/console/pull/25218)'s
 `docs/ADOPTION-METRICS.md` update. A doc-drift test pins this section's claims to the
 files that carry them (`scripts/__tests__/slo-ga4-adoption-signals-drift.test.mjs`).
@@ -57,6 +57,24 @@ mission it ingests as `KubeStellar Bot`). A push-triggered run after an automate
 ingest therefore no longer reddens master on a number no PR carried
 (#3980, same event-scoping pattern as `shouldEnforceOrphanIndexCheck()` in
 `runbook-catalog-invariants.test.mjs`).
+
+Closing the pull-side half of the same race is the tested refresh tool
+`scripts/slo-prose-refresh.mjs` (issue #4363): it rewrites the one
+`<N> generated ones` number above from the index with the same
+author-default counting rule the pin applies, idempotently (no-op when the
+prose already matches; no-op when the anchor sentence is absent, a reworded
+doc the pin must catch rather than this tool paper over), pinned by
+`scripts/__tests__/slo-prose-refresh.test.mjs` and registered in
+`render-ci-step-summary.mjs`'s `KNOWN_EVENTS`
+(`slo-prose-refresh-summary`). No executed line of any workflow invokes
+`slo-prose-refresh.mjs` yet: the workflow half (one line inside
+`build-index.yml`'s `Commit and push index` step, plus `docs/slo.md` staged
+beside `fixes/index.json` in the same commit) is Prevention spec 20 in the
+scheduled-workflow-failure runbook, waiting for a workflows-capable lane;
+until it lands, the prose refresh stays a by-hand step
+(`node scripts/slo-prose-refresh.mjs` from any checkout) and the window
+between an auto-ingest and the next refresh can still redden a
+mission-adding PR.
 
 ## SLIs and SLOs
 

@@ -400,4 +400,76 @@ describe('render-ci-step-summary.mjs renderSummary - previously unrendered event
     expect(renderSummary(unknown)).toContain('| Result | ❓ unknown |')
     expect(renderSummary(unknown)).not.toContain('| Result | ✅ pass |')
   })
+
+  it('renders the slo-prose-refresh-summary outcome split: updated, current, absent, and input_error (issue #4363)', () => {
+    // Shape scripts/slo-prose-refresh.mjs's logger.summary() call
+    // emits. `status` keys on what the refresh DID: `updated` is the
+    // tool closing a real lag, `current` the idempotent no-op,
+    // `absent` a reworded doc the tool refuses to paper over, and
+    // `input_error` an unreadable input the CLI exits 1 on.
+    const updated = JSON.stringify({
+      event: 'slo-prose-refresh-summary',
+      level: 'info',
+      status: 'updated',
+      generated: 1713,
+      generated_formatted: '1,713',
+      from: '1,712',
+      to: '1,713',
+      slo_path: 'docs/slo.md',
+      wrote: true,
+    })
+    expect(renderSummary(updated)).toContain('| Outcome | updated |')
+    expect(renderSummary(updated)).toContain('| Generated missions | 1713 |')
+    expect(renderSummary(updated)).toContain('| Generated (formatted) | 1,713 |')
+    expect(renderSummary(updated)).toContain('| Prose said | 1,712 |')
+    expect(renderSummary(updated)).toContain('| Index says | 1,713 |')
+    expect(renderSummary(updated)).toContain('| Doc rewritten | true |')
+    expect(renderSummary(updated)).toContain('| Result | ✍️ updated |')
+
+    // `current` is the idempotent rerun: nothing written, info level.
+    const current = JSON.stringify({
+      event: 'slo-prose-refresh-summary',
+      level: 'info',
+      status: 'current',
+      generated: 1713,
+      generated_formatted: '1,713',
+      from: '',
+      to: '',
+      slo_path: 'docs/slo.md',
+      wrote: false,
+    })
+    expect(renderSummary(current)).toContain('| Outcome | current |')
+    expect(renderSummary(current)).toContain('| Doc rewritten | false |')
+    expect(renderSummary(current)).toContain('| Result | ✅ current |')
+
+    // `absent` is a reworded doc the drift pin (not this tool) must
+    // catch: it must never read as a fail here either - the tool did
+    // its job by refusing to guess.
+    const absent = JSON.stringify({
+      event: 'slo-prose-refresh-summary',
+      level: 'info',
+      status: 'absent',
+      generated: 1713,
+      generated_formatted: '1,713',
+      from: '',
+      to: '',
+      slo_path: 'docs/slo.md',
+      wrote: false,
+    })
+    expect(renderSummary(absent)).toContain('| Outcome | absent |')
+    expect(renderSummary(absent)).toContain('| Result | ❓ absent |')
+
+    // `input_error` is the only fail arm (the CLI exits 1 on it): an
+    // unreadable index or doc must not read as green.
+    const inputError = JSON.stringify({
+      event: 'slo-prose-refresh-summary',
+      level: 'error',
+      status: 'input_error',
+      error_message: 'ENOENT',
+      index_path: 'fixes/index.json',
+      slo_path: 'docs/slo.md',
+    })
+    expect(renderSummary(inputError)).toContain('| Result | ❌ fail |')
+    expect(renderSummary(inputError)).not.toContain('| Result | ✅ current |')
+  })
 })

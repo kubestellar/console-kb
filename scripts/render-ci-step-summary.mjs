@@ -104,6 +104,7 @@ import { SCHEDULED_STALENESS_ROWS } from './lib/scheduled-set-staleness.mjs'
 import { LINT_SUMMARY_ROWS } from './lib/lint-summary.mjs'
 import { SCAN_SUMMARY_ROWS } from './lib/scan-summary.mjs'
 import { ALERT_ISSUE_SUMMARY_ROWS } from './lib/alert-issue-summary.mjs'
+import { SLO_PROSE_REFRESH_ROWS } from './lib/slo-prose-refresh.mjs'
 
 /**
  * Known summary events this renderer understands, and how to format them.
@@ -408,6 +409,27 @@ export const KNOWN_EVENTS = {
       (s.status === 'pass' ? '✅ pass'
         : s.status === 'skip' ? '⏭️ skip'
         : s.status === 'fail' ? '❌ fail'
+        : '❓ unknown'),
+  },
+  'slo-prose-refresh-summary': {
+    // The (record key, table label) pairs live in
+    // lib/slo-prose-refresh.mjs next to the splice helpers, so the
+    // table this renderer posts from a tee'd log and any in-process
+    // table cannot drift apart (the SCAN_SUMMARY_ROWS convention).
+    fields: SLO_PROSE_REFRESH_ROWS,
+    // `status` keys on what the refresh DID, never on the count
+    // itself: `updated` is the tool closing a real lag (the run's
+    // own diff is the artifact), `current` the idempotent no-op on
+    // an already-matching prose, `absent` a reworded doc this tool
+    // must not paper over, and `input_error` an unreadable index or
+    // doc the caller must not silently absorb. Only `input_error`
+    // reads as a fail (the CLI exits 1 on it); every other outcome
+    // is the refresh doing its job on a healthy tree.
+    result: s =>
+      (s.status === 'input_error' ? '❌ fail'
+        : s.status === 'updated' ? '✍️ updated'
+        : s.status === 'current' ? '✅ current'
+        : s.status === 'absent' ? '❓ absent'
         : '❓ unknown'),
   },
 }
