@@ -810,7 +810,15 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           BRANCH="cncf-install-gen-$(date +%Y%m%d)-$(date +%s | tail -c 5)"
           git checkout -b "$BRANCH"
-          git add fixes/cncf-install/ fixes/index.json
+          # Refresh the docs/slo.md generated-count prose from the
+          # index the collect job's rebuild produced (issue #4363,
+          # the #4347 folded finding): idempotent, no-op when the
+          # prose already quotes the index's count, no-op when the
+          # anchor sentence is absent, so the PR this workflow opens
+          # can never carry an index/prose pair the drift pin reddens.
+          # Node-builtin-only import chain, so no npm ci here.
+          node scripts/slo-prose-refresh.mjs
+          git add fixes/cncf-install/ fixes/index.json docs/slo.md
           if git diff --cached --quiet; then
             echo "No changes to commit"
             exit 0

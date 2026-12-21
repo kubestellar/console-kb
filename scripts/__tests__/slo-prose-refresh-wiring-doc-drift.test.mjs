@@ -83,18 +83,20 @@ export const REFRESH_STEP_INVOKE = true
 
 /**
  * Records the third index-committing workflow's state (the #4347
- * folded finding, 2026-12-21): `false` while `cncf-install-gen.yml`
- * carries no `slo-prose-refresh` invocation. The workflow rebuilds
- * and directly commits a regenerated `fixes/index.json` (its collect
- * job's "Review: Rebuild index" step; its auto-review job's "Create
- * PR" staging) exactly like the two workflows above, so its state
- * must be pinned rather than left invisible: the same change that
- * lands its invocation (a workflows-capable lane) flips this constant
- * to `true`, the spec's third-workflow note, and the docs/slo.md
- * third-workflow paragraph together. Either half landing alone fails
- * this suite.
+ * folded finding, 2026-12-21): `true` since the invocation landed
+ * 2026-12-21 in `cncf-install-gen.yml`'s auto-review job's "Create
+ * PR" step (`node scripts/slo-prose-refresh.mjs` before the staging,
+ * `docs/slo.md` added to the `git add` line) by a workflows-capable
+ * lane. The workflow rebuilds and directly commits a regenerated
+ * `fixes/index.json` (its collect job's "Review: Rebuild index"
+ * step; its auto-review job's "Create PR" staging) exactly like the
+ * two workflows above, so its state stays pinned rather than
+ * invisible: the landed state this constant records keeps the
+ * workflow's invocation, the spec's third-workflow note, and the
+ * docs/slo.md third-workflow paragraph in the landed voice together
+ * (a revert of any one without the others fails this suite).
  */
-export const CNCF_INSTALL_GEN_REFRESH_INVOKE = false
+export const CNCF_INSTALL_GEN_REFRESH_INVOKE = true
 
 /**
  * The adoption-signals paragraph's own slice of docs/slo.md: from the
