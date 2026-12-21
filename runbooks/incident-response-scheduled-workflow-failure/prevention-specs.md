@@ -1361,7 +1361,7 @@ bounded outcome record (the spec 8 "Write patrol outcome record"
 shape): one `alert-canary-summary` JSON
 line - status (`pass`/`stale`/`query_error`), run_count,
 patrol_liveness, scheduled_staleness, late_count, patrol_run_count,
-window_hours, action - keyed on `CANARY_STATUS`,
+alert_health, window_hours, action - keyed on `CANARY_STATUS`,
 never the count alone, with `run_count` carrying the literal
 `unknown` after a failed query so the record can never read as a
 clean zero. The two magnitude legs (issue #4299, the script half
@@ -1421,7 +1421,15 @@ is `failure`, the patrol window's and the scheduled-set window's
 alarms being the two reachable writers - the third leg was
 conditioned into the pair check after the #4256 landing, because the
 patrol-only shape would have refused the first real staleness
-detection's own record; any measured action on a
+detection's own record; a filing on a `pass` status with both
+liveness legs `skipped` unless `alert_health` is `failure` - the
+health step's alarm (spec 16) runs SECOND of the four writers, so
+its detected exit 1 skips the patrol-liveness and
+scheduled-staleness steps and its coherent pair is the both-skipped
+tuple no other writer can produce; the fourth conditioning rides the
+record's optional `ALERT_HEALTH` leg, without which the first real
+health detection's own record was refused with no emission; any
+measured action on a
 `query_error` status, the dead alert query skipping the
 patrol-liveness step). The `none` word has its write: every pass arm
 in `alert-canary.yml` writes the leg (issue #4269's three-writer

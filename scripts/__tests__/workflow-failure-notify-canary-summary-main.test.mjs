@@ -591,6 +591,79 @@ describe('workflow-failure-notify.mjs main() — canary-summary', () => {
     expect(record.late_count).toBe('0')
     expect(record.patrol_run_count).toBe('1')
   })
+
+  it('accepts a filing on a pass status when the health window detected (the fourth writer, both later windows skipped)', async () => {
+    // The record the first real alert-health detection produces
+    // (spec 16): the alert-liveness window stays green (status pass),
+    // the health step - which runs SECOND, before patrol-liveness
+    // and scheduled-staleness - detects a failing alert fleet, files
+    // its alarm and exits 1, which SKIPS both later windows. The
+    // wired record therefore reads both liveness legs skipped and
+    // CANARY_ACTION the health step's filing. Before the coherence
+    // guard was widened to condition on alert_health, this exact
+    // record was refused with exit 1 and no emission - the canary's
+    // own successful detection reding the record step instead of
+    // emitting the record that names what it did.
+    const { main } = await loadModule()
+    const result = main('canary-summary', {
+      ...SUMMARY_ENV,
+      CANARY_ACTION: 'issue',
+      PATROL_LIVENESS: 'skipped',
+      SCHEDULED_STALENESS: 'skipped',
+      ALERT_HEALTH: 'failure',
+    })
+    expect(result).toBe(0)
+    expect(exitSpy).not.toHaveBeenCalled()
+    const record = JSON.parse(recordLine(writeSpy))
+    expect(record).toMatchObject({
+      status: 'pass',
+      action: 'issue',
+      patrol_liveness: 'skipped',
+      scheduled_staleness: 'skipped',
+      alert_health: 'failure',
+      level: 'info',
+    })
+  })
+
+  it('still refuses the both-skipped filing pair when the health window did not detect', async () => {
+    // The health conditioning is the only thing that makes the
+    // both-skipped tuple coherent: with the health leg unbound (or
+    // green), no writer of a filing can have reached its write - the
+    // crossed binding the guard exists to refuse.
+    const { main } = await loadModule()
+    exitSpy.mockImplementation((code) => {
+      throw new Error(`__PROCESS_EXIT_${code}__`)
+    })
+    expect(() =>
+      main('canary-summary', {
+        ...SUMMARY_ENV,
+        CANARY_ACTION: 'issue',
+        PATROL_LIVENESS: 'skipped',
+        SCHEDULED_STALENESS: 'skipped',
+      }),
+    ).toThrow('__PROCESS_EXIT_1__')
+    expect(stderrSpy).toHaveBeenCalledWith(
+      expect.stringContaining("does not cohere with CANARY_STATUS 'pass'"),
+    )
+    expect(recordLine(writeSpy)).toBeUndefined()
+  })
+
+  it('fails fast on an out-of-vocabulary ALERT_HEALTH value, nothing emitted', async () => {
+    // The same fail-fast contract every outcome leg carries: a
+    // typo'd binding must not ride the record as though it were
+    // measured.
+    const { main } = await loadModule()
+    exitSpy.mockImplementation((code) => {
+      throw new Error(`__PROCESS_EXIT_${code}__`)
+    })
+    expect(() =>
+      main('canary-summary', { ...SUMMARY_ENV, ALERT_HEALTH: 'green' }),
+    ).toThrow('__PROCESS_EXIT_1__')
+    expect(stderrSpy).toHaveBeenCalledWith(
+      expect.stringContaining("ALERT_HEALTH 'green' is not in the step-outcome vocabulary"),
+    )
+    expect(recordLine(writeSpy)).toBeUndefined()
+  })
 })
 
 describe('workflow-failure-notify.mjs unknown-mode list — canary-summary', () => {

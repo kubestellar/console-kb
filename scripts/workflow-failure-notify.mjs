@@ -164,10 +164,28 @@
  *                     count must be a non-negative integer (its
  *                     -eq 0 guard publishes exactly 0 on the clean
  *                     arm).
+ *   ALERT_HEALTH    - the alert-health step's outcome (spec 16, the
+ *                     fourth writer of a filing on a pass-status
+ *                     run). Optional; an unbound leg defaults to the
+ *                     literal "unknown", never "success" (the
+ *                     absent-measurement polarity every outcome leg
+ *                     carries); an out-of-vocabulary value exits 1
+ *                     before any emission. A "failure" is that
+ *                     step's DETECTED state (a failing alert fleet),
+ *                     not a canary-record error. The leg feeds the
+ *                     status/action coherence check's health
+ *                     conditioning: the health step runs SECOND of
+ *                     the four writer steps, so its detected exit 1
+ *                     SKIPS the patrol-liveness and
+ *                     scheduled-staleness steps - without this leg
+ *                     the first real health detection's record (both
+ *                     liveness legs skipped, CANARY_ACTION the
+ *                     health step's filing) was refused as a crossed
+ *                     binding with no emission.
  * canary-summary prints one `alert-canary-summary` JSON line on stdout
  * (`{event, level, status, run_count, patrol_liveness,
- * scheduled_staleness, patrol_run_count, late_count, window_hours,
- * action}` via the shared logger's summary()) plus the
+ * scheduled_staleness, patrol_run_count, late_count, alert_health,
+ * window_hours, action}` via the shared logger's summary()) plus the
  * $GITHUB_STEP_SUMMARY table when that variable is set - the
  * every-scheduled-detector-emits-one convention
  * startup-failure-patrol.mjs's patrol-summary (spec 8) and
@@ -877,6 +895,26 @@ export function main(mode, env = process.env) {
         )
         process.exit(1)
       }
+      // The alert-health step's outcome leg (spec 16, the fourth
+      // writer of a filing on a pass-status run): ALERT_HEALTH
+      // carries the alert-health step's outcome with the same
+      // absent-measurement default - "unknown", never "success" - so
+      // a dropped binding cannot read as a measured-green health
+      // window. The leg feeds the status/action coherence check's
+      // health conditioning: the health step's detected exit 1
+      // SKIPS the two later windows (patrol-liveness and
+      // scheduled-staleness), so the wired record of a health
+      // detection reads both liveness legs "skipped" and its action
+      // the health step's filing - a pair the pre-health guard
+      // refused as a crossed binding, exiting 1 before any emission
+      // on the canary's own successful detection.
+      const alertHealth = env.ALERT_HEALTH || 'unknown'
+      if (!isPatrolLivenessValue(alertHealth)) {
+        process.stderr.write(
+          `workflow-failure-notify.mjs: canary-summary: ALERT_HEALTH '${alertHealth}' is not in the step-outcome vocabulary (success|failure|skipped|cancelled) or 'unknown'\n`,
+        )
+        process.exit(1)
+      }
       // The second window's magnitude leg (issue #4299): the
       // patrol-liveness step publishes run_count to $GITHUB_OUTPUT,
       // and the record step binds only its outcome - so the count
@@ -971,10 +1009,11 @@ export function main(mode, env = process.env) {
           action: canaryAction,
           patrolLiveness,
           scheduledStaleness,
+          alertHealth,
         })
       ) {
         process.stderr.write(
-          `workflow-failure-notify.mjs: canary-summary: CANARY_ACTION '${canaryAction}' does not cohere with CANARY_STATUS '${status}' (patrol_liveness '${patrolLiveness}', scheduled_staleness '${scheduledStaleness}')\n`,
+          `workflow-failure-notify.mjs: canary-summary: CANARY_ACTION '${canaryAction}' does not cohere with CANARY_STATUS '${status}' (patrol_liveness '${patrolLiveness}', scheduled_staleness '${scheduledStaleness}', alert_health '${alertHealth}')\n`,
         )
         process.exit(1)
       }
@@ -987,6 +1026,7 @@ export function main(mode, env = process.env) {
         scheduledStaleness,
         patrolRunCount,
         lateCount,
+        alertHealth,
       })
       // The event name stays a literal so the registry-drift scanner
       // (render-ci-step-summary-registry-drift.test.mjs) keeps
@@ -1000,6 +1040,7 @@ export function main(mode, env = process.env) {
         scheduled_staleness: record.scheduled_staleness,
         patrol_run_count: record.patrol_run_count,
         late_count: record.late_count,
+        alert_health: record.alert_health,
         window_hours: record.window_hours,
         action: record.action,
       })
