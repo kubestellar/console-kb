@@ -30,33 +30,37 @@ describe('filterRecentPRs', () => {
 })
 
 describe('requiredChecksPassed', () => {
-  const REQUIRED = ['Mission Safety Scan', 'Validate Mission Schema']
+  // Job ids as `gh pr checks --json name` reports them (issue #4370): the
+  // workflows are NAMED 'Mission Safety Scan' and 'Validate Mission Schema',
+  // but that command reports the job display names, which carry no per-job
+  // `name:` override (mission-safety-scan.yml:20, validate-schema.yml:26).
+  const REQUIRED = ['safety-scan', 'validate']
 
   it('passes when all required checks have bucket "pass"', () => {
     const json = JSON.stringify([
-      { name: 'Mission Safety Scan', state: 'SUCCESS', bucket: 'pass' },
-      { name: 'Validate Mission Schema', state: 'SUCCESS', bucket: 'pass' },
+      { name: 'safety-scan', state: 'SUCCESS', bucket: 'pass' },
+      { name: 'validate', state: 'SUCCESS', bucket: 'pass' },
     ])
     expect(requiredChecksPassed(json, REQUIRED)).toEqual({ pass: true })
   })
 
   it('fails and reports the missing check when a required check is absent', () => {
-    const json = JSON.stringify([{ name: 'Mission Safety Scan', state: 'SUCCESS', bucket: 'pass' }])
+    const json = JSON.stringify([{ name: 'safety-scan', state: 'SUCCESS', bucket: 'pass' }])
     expect(requiredChecksPassed(json, REQUIRED)).toEqual({
       pass: false,
-      name: 'Validate Mission Schema',
+      name: 'validate',
       state: 'missing',
     })
   })
 
   it('fails and reports state when a required check has not passed', () => {
     const json = JSON.stringify([
-      { name: 'Mission Safety Scan', state: 'PENDING', bucket: 'pending' },
-      { name: 'Validate Mission Schema', state: 'SUCCESS', bucket: 'pass' },
+      { name: 'safety-scan', state: 'PENDING', bucket: 'pending' },
+      { name: 'validate', state: 'SUCCESS', bucket: 'pass' },
     ])
     expect(requiredChecksPassed(json, REQUIRED)).toEqual({
       pass: false,
-      name: 'Mission Safety Scan',
+      name: 'safety-scan',
       state: 'PENDING',
     })
   })
@@ -64,7 +68,7 @@ describe('requiredChecksPassed', () => {
   it('treats invalid JSON as no checks present (fails on the first required check)', () => {
     expect(requiredChecksPassed('not json', REQUIRED)).toEqual({
       pass: false,
-      name: 'Mission Safety Scan',
+      name: 'safety-scan',
       state: 'missing',
     })
   })
@@ -72,7 +76,7 @@ describe('requiredChecksPassed', () => {
   it('treats empty input as no checks present', () => {
     expect(requiredChecksPassed('', REQUIRED)).toEqual({
       pass: false,
-      name: 'Mission Safety Scan',
+      name: 'safety-scan',
       state: 'missing',
     })
   })

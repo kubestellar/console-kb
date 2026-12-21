@@ -41,7 +41,9 @@ const log = createLogger('score-and-merge-mission-prs')
 const QUALITY_THRESHOLD = genQualityThreshold(70)
 const LABEL = 'cncf-mission-gen'
 const LOOKBACK_HOURS = 6
-const REQUIRED_CHECKS = ['Mission Safety Scan', 'Validate Mission Schema']
+// Job ids as `gh pr checks --json name` reports them, not the workflow
+// names (issue #4370: the seam read every check as missing).
+const REQUIRED_CHECKS = ['safety-scan', 'validate']
 
 function gh(args, opts = {}) {
   return execFileSync('gh', args, { encoding: 'utf8', ...opts })
