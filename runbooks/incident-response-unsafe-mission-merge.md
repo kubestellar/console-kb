@@ -261,7 +261,12 @@ that queries `gh pr checks <pr-number>` for `Mission Safety Scan` and
 `Validate Mission Schema` before calling `gh pr merge --admin`, skipping
 the merge (with an explanatory PR comment) if either hasn't passed. This
 closed [#3157](https://github.com/kubestellar/console-kb/issues/3157) and
-`docs/slo.md` section 2's original "known exception".
+`docs/slo.md` section 2's original "known exception". A follow-up fix
+(issue [#4370](https://github.com/kubestellar/console-kb/issues/4370))
+corrected the gate's `REQUIRED_CHECKS` constant to the job ids `gh pr
+checks` actually reports (`safety-scan`, `validate`): the constant had
+named the workflow names, which never appear in that command's output,
+so every scored-out merge was refused with `state: missing`.
 
 The `Mission Safety Scan` false-green gap (skipping `runbooks/**` files in
 its own scan logic) is **fixed**: PR
