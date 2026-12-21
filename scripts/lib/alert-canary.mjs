@@ -543,6 +543,14 @@ export function isCanaryActionValue(value) {
  *        third window measured, its `late_count` output), or the
  *        literal "unknown" on the same three absent paths; defaults
  *        to "unknown" - the same polarity
+ * @param {string} [options.alertHealth] - the alert-health step's
+ *        outcome (spec 16, the fourth writer of a filing on a
+ *        pass-status run; its detected `failure` skips the two later
+ *        windows, so the wired record of its detection is the pair
+ *        the coherence guard conditions on), or the literal
+ *        "unknown" when the step did not run or the caller bound
+ *        nothing; defaults to "unknown" - the same absent-measurement
+ *        polarity every outcome leg carries
  * @returns {Record<string, string|number>} the bounded record
  */
 export function buildCanarySummaryRecord({
@@ -554,6 +562,7 @@ export function buildCanarySummaryRecord({
   scheduledStaleness = 'unknown',
   patrolRunCount = 'unknown',
   lateCount = 'unknown',
+  alertHealth = 'unknown',
 } = {}) {
   return {
     level: status === 'query_error' ? 'error' : 'info',
@@ -563,6 +572,7 @@ export function buildCanarySummaryRecord({
     scheduled_staleness: String(scheduledStaleness),
     late_count: String(lateCount),
     patrol_run_count: String(patrolRunCount),
+    alert_health: String(alertHealth),
     window_hours: windowHours,
     action,
   }
@@ -584,6 +594,7 @@ export const CANARY_SUMMARY_ROWS = [
   ['scheduled_staleness', 'Scheduled-set staleness'],
   ['late_count', 'Overdue workflows'],
   ['patrol_run_count', 'Patrol runs in window'],
+  ['alert_health', 'Alert health'],
   ['window_hours', 'Window (h)'],
   ['action', 'Action'],
 ]
@@ -611,8 +622,14 @@ export const CANARY_SUMMARY_ROWS = [
  *   `scheduled_staleness: failure` (the third detector window's,
  *   issue #4256 - the landing missed the pair's conditioning when
  *   it widened the record, so the first real staleness detection
- *   would have refused its own record); with any other pair of legs
- *   it is a crossed binding.
+ *   would have refused its own record) OR `alert_health: failure`
+ *   (the alert-health step's detected state, spec 16 - its alarm
+ *   runs SECOND of the four writers, before patrol-liveness and
+ *   scheduled-staleness, so its exit 1 skips both later windows and
+ *   the wired record of its detection reads both liveness legs
+ *   `skipped`; without the third conditioning the first real health
+ *   detection's own record was refused with no emission); with any
+ *   other tuple of legs it is a crossed binding.
  * - a `stale` status means the alert window measured zero runs and
  *   its alarm branch ran to its write (the write precedes the `gh`
  *   call it precedes, so it always lands), so `none` and `skipped`
@@ -643,6 +660,13 @@ export const CANARY_SUMMARY_ROWS = [
  *        outcome leg (issue #4256), for the same pair's
  *        conditioning: `failure` is that step's detected state, the
  *        other writer of a filing on a pass status
+ * @param {string} [options.alertHealth] - the alert-health step's
+ *        outcome leg (spec 16, issue #4268's step), for the same
+ *        pair's conditioning: `failure` is that step's detected
+ *        state, the third writer of a filing on a pass status - and
+ *        the only one whose detection skips BOTH later windows (it
+ *        runs second of the four writers), so its coherent pair is
+ *        the both-skipped tuple no other writer can produce
  * @returns {boolean} true when the pair coheres (or the status is
  *          outside this check's vocabulary)
  */
@@ -651,14 +675,19 @@ export function canaryActionCoheres({
   action,
   patrolLiveness = 'unknown',
   scheduledStaleness = 'unknown',
+  alertHealth = 'unknown',
 } = {}) {
   if (action === 'unknown') return true
   if (status === 'pass') {
     if (action === 'none' || action === 'skipped') return true
-    // A filing on a pass status is the patrol window's or the
-    // scheduled-set window's alarm; only those steps' detected
-    // states can have written it.
-    return patrolLiveness === 'failure' || scheduledStaleness === 'failure'
+    // A filing on a pass status is the patrol window's, the
+    // scheduled-set window's or the health window's alarm; only
+    // those steps' detected states can have written it.
+    return (
+      patrolLiveness === 'failure' ||
+      scheduledStaleness === 'failure' ||
+      alertHealth === 'failure'
+    )
   }
   if (status === 'stale') {
     return action === 'issue' || action === 'comment'

@@ -453,6 +453,7 @@ describe('CANARY_SUMMARY_ROWS', () => {
       ['scheduled_staleness', 'Scheduled-set staleness'],
       ['late_count', 'Overdue workflows'],
       ['patrol_run_count', 'Patrol runs in window'],
+      ['alert_health', 'Alert health'],
       ['window_hours', 'Window (h)'],
       ['action', 'Action'],
     ])
@@ -583,6 +584,61 @@ describe('canaryActionCoheres - the status/action pair check keyed on the workfl
         `pass+comment/success-${leg}`,
       ).toBe(leg === 'failure')
     }
+  })
+
+  it('pass pairs a filing when the health window detected (both liveness legs skipped, the fourth writer)', () => {
+    // The alert-health step's alarm (spec 16, issue #4268) is the
+    // third independent writer of a filing on a pass-status run,
+    // and the reachability shape is unique among the three: the
+    // health step runs SECOND (after a successful alert-liveness
+    // step, before patrol-liveness), so its detected exit 1 SKIPS
+    // both later windows - the wired record of the first real
+    // health detection reads patrol_liveness skipped,
+    // scheduled_staleness skipped and CANARY_ACTION the health
+    // step's own filing. Before the health outcome was conditioned
+    // into the pair check, that record was refused as a crossed
+    // binding - the record step exiting 1 on the canary's own
+    // successful detection, with no emission (the #4263 refusal
+    // shape, one window over).
+    expect(
+      canaryActionCoheres({
+        status: 'pass',
+        action: 'comment',
+        patrolLiveness: 'skipped',
+        scheduledStaleness: 'skipped',
+        alertHealth: 'failure',
+      }),
+    ).toBe(true)
+    expect(
+      canaryActionCoheres({
+        status: 'pass',
+        action: 'issue',
+        patrolLiveness: 'skipped',
+        scheduledStaleness: 'skipped',
+        alertHealth: 'failure',
+      }),
+    ).toBe(true)
+    // Without the health outcome leg, the both-skipped pair stays
+    // a crossed binding: no writer of a filing can reach it.
+    expect(
+      canaryActionCoheres({
+        status: 'pass',
+        action: 'issue',
+        patrolLiveness: 'skipped',
+        scheduledStaleness: 'skipped',
+      }),
+    ).toBe(false)
+    // A health window that measured green is not a writer either:
+    // only its detected state writes a filing.
+    expect(
+      canaryActionCoheres({
+        status: 'pass',
+        action: 'issue',
+        patrolLiveness: 'skipped',
+        scheduledStaleness: 'skipped',
+        alertHealth: 'success',
+      }),
+    ).toBe(false)
   })
 
   it('stale pairs the two filings and unknown, never none or skipped (the invisible-filing shape)', () => {

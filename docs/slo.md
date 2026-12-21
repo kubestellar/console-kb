@@ -691,7 +691,7 @@ alone. The tested script half:
 `scripts/workflow-failure-notify.mjs` gained the
 `canary-summary` mode (one bounded `alert-canary-summary` record
 line - status, run_count, patrol_liveness, scheduled_staleness,
-late_count, patrol_run_count, window_hours, action -
+late_count, patrol_run_count, alert_health, window_hours, action -
 keyed on `CANARY_STATUS`, never the count alone, with `run_count`
 carrying the literal `unknown` after a failed query so the record can
 never read as a clean zero; exit 0 on `pass` and `stale` - a stale
