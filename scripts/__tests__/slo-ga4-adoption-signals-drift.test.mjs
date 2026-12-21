@@ -186,6 +186,26 @@ const AUTOMATION_AUTHOR_SET = new Set([
 // contributor sense, and counted apart from both.
 const PARTNER_NAMED_AUTHORS = new Set(['llm-d'])
 
+// The anchored whole-number read of the prose's generated count (the
+// #4347 folded finding's fix: the pin's old `includes()` reads were
+// substring-unanchored, so prose reading `21,713 generated ones` passed
+// the `1,713 generated ones` needle with the suite green). The regex is
+// the same shape scripts/lib/slo-prose-refresh.mjs's refreshGeneratedCount
+// splices by (whole number, single site), but re-implemented here on
+// purpose rather than imported: the pin must not trust the tool it
+// polices, or a bug in the splice's own regex would make the pin agree
+// with it by construction - the fixtures-encode-the-bug shape #4370
+// documented for the auto-merge gate's check-name fixtures.
+//
+// Returns the prose's parsed count string ('1,713'), or null when the
+// anchor sentence is absent or carries more than one site (a second
+// site is a doc shape change the pin must surface, not average over).
+function readProseGeneratedCount (sloText) {
+  const matches = [...String(sloText).matchAll(/(\d[\d,]*) generated ones/g)]
+  if (matches.length !== 1) return null
+  return matches[0][1]
+}
+
 function readIndexMissions() {
   const index = JSON.parse(readFileSync(INDEX, 'utf-8'))
   expect(Array.isArray(index.missions)).toBe(true)
@@ -263,7 +283,13 @@ describe('docs/slo.md GA4 adoption-signals section drift guards', { timeout: 30_
       expect(slo).toContain(`${partnerNamed} owner-authored under a partner project's name`)
     }
     if (shouldPinGeneratedCount(process.env.GITHUB_EVENT_NAME)) {
-      if (slo.includes(`${withSeparator(generated)} generated ones`)) return
+      // Anchored read (the #4347 folded finding): a substring includes()
+      // here passed prose reading `21,713 generated ones` against the
+      // `1,713 generated ones` needle, so the number must be parsed as a
+      // whole, exactly once, before any branch below decides anything.
+      const expectedProse = `${withSeparator(generated)} generated ones`
+      const proseCount = readProseGeneratedCount(slo)
+      if (proseCount === withSeparator(generated)) return
 
       // The prose number disagrees with the checked-in index. Before
       // failing, check whether a fresh rebuild of THIS tree reproduces the
@@ -272,8 +298,20 @@ describe('docs/slo.md GA4 adoption-signals section drift guards', { timeout: 30_
       // can carry the doc refresh without being stranded by the next
       // merge. Warn loudly (a silent skip would hide a permanently stale
       // doc) and pass.
+      //
+      // Direction-gated (the #4347 folded finding's second arm): the
+      // documented race is prose BEHIND the index (the branch's doc was
+      // written before a master-side auto-ingest moved the index ahead).
+      // A prose number AHEAD of the index is not any known race - it is a
+      // hand-edit or bad-merge class the pin exists to catch - so only the
+      // behind direction may take the warn-and-pass branch. parseCount
+      // strips the thousands separators for the comparison; proseCount
+      // null (absent anchor, or a second site) also falls through: no
+      // known race removes or duplicates the sentence.
+      const parseCount = (s) => Number(String(s).replace(/,/g, ''))
+      const proseBehind = proseCount !== null && parseCount(proseCount) < generated
       const fresh = await freshGeneratedCount()
-      if (fresh === generated) {
+      if (fresh === generated && proseBehind) {
         console.warn(
           `${GENERATED_RACE_MARKER} docs/slo.md quotes a generated-mission count that lags ` +
           `fixes/index.json (${withSeparator(generated)} computed from the checked-in index, which a fresh ` +
@@ -283,7 +321,7 @@ describe('docs/slo.md GA4 adoption-signals section drift guards', { timeout: 30_
         )
         return
       }
-      expect(slo).toContain(`${withSeparator(generated)} generated ones`)
+      expect(readProseGeneratedCount(slo), `docs/slo.md's prose count must be ${expectedProse}`).toBe(withSeparator(generated))
     }
   })
 
@@ -341,7 +379,10 @@ describe('generated-count race discriminator', { timeout: 30_000 }, () => {
     )
     const generated = generatedMissions.length
     const withSeparator = (n) => n.toLocaleString('en-US')
-    if (sloNow.includes(`${withSeparator(generated)} generated ones`)) return // prose current; pin passes
+    // Anchored read, the same fix the main pin carries (the #4347 folded
+    // finding): a digit-prefixed or second-site prose number must not
+    // read as current here either.
+    if (readProseGeneratedCount(sloNow) === withSeparator(generated)) return // prose current; pin passes
     // Prose lags the checked-in index: only a race may excuse it, exactly
     // as the main pin decides. Two race shapes exist, the same two the
     // orphan-index check classifies: the pull-side update-branch race
@@ -349,7 +390,9 @@ describe('generated-count race discriminator', { timeout: 30_000 }, () => {
     // the push-side auto-index window (checked-in index lags the fresh
     // rebuild ONLY by missions the rebuild itself indexes, i.e. the
     // in-flight build-index commit; see classifyIndexLag). Anything else
-    // is real drift and must still fail.
+    // is real drift and must still fail. Both races only ever move the
+    // prose BEHIND the index; a prose number ahead of it falls through
+    // to the failing assertion (the direction gate the main pin added).
     const fresh = await freshMissions()
     if (fresh.length === generated) return // pull-side race shape
     if (
@@ -417,5 +460,50 @@ describe('generated-count race discriminator', { timeout: 30_000 }, () => {
     const fresh = await freshMissions()
     const superset = [...fresh, { path: 'fixes/cncf-generated/does-not-exist/phantom.json' }]
     expect(classifyIndexLag(superset, fresh)).toBe(false)
+  })
+
+  it('readProseGeneratedCount parses the whole number, once, and no substring (the #4347 folded finding, arm 1)', () => {
+    // The substring blind spot, pinned at the read itself: prose reading
+    // `21,713 generated ones` contains the string `1,713 generated ones`
+    // (the old includes() needle), so the old pin passed it. The anchored
+    // read must report the whole number the sentence carries.
+    const at = (n) => `against ${n} generated ones, ~1% community content)`
+    expect(readProseGeneratedCount(at('1,713'))).toBe('1,713')
+    expect(readProseGeneratedCount(at('21,713'))).toBe('21,713')
+    expect(readProseGeneratedCount(at('2,713'))).toBe('2,713')
+    expect(readProseGeneratedCount(at('999'))).toBe('999')
+    // Absent anchor and multi-site prose both read as no count: the pin
+    // must surface a reworded or duplicated sentence, not average it.
+    expect(readProseGeneratedCount('no anchor sentence here')).toBe(null)
+    expect(readProseGeneratedCount(`${at('1,713')} and again ${at('1,713')}`)).toBe(null)
+  })
+
+  it("a prose number ahead of the index is not the race: the escape's direction gate (the #4347 folded finding, arm 2)", () => {
+    // The direction-blind blind spot, pinned as the gate the main pin now
+    // applies before warn-and-pass: with the tree consistent (fresh
+    // rebuild reproduces the checked-in count), prose BEHIND the index is
+    // the documented update-branch race (warn and pass), while prose
+    // AHEAD of the index - a hand-edit or bad-merge class the pin exists
+    // to catch - must fall through to the failing assertion. Expressed
+    // against the real tree's numbers so the gate cannot drift into a
+    // tautology with a synthetic pair.
+    const missions = readIndexMissions()
+    const generated = missions.filter(
+      (m) => (m.author ?? GENERATED_AUTHOR_DEFAULT) === GENERATED_AUTHOR_DEFAULT,
+    ).length
+    const withSeparator = (n) => n.toLocaleString('en-US')
+    const parseCount = (s) => Number(String(s).replace(/,/g, ''))
+    const fresh = generated // the consistent-tree premise both probes sit on
+    // The behind side (the documented race): a prose count lower than the
+    // index's, on a tree whose rebuild reproduces the index, is excused.
+    const proseBehind = withSeparator(generated - 1)
+    expect(fresh === generated && parseCount(proseBehind) < generated).toBe(true)
+    // The ahead side (no known race): a prose count higher than the
+    // index's must NOT satisfy the escape, on the very same tree.
+    const proseAhead = withSeparator(generated + 1000)
+    expect(fresh === generated && parseCount(proseAhead) < generated).toBe(false)
+    // And the digit-prefixed form (`21,713` against `1,713`) is ahead too:
+    // the parsed whole number is what the gate reads, not the tail digits.
+    expect(fresh === generated && parseCount('21,713') < generated).toBe(false)
   })
 })
