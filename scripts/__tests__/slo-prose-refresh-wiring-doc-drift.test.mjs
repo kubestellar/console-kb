@@ -64,6 +64,12 @@ const PLATFORM_GEN_WORKFLOW = join(
   'workflows',
   'platform-install-gen.yml',
 )
+const CNCF_INSTALL_GEN_WORKFLOW = join(
+  REPO_ROOT,
+  '.github',
+  'workflows',
+  'cncf-install-gen.yml',
+)
 const SCRIPT = join(REPO_ROOT, 'scripts', 'slo-prose-refresh.mjs')
 
 /**
@@ -74,6 +80,21 @@ const SCRIPT = join(REPO_ROOT, 'scripts', 'slo-prose-refresh.mjs')
  * half landing alone fails this suite.
  */
 export const REFRESH_STEP_INVOKE = true
+
+/**
+ * Records the third index-committing workflow's state (the #4347
+ * folded finding, 2026-12-21): `false` while `cncf-install-gen.yml`
+ * carries no `slo-prose-refresh` invocation. The workflow rebuilds
+ * and directly commits a regenerated `fixes/index.json` (its collect
+ * job's "Review: Rebuild index" step; its auto-review job's "Create
+ * PR" staging) exactly like the two workflows above, so its state
+ * must be pinned rather than left invisible: the same change that
+ * lands its invocation (a workflows-capable lane) flips this constant
+ * to `true`, the spec's third-workflow note, and the docs/slo.md
+ * third-workflow paragraph together. Either half landing alone fails
+ * this suite.
+ */
+export const CNCF_INSTALL_GEN_REFRESH_INVOKE = false
 
 /**
  * The adoption-signals paragraph's own slice of docs/slo.md: from the
@@ -105,8 +126,12 @@ describe('slo-prose-refresh wiring doc drift', () => {
   const spec = readFileSync(SPEC, 'utf-8')
   const workflow = readFileSync(BUILD_INDEX_WORKFLOW, 'utf-8')
   const platformGen = readFileSync(PLATFORM_GEN_WORKFLOW, 'utf-8')
+  const cncfInstallGen = readFileSync(CNCF_INSTALL_GEN_WORKFLOW, 'utf-8')
   const script = readFileSync(SCRIPT, 'utf-8')
   const wired = workflow.includes('node scripts/slo-prose-refresh.mjs')
+  const cncfInstallGenWired = cncfInstallGen.includes(
+    'node scripts/slo-prose-refresh.mjs',
+  )
 
   it('the script the docs cite stays defined (the citation cannot rot)', () => {
     expect(script).toContain('runCli')
@@ -235,5 +260,62 @@ describe('slo-prose-refresh wiring doc drift', () => {
     )
     expect(tracker).toContain('node scripts/slo-prose-refresh.mjs')
     expect(tracker).toContain('build-index.yml` slo.md prose refresh')
+  })
+
+  it('records the third index-committing workflow\'s state (the constant and the tree agree, the #4347 folded finding)', () => {
+    // cncf-install-gen.yml rebuilds and directly commits a
+    // regenerated fixes/index.json like the two workflows above (its
+    // collect job's "Review: Rebuild index" step; its auto-review
+    // job's "Create PR" staging), so its refresh wiring state must be
+    // recorded, not invisible: while this constant says false, the
+    // workflow must carry no invocation, and the docs/spec arms below
+    // must carry the uncovered state. The change that lands the
+    // invocation flips all four in one change.
+    expect(cncfInstallGenWired).toBe(CNCF_INSTALL_GEN_REFRESH_INVOKE)
+  })
+
+  it('while the third workflow is unwired, it still runs the index rebuild the invocation would follow (the site the fix lands at cannot rot)', () => {
+    // The site a workflows-capable lane inserts the refresh at is the
+    // Create PR step whose staging names fixes/index.json; a renamed
+    // or restaged step means the folded finding's replacement text is
+    // describing a step this workflow no longer runs.
+    expect(cncfInstallGen).toContain('name: Generate CNCF Install Missions')
+    expect(cncfInstallGen).toContain('Review: Rebuild index')
+    expect(cncfInstallGen).toContain('Create PR')
+    expect(cncfInstallGen).toContain('git add fixes/cncf-install/ fixes/index.json')
+  })
+
+  it('while the third workflow is unwired, docs/slo.md names its uncovered state and no "every auto-ingest" claim stands', () => {
+    if (cncfInstallGenWired) return // the landed arm below owns the wired state
+    // The adoption-signals paragraph must scope the refresh claim to
+    // the workflows that carry it, and the third workflow's uncovered
+    // state must be recorded with its own paragraph so a reader
+    // auditing spec 20's coverage can tell the gap is known.
+    expect(paragraph).not.toContain('runs on every auto-ingest\nand the window')
+    expect(slo).toContain('Third index-committing workflow, not covered by the refresh')
+    expect(slo).toContain('cncf-install-gen.yml')
+  })
+
+  it('once the third workflow is wired, the docs flip with it (either half alone fails)', () => {
+    if (!cncfInstallGenWired) return // the pending arm above owns the unwired state
+    expect(slo).not.toContain(
+      'Third index-committing workflow, not covered by the refresh',
+    )
+    expect(cncfInstallGen).toContain('node scripts/slo-prose-refresh.mjs')
+    expect(cncfInstallGen).toContain(
+      'git add fixes/cncf-install/ fixes/index.json docs/slo.md',
+    )
+  })
+
+  it('the spec\'s third-workflow note exists and names the workflow in both states (the durable spec home)', () => {
+    expect(spec).toContain('Third index-committing workflow, recorded state')
+    expect(spec).toContain('cncf-install-gen.yml')
+    if (cncfInstallGenWired) {
+      // The landed voice: the note must stop asserting the workflow
+      // carries no invocation.
+      expect(spec).not.toContain('and it carries\nno `slo-prose-refresh` invocation')
+    } else {
+      expect(spec).toContain('no `slo-prose-refresh` invocation')
+    }
   })
 })

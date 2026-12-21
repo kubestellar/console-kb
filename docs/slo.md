@@ -74,9 +74,35 @@ invocation in `platform-install-gen.yml`'s `Rebuild index` step with
 `docs/slo.md` in its `Create PR` staging) is Prevention spec 20 in the
 scheduled-workflow-failure runbook, applied 2026-12-20 by a
 workflows-capable lane, so the prose refresh runs on every auto-ingest
-and the window between an auto-ingest and the next hand refresh can no
-longer redden a mission-adding PR. The by-hand form still works from
-any checkout between runs (`node scripts/slo-prose-refresh.mjs`).
+those two workflows carry and the window between such an ingest and the
+next hand refresh can no longer redden a mission-adding PR. The by-hand
+form still works from any checkout between runs
+(`node scripts/slo-prose-refresh.mjs`).
+
+**Third index-committing workflow, not covered by the refresh**: a third
+workflow rebuilds and directly commits a regenerated `fixes/index.json` —
+`cncf-install-gen.yml`, whose `collect` job's "Review: Rebuild index"
+step runs `node scripts/build-index.mjs` and whose `auto-review` job's
+"Create PR" step stages `git add fixes/cncf-install/ fixes/index.json`
+— and it carries no `slo-prose-refresh` invocation (verified on current
+`master`: `grep slo-prose-refresh .github/workflows/cncf-install-gen.yml`
+returns nothing; last live full-path run 2026-10-21, run 39555180644,
+whose PR #3864 committed the regenerated index with no `docs/slo.md`;
+every scheduled run since stops at `plan` with the LLM proxy secrets
+unset). Its PRs are currently gated off, and a PR that moves the
+generated count necessarily carries new `fixes/cncf-install/**` mission
+files, so its merge push triggers `build-index.yml` (whose `paths:`
+filter matches those files) and the refresh heals `master` seconds
+later — the divergence cannot survive the merge. What is not covered
+is the PR's own tree: its Scripts Tests and Fuzzing runs pass only
+through the drift pin's warn-and-pass race escape (the
+`[generated-count race]` warning, whose "the doc refresh lands with the
+branch's next rebase" justification is false for an automation-authored
+branch no rebase ever refreshes). The wiring doc-drift suite
+(`scripts/__tests__/slo-prose-refresh-wiring-doc-drift.test.mjs`) pins
+`cncf-install-gen.yml`'s state — wired or deliberately unwired — so
+landing the invocation (or recording an acceptance) is forced to flip
+this paragraph and the suite together. Refs #4347 (folded finding).
 
 ## SLIs and SLOs
 

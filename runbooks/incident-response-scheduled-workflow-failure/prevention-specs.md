@@ -2763,3 +2763,33 @@ node scripts/slo-prose-refresh.mjs
   landing flips its `SUMMARY_STEP_INVOKE`; the `SPLIT_HALVES`
   enumeration in `scripts/__tests__/workflow-half-tracker-drift.test.mjs`
   already carried this spec's entry.
+
+**Third index-committing workflow, recorded state (from the #4347 folded
+finding, 2026-12-21)**: `cncf-install-gen.yml` is the third workflow
+that rebuilds and directly commits a regenerated `fixes/index.json` (its
+`collect` job's "Review: Rebuild index" step runs
+`node scripts/build-index.mjs`; its `auto-review` job's "Create PR" step
+stages `git add fixes/cncf-install/ fixes/index.json`), and it carries
+no `slo-prose-refresh` invocation — this spec's enumeration above
+(`build-index.yml`, `platform-install-gen.yml`) never claimed it. Its
+last full-path run was 2026-10-21 (run 39555180644, whose PR #3864
+committed a regenerated index with no `docs/slo.md`); every scheduled
+run since stops at `plan` with the LLM proxy secrets unset, and `dry_run`
+defaults to `false`, so one secret restore re-arms the path unchanged.
+The gap is not a surviving master-side divergence: a PR that moves the
+generated count necessarily carries new `fixes/cncf-install/**` mission
+files, its merge push matches `build-index.yml`'s `paths:` filter, and
+the wired refresh heals `master` in the auto-commit that follows — while
+the steady-state `generatedAt`-only PR shape (like #3864) moves no count.
+What the omission costs is the PR's own tree (green only through the
+drift pin's warn-and-pass race escape, whose rebase justification is
+false for an automation-authored branch) and the audit trail (no gate
+named the workflow either way until
+`slo-prose-refresh-wiring-doc-drift.test.mjs` was extended to pin its
+state in the same change as this note). A workflows-capable lane that
+lands the invocation in the `Create PR` step — `node
+scripts/slo-prose-refresh.mjs` before the staging, with `docs/slo.md`
+added to the `git add` line — flips the wiring suite's
+`CNCF_INSTALL_GEN_REFRESH_INVOKE` constant and the `docs/slo.md`
+third-workflow paragraph together, the same one-change flip this spec's
+own landing used.
