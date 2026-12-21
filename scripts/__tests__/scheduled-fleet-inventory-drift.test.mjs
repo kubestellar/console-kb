@@ -93,10 +93,88 @@ describe('scheduled-workflow fleet inventory drift guards', () => {
   const slo = readFileSync(SLO, 'utf-8')
   const fleet = scheduledFleet()
   const watched = alertWatchList()
+  const scopePart = readFileSync(join(RUNBOOK_DIR, 'scope-and-incident-classes.md'), 'utf8')
+  const scopeTableRows = [...scopePart.matchAll(/^\|\s*`([^`]+)`\s*\(/gm)].map((m) => m[1])
+  const nonTableWatched = watched.filter((n) => !scopeTableRows.includes(n))
+
+  /**
+   * The scope part's coverage paragraph, bounded from its "**Fixed**:"
+   * lead to the "A red run is therefore" sentence that follows the
+   * enumeration. The #4379 arms below pin THIS region, not the whole
+   * file: the five runbook parts name every watched workflow
+   * somewhere (the burst and push-triggered classes document the
+   * non-scheduled names), so a whole-file containment check cannot
+   * see the paragraph drift at all - which is exactly how the
+   * enumeration went stale. Throws when either anchor moves, the
+   * same convention alertWatchList() carries.
+   */
+  function coverageParagraph() {
+    const start = scopePart.indexOf('**Fixed**: every workflow in the table above')
+    const end = scopePart.indexOf('A red run is therefore')
+    if (start === -1 || end === -1 || end <= start) {
+      throw new Error(
+        'the coverage paragraph in scope-and-incident-classes.md was not found (its "**Fixed**:" lead or "A red run is therefore" tail moved); update coverageParagraph() when the paragraph is reworded',
+      )
+    }
+    return scopePart.slice(start, end)
+  }
 
   it('the alert watch list parses (regex anchors on the workflows block)', () => {
     expect(watched).not.toBeNull()
     expect(watched.length).toBeGreaterThan(0)
+  })
+
+  it('the Scope table parses into workflow-name rows (the coverage-paragraph pins have a subject)', () => {
+    // The two arms below derive the watch list's non-table entries by
+    // subtracting the Scope table's rows; a reformat of the table that
+    // breaks the row pattern (or a table emptied of rows) must fail
+    // here loudly rather than let those arms pass vacuously on a
+    // non-table set that is really the whole list (every name reads as
+    // "non-table" when no rows parse, so the enumeration pin would
+    // demand all 18 names in one paragraph - not what it is for).
+    expect(scopeTableRows.length, 'the Scope table in scope-and-incident-classes.md has no workflow rows; update scopeTableRows() when the table moves or changes shape').toBeGreaterThan(0)
+  })
+
+  it('the coverage paragraph enumerates every watch-list entry the Scope table does not carry (issue #4379)', () => {
+    // The "Fixed" paragraph in scope-and-incident-classes.md is the
+    // one-sentence coverage claim an on-call responder reads to learn
+    // which workflows page a maintainer. #4379 found it enumerating a
+    // 14-name list while the live watch list held 18: the scheduled
+    // direction is pinned by the arms above, but the NON-scheduled
+    // watch-list entries (Scripts Tests on the spec-2 push arm, the
+    // four pull_request_target names on the startup_failure-only arm)
+    // had no pin in either direction, so the paragraph drifted on
+    // landing day (79d99a91 added the four names hours before the
+    // sentence was written) and again when #4031 added Scripts Tests.
+    // Derive the required set at test time - never a pasted list - so
+    // a future watch-list addition that skips the paragraph fails CI
+    // the same way a scheduled addition already does.
+    const paragraph = coverageParagraph()
+    for (const name of nonTableWatched) {
+      expect(
+        paragraph.includes(`\`${name}\``),
+        `the coverage paragraph in scope-and-incident-classes.md does not name \`${name}\`, a watch-list entry with no Scope-table row - a responder reading the paragraph concludes the alert does not watch this workflow; add it to the enumeration in the same PR that adds it to on.workflow_run.workflows (issue #4379)`,
+      ).toBe(true)
+    }
+  })
+
+  it('the coverage paragraph does not count Scope-table rows as watch-list extensions (issue #4379)', () => {
+    // The inverse direction: the pre-#4379 paragraph credited
+    // "Mission Freshness Audit, Startup Failure Patrol and Alert
+    // Workflow Canary" as names the list carries "plus" the table -
+    // but those three are already Scope-table rows, so the sentence
+    // double-counted its own table while omitting the five names that
+    // actually extend it. The paragraph's enumeration must credit
+    // only the derived non-table set; a table row's own watch-list
+    // provenance belongs to its table row, not to the "plus" clause.
+    const paragraph = coverageParagraph()
+    for (const name of scopeTableRows) {
+      if (!watched.includes(name)) continue // a table row not on the list is the scope-table suite's pin, not this one's
+      expect(
+        !paragraph.includes(`\`${name}\``),
+        `the coverage paragraph re-credits \`${name}\`, which is already a Scope-table row (the paragraph says the list contains the table PLUS other names; re-crediting a table row double-counts it and hides the names that actually extend the table - issue #4379)`,
+      ).toBe(true)
+    }
   })
 
   it('every scheduled workflow in .github/workflows/ is on the alert watch list', () => {

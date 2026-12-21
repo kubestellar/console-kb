@@ -44,10 +44,17 @@ listens for `workflow_run` completion on every workflow name in this table
 and files (or comments on) a `kind/bug` + `lifecycle/frozen` tracking issue
 whenever `conclusion == 'failure'` — confirmed on current `master`: its
 `on.workflow_run.workflows` list contains every workflow name in this
-table plus `Mission Freshness Audit` (added by
-[#4021](https://github.com/kubestellar/console-kb/pull/4021)),
-`Startup Failure Patrol` and `Alert Workflow Canary` (added with the
-workflows themselves, 2026-12-07).
+table plus five entries no table row carries, each reached through one
+specific arm: `Scripts Tests` (added by
+[#4031](https://github.com/kubestellar/console-kb/pull/4031), spec 2 -
+covered on master push failures, the push-triggered incident class
+below), and `PR Verifier`, `Greetings`, `AI Fix with Copilot` and
+`Copilot PR Automation` (added by
+[#3972](https://github.com/kubestellar/console-kb/pull/3972) - covered
+for `startup_failure` conclusions only; see the burst incident class
+below). The enumeration is pinned to the live list in both directions
+by `scripts/__tests__/scheduled-fleet-inventory-drift.test.mjs` (issue
+[#4379](https://github.com/kubestellar/console-kb/issues/4379)).
 A red run is therefore no longer visible only via the Actions tab; it
 produces a tracked GitHub issue within minutes - with one known
 exception, on the patrol's own detection path: **the alert cannot tell
