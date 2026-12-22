@@ -347,6 +347,16 @@ jobs:
           PATROL_RUN_COUNT: ${{ steps.patrol-liveness.outputs.run_count || 'unknown' }}
           SCHEDULED_STALENESS: ${{ steps.scheduled-staleness.outcome || 'unknown' }}
           LATE_COUNT: ${{ steps.scheduled-staleness.outputs.late_count || 'unknown' }}
+          # The fourth window's own outcome leg (issue #4386): the
+          # alert-health step above is a writer in the CANARY_ACTION
+          # chain, but its outcome never reached this record while
+          # this binding was missing, so every run read
+          # alert_health:"unknown" and the first real health
+          # detection's record was refused by the coherence guard's
+          # fourth conditioning (the #4383 refusal class on the
+          # unbound leg). The absent-measurement default matches the
+          # other three window-outcome bindings.
+          ALERT_HEALTH: ${{ steps.alert-health.outcome || 'unknown' }}
           CANARY_ACTION: ${{ steps.scheduled-staleness.outputs.canary_action || steps.patrol-liveness.outputs.canary_action || steps.alert-health.outputs.canary_action || steps.alert-liveness.outputs.canary_action || 'unknown' }}
         run: node scripts/workflow-failure-notify.mjs canary-summary
 

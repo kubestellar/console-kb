@@ -763,14 +763,14 @@ two later windows and its coherent pair is the both-skipped tuple
 no other writer can produce - carried by the record's optional
 `alert_health` leg, whose workflow-half binding - the one line
 `ALERT_HEALTH: ${{ steps.alert-health.outcome || 'unknown' }}` in
-the record step's env map - is **not yet landed** (issue #4386, the
-script half landed alone): while it is missing, every canary record
-reads `alert_health: "unknown"` on the one grep-able line and the
-first real health detection's own record is refused with exit 1
-and no emission, this exact tuple on the unbound leg - the one-line
-replacement is held with the runbook's spec 16 step-update, pinned
-in both directions by
-`scripts/__tests__/alert-health-leg-wiring-doc-drift.test.mjs`),
+the record step's env map - **landed with issue #4386's workflow
+half** (the script half had landed alone, so until the binding
+every canary record read `alert_health: "unknown"` and the first
+real health detection's own record was refused with exit 1 and no
+emission, the exact tuple on the unbound leg - the drift suite
+`scripts/__tests__/alert-health-leg-wiring-doc-drift.test.mjs`
+pinned both directions until the binding flipped its
+`LEG_BINDING_LANDED` constant in the same change)),
 and any measured action on a
 `query_error` status
 (the dead alert query skips the patrol-liveness step, so nothing
