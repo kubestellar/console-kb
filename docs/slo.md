@@ -755,7 +755,23 @@ scheduled-set window's alarms are the two reachable writers of a
 filing on a pass-status run; the third leg was conditioned into the
 pair check in the same landing's follow-up, because the first shape
 - patrol-only conditioning - would have refused the first real
-staleness detection's own record), and any measured action on a
+staleness detection's own record), a filing action on a `pass`
+status with both liveness legs `skipped` unless `alert_health` is
+`failure` (the fourth conditioning, #4383: the health step's alarm
+runs SECOND of the four writers, so its detected exit 1 skips the
+two later windows and its coherent pair is the both-skipped tuple
+no other writer can produce - carried by the record's optional
+`alert_health` leg, whose workflow-half binding - the one line
+`ALERT_HEALTH: ${{ steps.alert-health.outcome || 'unknown' }}` in
+the record step's env map - is **not yet landed** (issue #4386, the
+script half landed alone): while it is missing, every canary record
+reads `alert_health: "unknown"` on the one grep-able line and the
+first real health detection's own record is refused with exit 1
+and no emission, this exact tuple on the unbound leg - the one-line
+replacement is held with the runbook's spec 16 step-update, pinned
+in both directions by
+`scripts/__tests__/alert-health-leg-wiring-doc-drift.test.mjs`),
+and any measured action on a
 `query_error` status
 (the dead alert query skips the patrol-liveness step, so nothing
 could have filed). The `none` word is in the vocabulary and now has
