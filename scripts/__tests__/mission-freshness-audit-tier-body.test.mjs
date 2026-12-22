@@ -188,6 +188,38 @@ describe('renderTierBody', () => {
     expect(body).not.toMatch(/\| ch`art\|/)
   })
 
+  it('qualifies mission rows with their directory in a multi-directory report (issue #4388)', () => {
+    // The two install directories share file names (README.md and
+    // install-openeverest.json today), so a merged report's rows must
+    // carry the directory or the tracker's remediation work list names
+    // the wrong mission.
+    const report = {
+      generatedAt: '2026-12-22T07:30:00.000Z',
+      ghAuth: 'token',
+      fixesDirs: ['fixes/cncf-install', 'fixes/platform-install'],
+      counts: { broken: 2, current: 0 },
+      results: [
+        { dir: 'fixes/platform-install', file: 'platform-velero.json', tier: 'broken', chart: 'velero', pinned: '1.0.0', latest: '2.0.0' },
+        { file: 'install-akri.json', tier: 'broken', chart: 'akri', pinned: '0.12.55', latest: '0.14.0' },
+      ],
+    }
+    const body = renderTierBody({ report, repository: 'kubestellar/console-kb', now: NOW })
+    expect(body).toContain('| `fixes/platform-install/platform-velero.json` | velero | `1.0.0` | `2.0.0` |')
+    // A row with no dir (a pre-#4388 report) renders the bare file name.
+    expect(body).toContain('| `install-akri.json` | akri | `0.12.55` | `0.14.0` |')
+    // The audited-directories line names the scope the report carried.
+    expect(body).toContain('Audited directories: `fixes/cncf-install`, `fixes/platform-install`')
+  })
+
+  it('keeps the single-directory scope line for a report that names no directory set', () => {
+    // Backwards compatibility: the pre-#4388 report shape (no
+    // fixesDirs) still renders the cncf-install scope it was produced
+    // with, so an old artifact rendered after the change reads the
+    // same as it did before.
+    const body = render()
+    expect(body).toContain('Audited directories: `fixes/cncf-install`')
+  })
+
   it('renders an unknown tier name the fixed ordering does not know, instead of dropping it', () => {
     const report = {
       generatedAt: '2026-12-07T07:30:00.000Z',

@@ -74,11 +74,12 @@ describe('mission-freshness-audit.mjs runCli (in-process)', () => {
         fetchImpl,
       })
       expect(code).toBe(0)
-      // One summary event, carrying the fixesDir and tier counts.
+      // One summary event, carrying the fixesDirs (comma-joined, the
+      // #4388 multi-directory scope) and tier counts.
       expect(summaries).toHaveLength(1)
       expect(summaries[0].event).toBe('mission-freshness-audit-summary')
       expect(summaries[0].payload).toMatchObject({
-        fixesDir: dir,
+        fixesDirs: dir,
         total: 3,
         current: 1,
         'stale-chart': 1,
@@ -176,7 +177,7 @@ describe('mission-freshness-audit.mjs runCli (in-process)', () => {
     expect(summaries[0].payload.total).toBe(0)
   })
 
-  it('defaults --fixes-dir to fixes/cncf-install when the flag is absent', async () => {
+  it('defaults --fixes-dir to both install directories when the flag is absent (issue #4388)', async () => {
     const { logger, summaries } = makeLogger()
     const writer = makeWriter()
     // A nonexistent default dir must not throw: auditCatalog treats a
@@ -189,7 +190,11 @@ describe('mission-freshness-audit.mjs runCli (in-process)', () => {
     })
     expect(code).toBe(0)
     expect(summaries).toHaveLength(1)
-    expect(summaries[0].payload.fixesDir).toBe('fixes/cncf-install')
+    // The default set is the catalog's two install-mission directories:
+    // before #4388 the default (and the workflow's hardcoded
+    // invocation) covered only cncf-install, leaving platform-install's
+    // 65 missions with zero freshness coverage.
+    expect(summaries[0].payload.fixesDirs).toBe('fixes/cncf-install,fixes/platform-install')
     expect(summaries[0].payload.total).toBe(0)
   })
 
@@ -204,6 +209,74 @@ describe('mission-freshness-audit.mjs runCli (in-process)', () => {
     expect(summaries[0].payload).toMatchObject({ total: 0 })
     expect(warns).toHaveLength(0)
     expect(infos.filter(l => l.message === 'stale pin')).toHaveLength(0)
+  })
+
+  it('audits a comma-separated --fixes-dir list and merges the results (issue #4388)', async () => {
+    const dirA = mkdtempSync(join(tmpdir(), 'freshness-runcli-multi-'))
+    const dirB = mkdtempSync(join(tmpdir(), 'freshness-runcli-multi-'))
+    try {
+      // Same file name in both directories - the collision shape the
+      // real catalog carries (README.md and install-openeverest.json
+      // exist in both fixes/cncf-install and fixes/platform-install) -
+      // so the merged report's rows must stay distinct and the mission
+      // cell must carry the directory.
+      writeCatalog(dirA)
+      writeFileSync(join(dirB, 'install-demo-broken.json'), JSON.stringify((() => {
+        const mission = (repoUrl, version) => ({
+          mission: { steps: [
+            { description: '```bash\nhelm repo add demo ' + repoUrl + '\n```' },
+            { description: '```bash\nhelm install d demo/demo --version ' + version + '\n```' },
+          ] },
+        })
+        return mission('https://charts.example.com', '8.8.8')
+      })()))
+      const { logger, summaries } = makeLogger()
+      const writer = makeWriter()
+      const code = await runCli({
+        argv: ['--fixes-dir', `${dirA},${dirB}`, '--report-out', join(dirA, 'freshness.json')],
+        logger,
+        writeFile: writer.fn,
+        fetchImpl,
+      })
+      expect(code).toBe(0)
+      // The summary names both directories, comma-joined.
+      expect(summaries[0].payload.fixesDirs).toBe(`${dirA},${dirB}`)
+      // Counts are summed across the two directories (dirA carries
+      // current+stale+broken; dirB adds a second broken).
+      expect(summaries[0].payload).toMatchObject({
+        total: 4,
+        current: 1,
+        'stale-chart': 1,
+        broken: 2,
+      })
+      const report = JSON.parse(writer.writes[0].data)
+      // Every row carries the directory it came from.
+      expect(report.results.every(r => r.dir === dirA || r.dir === dirB)).toBe(true)
+      expect(report.fixesDirs).toEqual([dirA, dirB])
+    } finally {
+      rmSync(dirA, { recursive: true, force: true })
+      rmSync(dirB, { recursive: true, force: true })
+    }
+  })
+
+  it('deduplicates repeated --fixes-dir values and keeps first-seen order', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'freshness-runcli-dedupe-'))
+    try {
+      writeCatalog(dir)
+      const { logger, summaries } = makeLogger()
+      const code = await runCli({
+        argv: ['--fixes-dir', dir, '--fixes-dir', `${dir},${dir}`],
+        logger,
+        fetchImpl,
+      })
+      expect(code).toBe(0)
+      // The same directory named three ways audits once: total is the
+      // one catalog's 3 missions, not 9.
+      expect(summaries[0].payload.fixesDirs).toBe(dir)
+      expect(summaries[0].payload.total).toBe(3)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   it('stale-app tiers log info like stale-chart tiers (non-Helm branch of the log loop)', async () => {

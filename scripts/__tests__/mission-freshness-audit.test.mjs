@@ -11,7 +11,9 @@ import {
   latestStable,
   chartVersionsFromIndexBody,
   auditCatalog,
+  auditCatalogs,
   isSafeChartIndexUrl,
+  DEFAULT_FIXES_DIRS,
 } from '../mission-freshness-audit.mjs'
 
 describe('parseVersion', () => {
@@ -382,6 +384,61 @@ describe('auditCatalog', () => {
 })
 
 
+
+describe('auditCatalogs multi-directory merge (issue #4388)', () => {
+  const tmpA = mkdtempSync(join(tmpdir(), 'freshness-audit-multi-a-'))
+  const tmpB = mkdtempSync(join(tmpdir(), 'freshness-audit-multi-b-'))
+  afterAll(() => {
+    rmSync(tmpA, { recursive: true, force: true })
+    rmSync(tmpB, { recursive: true, force: true })
+  })
+
+  const chartIndexBody = ['apiVersion: v1', 'entries:', '  demo:', '  - version: 2.0.0', '  - version: 1.0.0', ''].join('\n')
+  const helmMission = (version) => ({
+    mission: { steps: [
+      { description: '```bash\nhelm repo add demo https://charts.example.com\n```' },
+      { description: '```bash\nhelm install d demo/demo --version ' + version + '\n```' },
+    ] },
+  })
+  const fetchImpl = async (url) => url === 'https://charts.example.com/index.yaml'
+    ? { ok: true, text: async () => chartIndexBody }
+    : { ok: false }
+
+  it('merges two directories into one report with summed counts and dir-stamped rows', async () => {
+    // The collision shape the real catalog carries: the same file name
+    // (README.md, install-openeverest.json) exists in both install
+    // directories, so the merged report's rows must stay distinct and
+    // each row must name its directory.
+    writeFileSync(join(tmpA, 'install-demo.json'), JSON.stringify(helmMission('2.0.0')))
+    writeFileSync(join(tmpB, 'install-demo.json'), JSON.stringify(helmMission('9.9.9')))
+    const report = await auditCatalogs([tmpA, tmpB], { fetchImpl })
+    expect(report.fixesDirs).toEqual([tmpA, tmpB])
+    expect(report.counts).toEqual({ current: 1, broken: 1 })
+    expect(report.results).toHaveLength(2)
+    const byDir = Object.fromEntries(report.results.map((r) => [r.dir, r]))
+    expect(byDir[tmpA].tier).toBe('current')
+    expect(byDir[tmpB].tier).toBe('broken')
+    // Both rows share the file name; only the dir disambiguates them.
+    expect(new Set(report.results.map((r) => r.file)).size).toBe(1)
+  })
+
+  it('carries the first directory run as the report scope record', async () => {
+    const now = () => new Date('2026-12-22T07:30:00Z')
+    writeFileSync(join(tmpA, 'install-demo.json'), JSON.stringify(helmMission('2.0.0')))
+    const report = await auditCatalogs([tmpA], { fetchImpl, now, env: {} })
+    expect(report.generatedAt).toBe('2026-12-22T07:30:00.000Z')
+    expect(report.ghAuth).toBe('anonymous')
+  })
+
+  it('exposes both install directories as the default audit set', () => {
+    // The pushable half of #4388's scope widening: the script's
+    // default set must cover both install-mission directories even
+    // while a caller names only one, so the intended scope travels
+    // with the script (the same shape the slo-prose-refresh wiring
+    // drift suite pins for its invocation).
+    expect(DEFAULT_FIXES_DIRS).toEqual(['fixes/cncf-install', 'fixes/platform-install'])
+  })
+})
 
 describe('auditCatalog remaining tier branches (issue #4025)', () => {
   const tmp = mkdtempSync(join(tmpdir(), 'freshness-audit-branches-'))

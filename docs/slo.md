@@ -1182,6 +1182,22 @@ misclassification PR
 [#4020](https://github.com/kubestellar/console-kb/pull/4020) closed in
 the script), uploads the JSON report as an artifact, and posts the
 `mission-freshness-audit-summary` tier counts to the step summary.
+The audit's directory scope covers the whole install catalog since
+issue [#4388](https://github.com/kubestellar/console-kb/issues/4388)
+(2026-12-22): before it, the workflow step hardcoded `--fixes-dir
+fixes/cncf-install` and the script's default matched, so the second
+install-mission directory, `fixes/platform-install` (65 missions), sat
+outside every freshness detector - six of its missions were broken
+(pinned chart versions no longer present in their indexes) and five
+more stale, all invisible until someone noticed the drift by hand. The
+widening landed as both halves in one change: the script accepts
+`--fixes-dir` repeated and/or comma-separated with both directories as
+its default, and the workflow's audit step names both; every tier row
+in the report and the tracker body carries the directory it came from
+(the two directories share file names today - `README.md` and
+`install-openeverest.json` - so a bare file name does not identify a
+mission), pinned by
+`scripts/__tests__/mission-freshness-audit-scope-drift.test.mjs`.
 
 The audit's finding-delivery half is wired. Issue
 [#3975](https://github.com/kubestellar/console-kb/issues/3975)'s
