@@ -337,7 +337,12 @@ jobs:
           CHECKED=0
           # shellcheck disable=SC2044 # filenames are repo slugs without whitespace
           for f in $(find fixes/cncf-install -name '*.json' ! -name '.gitkeep' ! -name '*.draft.json'); do
-            REPO_URL=$(node -e "const d=JSON.parse(require('fs').readFileSync('$f','utf-8')); console.log(d.metadata?.sourceUrls?.repo || '')")
+            # SSRF guard (issue #4402): REPO_URL is mission-controlled JSON;
+            # extract-source-repo-url.mjs prints it only when it passes
+            # assertSafeFetchUrlLiteral (no loopback/private/link-local/
+            # metadata literals, http(s) only, no leading '-'), else empty,
+            # which the -n guard below turns into a skipped check.
+            REPO_URL=$(FILE="$f" node scripts/install-gen/extract-source-repo-url.mjs)
             if [ -n "$REPO_URL" ]; then
               CHECKED=$((CHECKED + 1))
               STATUS=$(curl -sL -o /dev/null -w '%{http_code}' --max-time 10 "$REPO_URL" 2>/dev/null || echo "000")
