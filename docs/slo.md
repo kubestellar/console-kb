@@ -293,9 +293,11 @@ a special case keyed on
 workflow name rather than `event == 'schedule'`, any failure (regardless of
 triggering event) of `build-index.yml` ("Build Mission Index"), since that
 workflow runs `on: push`/`workflow_dispatch` rather than a schedule.
-`platform-install-gen.yml`, which writes directly to
-`fixes/platform-install/**` and `fixes/index.json` at the highest cadence
-of any workflow in this repo, is included.
+`platform-install-gen.yml`, which generates
+`fixes/platform-install/**` and `fixes/index.json` changes at the highest
+cadence of any workflow in this repo (landing them through a PR, not a
+direct `master` write - #4398 corrected this paragraph's former
+"writes directly to" claim, wrong since #3180), is included.
 
 One workflow remains genuinely uncovered: `mission-safety-scan.yml`, which
 runs `on: pull_request` only — neither a schedule nor a push to `master`,
