@@ -53,9 +53,10 @@
  *   `LATE_COUNT_BINDING` shape the spec-12 suite holds).
  *
  * Pure filesystem reads plus one in-process `main()` call: no
- * network, no GitHub API calls, no workflow changes (this lane's
- * token cannot push workflow files, which is why the not-yet wording
- * exists at all).
+ * network, no GitHub API calls, no workflow changes (the suite's
+ * filing lane could not push workflow files, which is why the
+ * not-yet wording existed until a workflows-capable lane applied
+ * spec 16's step-update and flipped this suite's constant).
  */
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
@@ -85,9 +86,11 @@ export const ALERT_HEALTH_BINDING =
  * binds ALERT_HEALTH (the recorded-broken-state convention,
  * #25697's shape). The same PR that lands the binding flips this
  * constant to `true` AND drops the not-yet wording; either half
- * landing alone fails this suite.
+ * landing alone fails this suite. Flipped to `true` by the PR that
+ * bound the leg in `alert-canary.yml`'s record step env map (issue
+ * #4386's workflow half, applied per spec 16's step-update).
  */
-export const LEG_BINDING_LANDED = false
+export const LEG_BINDING_LANDED = true
 
 /** True when the live canary workflow binds the leg. Derived, never
  * pasted, so a workflows-lane PR flips every arm the day it lands

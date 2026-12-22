@@ -2251,35 +2251,38 @@ REPOSITORY=kubestellar/console-kb node scripts/workflow-failure-notify.mjs alert
 
 #### The `alert_health` leg's step-update (the record step's fourth-window binding, from #4386)
 
-Not yet landed. The leg's script half is on `master` (PR #4384, issue
-#4383): `canary-summary` reads optional `ALERT_HEALTH` env with the
-absent-measurement default and the fail-fast vocabulary guard,
-`canaryActionCoheres`'s fourth conditioning keys on it, and
-`buildCanarySummaryRecord` emits the `alert_health` key
-(`CANARY_SUMMARY_ROWS` renders it). But the `Write canary outcome
-record` step's env map - the five-halves landing's own step-update
-from spec 12 - predates the leg by one landing and carries no
-`ALERT_HEALTH` binding, so two live defects ride every canary run:
+**Landed** (the workflow half applied from this spec's step-update
+by a workflows-capable lane, issue #4386). The leg's script half
+landed first (PR #4384, issue #4383): `canary-summary` reads
+optional `ALERT_HEALTH` env with the absent-measurement default and
+the fail-fast vocabulary guard, `canaryActionCoheres`'s fourth
+conditioning keys on it, and `buildCanarySummaryRecord` emits the
+`alert_health` key (`CANARY_SUMMARY_ROWS` renders it). The `Write
+canary outcome record` step's env map - the five-halves landing's
+own step-update from spec 12 - predates the leg by one landing and
+carried no `ALERT_HEALTH` binding, so between the two halves two
+defects rode every canary run:
 
-1. every record reads `alert_health: "unknown"` forever (the health
-   window's verdict is dead data on the wired fleet - the step runs,
-   its writer term sits in the `CANARY_ACTION` chain, its outcome
-   simply never reaches the record); and
-2. the first real health detection's own record is refused with
+1. every record read `alert_health: "unknown"` forever (the health
+   window's verdict was dead data on the wired fleet - the step ran,
+   its writer term sat in the `CANARY_ACTION` chain, its outcome
+   simply never reached the record); and
+2. the first real health detection's own record was refused with
    exit 1 and NO emission: this step's detected `exit 1` skips the
    patrol-liveness and scheduled-staleness steps, so the wired tuple
    is `CANARY_STATUS=pass`, both liveness legs `skipped`,
    `CANARY_ACTION` this step's filing, and the leg unbound - the
-   exact tuple the fourth conditioning exists to accept and cannot,
-   because it reads a leg nothing binds (the #4263 refusal class,
-   one window over; verified by hand on pristine master: the tuple
-   exits 1 with the crossed-binding diagnostic and nothing emitted).
+   exact tuple the fourth conditioning exists to accept and could
+   not, because it read a leg nothing bound (the #4263 refusal
+   class, one window over; verified by hand on pristine master: the
+   tuple exited 1 with the crossed-binding diagnostic and nothing
+   emitted).
 
-The one-line replacement, to be applied to the `Write canary outcome
-record` step's env map in `.github/workflows/alert-canary.yml`
-(after the `SCHEDULED_STALENESS` line, beside the other three
-window-outcome bindings; the step keeps its name, its `if: always()`
-and its run line - only the one binding is new):
+The applied binding, in the `Write canary outcome record` step's
+env map in `.github/workflows/alert-canary.yml` (after the
+`SCHEDULED_STALENESS`/`LATE_COUNT` lines, beside the other three
+window-outcome bindings; the step keeps its name, its `if:
+always()` and its run line - only the one binding was new):
 
 ```yaml
           ALERT_HEALTH: ${{ steps.alert-health.outcome || 'unknown' }}
@@ -2287,11 +2290,11 @@ and its run line - only the one binding is new):
 
 Held in both directions by
 `scripts/__tests__/alert-health-leg-wiring-doc-drift.test.mjs` (the
-spec-12 step-update suite's shape): while no workflow binds the leg
-the spec carries the exact binding text and the not-yet wording
-above, and the moment a workflows-capable lane applies it, the
-recorded-broken-state constant `LEG_BINDING_LANDED` flips to `true`
-and this `Not yet landed` banner drops in the same change.
+spec-12 step-update suite's shape): while no workflow bound the leg
+the spec carried the exact binding text and the not-yet wording,
+and the landing PR flipped the recorded-broken-state constant
+`LEG_BINDING_LANDED` to `true` and dropped this banner in the same
+change, exactly as it did.
 
 ### Spec 17: `codeql.yml` / `scorecard.yml` / `stale.yml` scan-summary steps (the last Scope-table workflows with no structured record)
 
