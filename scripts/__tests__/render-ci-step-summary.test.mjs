@@ -215,13 +215,14 @@ describe('render-ci-step-summary.mjs renderSummary', () => {
   })
 
   it('renders a passing mission-freshness-audit-summary as a markdown table', () => {
-    // Shape mission-freshness-audit.mjs's summary() call emits (#3977),
-    // including the ghAuth auth-mode marker.
+    // Shape mission-freshness-audit.mjs's summary() call emits (#3977,
+    // widened to the multi-directory scope by #4388), including the
+    // ghAuth auth-mode marker.
     const input = [
-      'auditing fixes/cncf-install ...',
+      'auditing fixes/cncf-install,fixes/platform-install ...',
       JSON.stringify({
         event: 'mission-freshness-audit-summary',
-        fixesDir: 'fixes/cncf-install',
+        fixesDirs: 'fixes/cncf-install,fixes/platform-install',
         ghAuth: 'token',
         total: 120,
         current: 100,
@@ -235,13 +236,32 @@ describe('render-ci-step-summary.mjs renderSummary', () => {
 
     const out = renderSummary(input)
 
-    expect(out).toContain('| Fixes dir | fixes/cncf-install |')
+    expect(out).toContain('| Fixes dirs | fixes/cncf-install,fixes/platform-install |')
     expect(out).toContain('| GitHub auth | token |')
     expect(out).toContain('| Missions audited | 120 |')
     expect(out).toContain('| Current | 100 |')
     expect(out).toContain('| Stale chart pins | 15 |')
     expect(out).toContain('| Broken pins | 0 |')
     expect(out).toContain('| Result | ✅ pass |')
+  })
+
+  it('renders the legacy single-directory fixesDir row for a pre-#4388 summary line', () => {
+    // An old artifact's summary line carries fixesDir (singular); the
+    // renderer keeps the legacy row so re-rendering an old log does
+    // not lose the scope record. The legacy field must not collide
+    // with the new fixesDirs row when both are present.
+    const input = JSON.stringify({
+      event: 'mission-freshness-audit-summary',
+      fixesDir: 'fixes/cncf-install',
+      ghAuth: 'token',
+      total: 1,
+      current: 1,
+    })
+
+    const out = renderSummary(input)
+
+    expect(out).toContain('| Fixes dir (legacy) | fixes/cncf-install |')
+    expect(out).toContain('| Missions audited | 1 |')
   })
 
   it('renders a mission-freshness-audit-summary with broken pins as a fail', () => {

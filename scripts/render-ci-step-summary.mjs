@@ -183,7 +183,12 @@ export const KNOWN_EVENTS = {
   },
   'mission-freshness-audit-summary': {
     fields: [
-      ['fixesDir', 'Fixes dir'],
+      // fixesDirs (comma-joined) since #4388 widened the audit to both
+      // install-mission directories; a summary line from a pre-#4388
+      // script carries no fixesDirs and the row renders empty, which
+      // the fixesDir legacy read below keeps filled for old artifacts.
+      ['fixesDirs', 'Fixes dirs'],
+      ['fixesDir', 'Fixes dir (legacy)'],
       ['ghAuth', 'GitHub auth'],
       ['total', 'Missions audited'],
       ['current', 'Current'],

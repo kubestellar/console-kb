@@ -1,11 +1,14 @@
 # Runs the catalog freshness audit (scripts/mission-freshness-audit.mjs,
 # landed with issue #3975's step 2) on a weekly schedule, implementing the
 # issue's step 3: "a weekly workflow running the audit and filing one issue
-# per tier when the counts grow". The script compares every
-# fixes/cncf-install mission's pinned install version against the Helm
-# chart index it names (or, for non-Helm missions, the GitHub repo's
-# releases/latest) and reports per-tier counts; it always exits 0 — it
-# reports, it does not gate (see the script header).
+# per tier when the counts grow". The script compares every install
+# mission's pinned install version — both fixes/cncf-install and
+# fixes/platform-install, the catalog's two install-mission directories
+# (issue #4388: the second directory sat outside the audit's scope, so its
+# six broken pins were invisible to every freshness detector) — against
+# the Helm chart index it names (or, for non-Helm missions, the GitHub
+# repo's releases/latest) and reports per-tier counts; it always exits 0 —
+# it reports, it does not gate (see the script header).
 #
 # GITHUB_TOKEN is exported to the audit so its GitHub releases/latest
 # fallback runs authenticated: anonymous api.github.com allows 60
@@ -58,7 +61,7 @@ jobs:
         run: |
           set -o pipefail
           node scripts/mission-freshness-audit.mjs \
-            --fixes-dir fixes/cncf-install \
+            --fixes-dir fixes/cncf-install,fixes/platform-install \
             --report-out /tmp/freshness.json | tee mission-freshness-audit-output.log
       - name: Upload audit report
         if: always()

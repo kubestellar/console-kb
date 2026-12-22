@@ -2,8 +2,12 @@
 /**
  * mission-freshness-audit.mjs
  *
- * Catalog freshness audit: compares every `fixes/cncf-install/*.json`
- * mission's pinned install version against the artifact it actually
+ * Catalog freshness audit: compares every install mission's
+ * (`fixes/cncf-install/*.json` and `fixes/platform-install/*.json`,
+ * the catalog's two install-mission directories - issue #4388
+ * widened the scope from cncf-install alone, which left the 65
+ * platform-install missions with zero freshness coverage) pinned
+ * install version against the artifact it actually
  * names — the Helm chart repository the mission's own `helm repo add`
  * step adds (fetched `<repo>/index.yaml`), falling back to the GitHub
  * repo recorded in `metadata.sourceUrls.repo` (`releases/latest`) for
@@ -18,6 +22,13 @@
  *   `extractHelmPin()` functions are pure and unit-tested against
  *   fixture indexes, following the split `mission-safety-scan.mjs`
  *   established.
+ * - Multiple directories: `--fixes-dir` may be repeated and/or carry a
+ *   comma-separated list (`--fixes-dir fixes/cncf-install,fixes/platform-install`,
+ *   the #4388 widened default). All directories' results merge into one
+ *   report, and the tier rows are qualified with the directory they came
+ *   from (`dir` on each result, mission file names still bare), because
+ *   the two install directories carry two filename collisions today
+ *   (`README.md` and `install-openeverest.json`).
  * - The GitHub `releases/latest` fallback reads GITHUB_TOKEN from the
  *   environment when present (60/hour anonymous vs 5,000/hour
  *   authenticated; the catalog's ~100 non-Helm missions exhaust the
@@ -48,7 +59,11 @@
  * this lane's token cannot push. A lane that holds it can run:
  *
  *   - name: Mission freshness audit
- *     run: node scripts/mission-freshness-audit.mjs --fixes-dir fixes/cncf-install --report-out /tmp/freshness.json
+ *     run: node scripts/mission-freshness-audit.mjs --report-out /tmp/freshness.json
+ *
+ * (No --fixes-dir needed since #4388: the default set is both install
+ * directories. Pass --fixes-dir to narrow to one, repeatable or comma
+ * separated.)
  *
  * Exit code 0 always: the audit reports, it does not gate. Callers
  * that want a gate can diff the JSON report against a baseline.
@@ -59,6 +74,25 @@ import { createLogger } from './lib/logger.mjs'
 import { assertSafeFetchUrlLiteral } from './lib/url-fetch-guard.mjs'
 
 const log = createLogger('mission_freshness_audit')
+
+/**
+ * The catalog's install-mission directories, the default audit scope
+ * since issue #4388 widened it from `fixes/cncf-install` alone: the
+ * audit previously covered only that one directory while the second
+ * install-mission directory (`fixes/platform-install`, 65 missions)
+ * sat outside every freshness detector - no automated check compared
+ * its pinned chart versions against the indexes its own `helm repo
+ * add` steps name, so its six broken missions (pinned versions no
+ * longer present in the chart index) were invisible until someone
+ * noticed the drift by hand (#4375 was filed that way).
+ *
+ * Exported so the multi-directory coverage drift test can pin the
+ * default set (the slo-prose-refresh-wiring-doc-drift shape: while
+ * the workflow invokes only one directory, the script's default set
+ * must still include both, so the pushable half carries the intended
+ * scope).
+ */
+export const DEFAULT_FIXES_DIRS = ['fixes/cncf-install', 'fixes/platform-install']
 
 /**
  * Parse a version string into a comparable [major, minor, patch] tuple.
@@ -272,7 +306,10 @@ export function chartVersionsFromIndexBody(body, chart) {
 }
 
 /**
- * Audit every mission in a fixes directory.
+ * Audit every mission in a fixes directory. Results carry the
+ * directory they came from (`dir`) so a merged multi-directory report
+ * can disambiguate the filename collisions the two install
+ * directories share (#4388).
  * fetchImpl is injectable for tests (default: global fetch).
  * ghLatest is injectable for tests: (repo) => Promise<tag|null>.
  * env is injectable for tests (default: process.env): the auth mode it
@@ -322,13 +359,13 @@ export async function auditCatalog(
     try {
       mission = JSON.parse(readFileSync(join(fixesDir, file), 'utf8'))
     } catch {
-      results.push({ file, tier: 'unknown', reason: 'unparseable json' })
+      results.push({ dir: fixesDir, file, tier: 'unknown', reason: 'unparseable json' })
       continue
     }
     const pin = extractHelmPin(mission)
     if (pin) {
       if (!pin.repoUrl) {
-        results.push({ file, tier: 'unknown', reason: 'helm install without helm repo add url' })
+        results.push({ dir: fixesDir, file, tier: 'unknown', reason: 'helm install without helm repo add url' })
         continue
       }
       let body = indexCache.get(pin.repoUrl)
@@ -337,31 +374,31 @@ export async function auditCatalog(
         indexCache.set(pin.repoUrl, body)
       }
       if (body === null) {
-        results.push({ file, tier: 'unknown', reason: `chart index unreachable: ${pin.repoUrl}` })
+        results.push({ dir: fixesDir, file, tier: 'unknown', reason: `chart index unreachable: ${pin.repoUrl}` })
         continue
       }
       const versions = chartVersionsFromIndexBody(body, pin.chart)
       if (versions.length === 0) {
-        results.push({ file, tier: 'unknown', reason: `chart not in index: ${pin.chart}` })
+        results.push({ dir: fixesDir, file, tier: 'unknown', reason: `chart not in index: ${pin.chart}` })
         continue
       }
       const top = latestStable(versions)
       if (!pinResolves(pin.pinned, versions)) {
         results.push({
-          file, tier: 'broken', chart: pin.chart, pinned: pin.pinned, latest: top,
+          dir: fixesDir, file, tier: 'broken', chart: pin.chart, pinned: pin.pinned, latest: top,
           reason: 'pinned version not in chart index',
         })
         continue
       }
       const cmp = compareVersions(pin.pinned, top)
       if (cmp === 'stale') {
-        results.push({ file, tier: 'stale-chart', chart: pin.chart, pinned: pin.pinned, latest: top })
+        results.push({ dir: fixesDir, file, tier: 'stale-chart', chart: pin.chart, pinned: pin.pinned, latest: top })
       } else if (cmp === 'behind-prerelease') {
-        results.push({ file, tier: 'behind-prerelease', chart: pin.chart, pinned: pin.pinned, latest: top })
+        results.push({ dir: fixesDir, file, tier: 'behind-prerelease', chart: pin.chart, pinned: pin.pinned, latest: top })
       } else if (cmp === 'current') {
-        results.push({ file, tier: 'current', chart: pin.chart, pinned: pin.pinned, latest: top })
+        results.push({ dir: fixesDir, file, tier: 'current', chart: pin.chart, pinned: pin.pinned, latest: top })
       } else {
-        results.push({ file, tier: 'unknown', chart: pin.chart, pinned: pin.pinned, latest: top })
+        results.push({ dir: fixesDir, file, tier: 'unknown', chart: pin.chart, pinned: pin.pinned, latest: top })
       }
       continue
     }
@@ -370,27 +407,73 @@ export async function auditCatalog(
     const repo = mission?.metadata?.sourceUrls?.repo?.replace('https://github.com/', '').replace(/\/+$/, '')
     const pv = mission?.metadata?.projectVersion
     if (!repo || !pv) {
-      results.push({ file, tier: 'unknown', reason: 'no helm pin and no repo/projectVersion' })
+      results.push({ dir: fixesDir, file, tier: 'unknown', reason: 'no helm pin and no repo/projectVersion' })
       continue
     }
     const tag = await latest(repo)
     if (!tag) {
-      results.push({ file, tier: 'unknown', reason: `no latest release for ${repo}` })
+      results.push({ dir: fixesDir, file, tier: 'unknown', reason: `no latest release for ${repo}` })
       continue
     }
     const cmp = compareVersions(pv, tag)
     if (cmp === 'stale') {
-      results.push({ file, tier: 'stale-app', pinned: pv, latest: tag, repo })
+      results.push({ dir: fixesDir, file, tier: 'stale-app', pinned: pv, latest: tag, repo })
     } else if (cmp === 'behind-prerelease') {
-      results.push({ file, tier: 'behind-prerelease', pinned: pv, latest: tag, repo })
+      results.push({ dir: fixesDir, file, tier: 'behind-prerelease', pinned: pv, latest: tag, repo })
     } else {
-      results.push({ file, tier: cmp, pinned: pv, latest: tag, repo })
+      results.push({ dir: fixesDir, file, tier: cmp, pinned: pv, latest: tag, repo })
     }
   }
 
   const counts = {}
   for (const r of results) counts[r.tier] = (counts[r.tier] || 0) + 1
   return { generatedAt: now().toISOString(), ghAuth, counts, results }
+}
+
+/**
+ * Audit every mission in a LIST of fixes directories and merge the
+ * results into one report (issue #4388: the catalog has two
+ * install-mission directories, and the weekly audit covered only
+ * `fixes/cncf-install`, leaving `fixes/platform-install`'s 65 missions
+ * with zero freshness coverage - six of them broken, pinned to chart
+ * versions no longer present in their indexes).
+ *
+ * The merge is one report, not a list of reports, because the tracker
+ * the workflow files from it is ONE deduplicated `Catalog freshness:`
+ * issue: tier counts are summed across directories, every result row
+ * carries the `dir` it came from (the two install directories share
+ * filename collisions today - `README.md` and
+ * `install-openeverest.json` - so the file name alone does not
+ * identify a mission), and `fixesDirs` records the audited set so the
+ * summary event and the report artifact both name the scope.
+ *
+ * The `now` and `ghAuth` values come from the FIRST directory's run
+ * (one clock, one auth mode: the run is one process with one
+ * GITHUB_TOKEN, and per-directory timestamps would imply per-directory
+ * runs that never happened).
+ *
+ * Seams are the same as auditCatalog's, passed through unchanged.
+ */
+export async function auditCatalogs(
+  fixesDirs,
+  { fetchImpl = fetch, ghLatest = null, now = () => new Date(), env = process.env } = {}
+) {
+  const results = []
+  let counts = {}
+  let generatedAt = null
+  let ghAuth = null
+  for (const fixesDir of fixesDirs) {
+    const report = await auditCatalog(fixesDir, { fetchImpl, ghLatest, now, env })
+    if (generatedAt === null) {
+      generatedAt = report.generatedAt
+      ghAuth = report.ghAuth
+    }
+    results.push(...report.results)
+    for (const [tier, count] of Object.entries(report.counts)) {
+      counts[tier] = (counts[tier] || 0) + count
+    }
+  }
+  return { generatedAt, ghAuth, fixesDirs, counts, results }
 }
 
 /**
@@ -411,10 +494,15 @@ export async function auditCatalog(
  *   reader can tell which run and which auth mode produced the counts
  *   (the ghAuth marker's whole point: an anonymous, rate-limited run
  *   reads very different counts at the same catalog state);
+ * - an audited-directories line naming the report's `fixesDirs` (the
+ *   #4388 multi-directory scope; a report that predates it or names no
+ *   set renders the single cncf-install scope it was produced with);
  * - a per-tier counts table covering every tier the report names, so a
  *   tier shrinking to zero is visible, not just the tiers that grew;
  * - one detail table per action tier (broken, stale-chart, stale-app,
- *   behind-prerelease, unknown), mission-file rows with pinned/latest
+ *   behind-prerelease, unknown), mission-file rows (directory-qualified
+ *   when the report carries `dir`, the collision-disambiguation #4388
+ *   added) with pinned/latest
  *   columns; `current` gets no detail table (it is the healthy majority
  *   and its rows would bury the actionable ones);
  * - mission file names, chart names, reasons and repo slugs are escaped
@@ -443,7 +531,9 @@ export function renderTierBody({
   const lines = [
     '## Catalog freshness audit',
     '',
-    'The weekly Mission Freshness Audit compared every `fixes/cncf-install` mission’s pinned install version against the artifact it names. The action tiers below are the remediation work list.',
+    'The weekly Mission Freshness Audit compared every install mission’s pinned install version against the artifact it names. The action tiers below are the remediation work list.',
+    '',
+    `Audited directories: ${report.fixesDirs ? report.fixesDirs.map((d) => `\`${mdEscapeTierField(String(d))}\``).join(', ') : '`fixes/cncf-install`'}.`,
     '',
     '| Detail | Value |',
     '|--------|-------|',
@@ -478,7 +568,14 @@ export function renderTierBody({
     lines.push(`| ${columns.join(' | ')} |`)
     lines.push(`| ${columns.map(() => '---').join(' | ')} |`)
     for (const r of rows) {
-      const mission = `\`${mdEscapeTierField(r.file ?? '')}\``
+      // The mission cell carries the directory it came from when the
+      // report names one (#4388's merged multi-directory reports: the
+      // two install directories share filename collisions - README.md
+      // and install-openeverest.json today - so a bare file name does
+      // not identify a mission). Old single-dir reports (no dir field)
+      // render exactly as before.
+      const file = r.dir ? `${r.dir}/${r.file}` : (r.file ?? '')
+      const mission = `\`${mdEscapeTierField(file)}\``
       if (tier === 'unknown' || !TIER_COLUMNS[tier]) {
         lines.push(`| ${mission} | ${mdEscapeTierField(r.reason ?? '')} |`)
       } else if (tier === 'stale-app') {
@@ -556,7 +653,8 @@ function mdEscapeTierField(value) {
  * importable and injectable before its lines can be measured.
  *
  * Behavior is identical to the previous inline main(): argv parsing
- * (--fixes-dir, --report-out), the broken/stale log loop, the
+ * (--fixes-dir, repeatable and comma-separated since #4388, and
+ * --report-out), the broken/stale log loop, the
  * mission-freshness-audit-summary structured event (what
  * .github/workflows/mission-freshness-audit.yml pipes into
  * render-ci-step-summary.mjs), and the --report-out JSON write. Returns a
@@ -629,9 +727,9 @@ export async function runCli({
     return 0
   }
 
-  const fixesDir = argValue(argv, '--fixes-dir') || 'fixes/cncf-install'
+  const fixesDirs = argValues(argv, '--fixes-dir', DEFAULT_FIXES_DIRS)
   const reportOut = argValue(argv, '--report-out')
-  const report = await auditCatalog(fixesDir, { fetchImpl, ghLatest, now, env })
+  const report = await auditCatalogs(fixesDirs, { fetchImpl, ghLatest, now, env })
   for (const r of report.results) {
     if (r.tier === 'broken') {
       logger.warn('broken pin', { file: r.file, chart: r.chart, pinned: r.pinned, latest: r.latest })
@@ -640,7 +738,7 @@ export async function runCli({
     }
   }
   logger.summary('mission-freshness-audit-summary', {
-    fixesDir,
+    fixesDirs: fixesDirs.join(','),
     ghAuth: report.ghAuth,
     total: report.results.length,
     ...report.counts,
@@ -655,6 +753,32 @@ export async function runCli({
 function argValue(args, name) {
   const i = args.indexOf(name)
   return i >= 0 ? args[i + 1] : null
+}
+
+/**
+ * Collects every value of a repeatable flag, each also accepting a
+ * comma-separated list: `--fixes-dir a --fixes-dir b,c` audits
+ * [a, b, c]. Returns the default set (#4388: both install-mission
+ * directories) when the flag is absent. Repeated or comma-split
+ * values are deduplicated, preserving first-seen order, so the same
+ * directory named twice audits once.
+ */
+function argValues(args, name, defaults) {
+  const dirs = []
+  const seen = new Set()
+  const add = (value) => {
+    for (const part of String(value).split(',')) {
+      const dir = part.trim()
+      if (dir && !seen.has(dir)) {
+        seen.add(dir)
+        dirs.push(dir)
+      }
+    }
+  }
+  for (let i = 0; i < args.length - 1; i++) {
+    if (args[i] === name) add(args[i + 1])
+  }
+  return dirs.length > 0 ? dirs : [...defaults]
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

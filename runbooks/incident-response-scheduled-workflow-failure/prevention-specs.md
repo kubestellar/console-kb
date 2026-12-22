@@ -609,6 +609,30 @@ workflow line to the renderer's `TIER_COLUMNS`-derived action-tier
 set (a future sixth action tier fails the set-equality arm the day
 it lands, naming the exact tier the title is missing).
 
+**Scope widening applied** (issue #4388, 2026-12-22): the audit
+step's invocation now names BOTH install-mission directories —
+`--fixes-dir fixes/cncf-install,fixes/platform-install` — so the
+weekly run, the tier-body tracker it files, and the Monday re-file
+cover `fixes/platform-install`'s 65 missions alongside the 200
+`cncf-install` ones. Before the widening the step hardcoded the one
+directory (and the script's own default matched it), so the catalog's
+second install-mission directory had zero freshness coverage: no
+automated detector compared its pinned chart versions against the
+indexes its own `helm repo add` steps name, and six of its missions
+were broken (pinned versions no longer present in the chart index -
+the install command fails as written) with five more stale, all
+invisible until someone noticed the drift by hand (#4375 was filed
+that way). The script half landed in the same change
+(`scripts/mission-freshness-audit.mjs` accepts `--fixes-dir`
+repeated and/or comma-separated, its default set covers both
+directories, and every tier row in the report and the tracker body
+carries the directory it came from - the two directories share
+filename collisions today, `README.md` and `install-openeverest.json`,
+so a bare file name does not identify a mission); the first run of
+the widened audit enumerates the platform-install remediation work in
+the tracker the filing step already maintains, the same way the
+#3975/#4374 batches followed the cncf-install tracker.
+
 The banner below records why the spec existed; the YAML block is
 kept as the record of what runs, the same shape spec 8 keeps. The
 tested script half that landed earlier:
