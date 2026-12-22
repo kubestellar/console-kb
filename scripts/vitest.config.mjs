@@ -16,12 +16,14 @@ import { defineConfig } from 'vitest/config';
 // has already landed — see .github/workflows/scripts-tests.yml.
 //
 // Current measured baseline with the include/exclude below
-// (2026-12-09, `npm test -- --coverage` on origin/master 9f8ec05,
-// issue #4123):
-//   Statements  93.33%
-//   Branches    88.79%
-//   Functions   91.15%
-//   Lines       94.10%
+// (2026-12-22, Scripts Tests on origin/master 5910e79, run
+// 51113793119, the ratchet action issue #4123's staleness marker
+// named after `coverage_stale` fired on every green run since the
+// 2026-12-09 re-baseline landed):
+//   Statements  95.46%
+//   Branches    90.82%
+//   Functions   95.01%
+//   Lines       96.34%
 //
 // Thresholds are set 1-2 points below each of these so a legitimate
 // small dip does not fail CI, but a real regression (a suite deleted,
@@ -71,10 +73,10 @@ export default defineConfig({
         '**/*.config.*',
       ],
       thresholds: {
-        lines: 93,
-        statements: 92,
-        functions: 90,
-        branches: 87,
+        lines: 95,
+        statements: 94,
+        functions: 94,
+        branches: 89,
       },
     },
   },
