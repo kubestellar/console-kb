@@ -252,12 +252,12 @@ describe('readCoverageTotals (file reader)', () => {
 describe('readCoverageThresholds (config reader)', () => {
   it('reads the thresholds from the real vitest.config.mjs', async () => {
     const thresholds = await readCoverageThresholds();
-    // The four floors the config sets today (re-baselined 2026-12-09 by
-    // issue #4123 to the measured baseline minus the stale-tolerance
-    // slack). If a maintainer re-baselines the config, this test updates
-    // with it — that is the point of reading the config instead of
-    // copying the numbers.
-    expect(thresholds).toEqual({ lines: 93, statements: 92, functions: 90, branches: 87 });
+    // The four floors the config sets today (re-baselined 2026-12-22 by
+    // issue #4123's staleness ratchet to the measured baseline minus the
+    // stale-tolerance slack). If a maintainer re-baselines the config,
+    // this test updates with it — that is the point of reading the
+    // config instead of copying the numbers.
+    expect(thresholds).toEqual({ lines: 95, statements: 94, functions: 94, branches: 89 });
   });
 
   it('returns null when the config module cannot be imported', async () => {

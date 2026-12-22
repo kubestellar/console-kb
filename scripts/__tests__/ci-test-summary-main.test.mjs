@@ -379,7 +379,7 @@ describe('ci-test-summary.mjs main() — the #4149/#4138 enforcement wiring', ()
     const { main } = await stage({
       report: greenReport(),
       coverage: coverageSummary({
-        totals: { lines: { pct: 91 }, statements: { pct: 92 }, functions: { pct: 90 }, branches: { pct: 87 } },
+        totals: { lines: { pct: 96 }, statements: { pct: 95 }, functions: { pct: 95 }, branches: { pct: 91 } },
         files: cleanPerFile(),
       }),
     })
@@ -387,10 +387,10 @@ describe('ci-test-summary.mjs main() — the #4149/#4138 enforcement wiring', ()
     await runMain(main)
 
     const record = summaryRecord(writeSpy)
-    expect(record.coverage_lines).toBe(91)
-    expect(record.coverage_statements).toBe(92)
-    expect(record.coverage_functions).toBe(90)
-    expect(record.coverage_branches).toBe(87)
+    expect(record.coverage_lines).toBe(96)
+    expect(record.coverage_statements).toBe(95)
+    expect(record.coverage_functions).toBe(95)
+    expect(record.coverage_branches).toBe(91)
 
     // readCoverageThresholds imports the real vitest.config.mjs (the
     // same file vitest loads), so the rendered floors can never
