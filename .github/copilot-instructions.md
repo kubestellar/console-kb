@@ -49,7 +49,11 @@ When assigned an issue with the `cncf-mission-gen` label, your job is to create 
 
 1. Read the issue body for the file path, source issue context, and JSON template
 2. Create the JSON file with **real, specific content** based on the source issue
-3. Run `node scripts/scanner.mjs` to validate the file
+3. Validate the file with the same CLIs CI runs (both must pass; each exits 1 on failure):
+   `node scripts/validate-schema.mjs <path-from-the-issue>` (schema) and
+   `node scripts/scan-pr.mjs <path-from-the-issue>` (safety + `$()`/base64 checks).
+   See CONTRIBUTING.md's "Validate Your Fix or Runbook Locally" section for the other local gates.
+   (`scripts/scanner.mjs` is a library, not a CLI: it prints nothing and exits 0 on any input.)
 4. Commit with message: `🌱 Add <project>: <short description> mission`
 
 ### Critical Quality Rules
