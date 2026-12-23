@@ -33,11 +33,12 @@
  * exporter, no secrets — only formats already-computed local counts for
  * the Actions step log / a future `$GITHUB_STEP_SUMMARY` consumer.
  */
+import { isIP } from 'node:net'
 import { readFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { parse as parseYaml } from 'yaml'
 import { createLogger } from './lib/logger.mjs'
-import { isSafeFetchUrlLiteral } from './lib/url-fetch-guard.mjs'
+import { isPrivateOrReservedIp, isSafeFetchUrlLiteral } from './lib/url-fetch-guard.mjs'
 
 const log = createLogger('mission-content-validation')
 
@@ -209,6 +210,24 @@ export function defaultCheckUrl(url) {
 }
 
 /**
+ * Returns the registry host component of an image reference, or `null`
+ * when the reference carries no explicit registry (go-containerregistry's
+ * `name` package then defaults to docker.io — the common `nginx:latest`
+ * shape). The first path component is treated as a registry exactly when
+ * it contains a `.`, a `:`, or equals `localhost`, mirroring the split
+ * `crane` itself performs, so the check below cannot disagree with the
+ * host actually dialed.
+ */
+function registryHostOfImageRef(img) {
+  const firstSlash = img.indexOf('/')
+  const firstComponent = firstSlash === -1 ? img : img.slice(0, firstSlash)
+  if (firstComponent === 'localhost' || firstComponent.includes('.') || firstComponent.includes(':')) {
+    return firstComponent
+  }
+  return null
+}
+
+/**
  * Validates a container image reference before it is placed into a
  * `crane digest` argv element (ruling on kubestellar/kubestellar-mcp#1399:
  * a user-controlled string must pass a named validator before it reaches a
@@ -221,9 +240,48 @@ export function defaultCheckUrl(url) {
  * mission referencing a nonexistent image would pass the existence check.
  * Image references are `[registry/][namespace/]repo[:tag][@digest]` and
  * never begin with `-`; anything else is rejected before the exec.
+ *
+ * The registry host is attacker-chosen from the same PR-controlled JSON,
+ * and `crane digest` opens a TCP+TLS connection to whatever registry the
+ * ref names — so a ref whose first component is an IP literal or port
+ * (`169.254.169.254:80/steal`, `10.0.0.1:5000/foo`, `localhost:5000/foo`)
+ * makes the PR-triggered validation runner dial it (#4414, the SSRF class
+ * #4008/#3668/#4319 already cover for URL-shaped probes). When the ref
+ * names a registry, its host is checked with the same private/reserved-IP
+ * table `lib/url-fetch-guard.mjs` uses for URL hosts (loopback, RFC 1918,
+ * RFC 6598 CGNAT, link-local/cloud metadata, IPv6 ULA/link-local,
+ * IPv4-mapped forms), `localhost` is rejected outright, and any literal IP
+ * host is rejected regardless of range — the runner has no business
+ * dialing a mission-named IP literal when every real mission registry is
+ * a DNS name. Refs without an explicit registry default to docker.io and
+ * pass.
  */
 export function validateContainerImageRef(img) {
   if (typeof img !== 'string' || img === '' || img.startsWith('-')) {
+    return false
+  }
+  const registry = registryHostOfImageRef(img)
+  if (registry === null) {
+    return true
+  }
+  // A registry may carry a port (`registry:5000/repo`) or an IPv6 literal
+  // (`[::1]:5000/repo`); split both off before the host checks.
+  let host = registry
+  if (host.startsWith('[')) {
+    const closeBracket = host.indexOf(']')
+    host = closeBracket === -1 ? host : host.slice(1, closeBracket)
+  } else {
+    const colon = host.indexOf(':')
+    if (colon !== -1) host = host.slice(0, colon)
+  }
+  if (host.toLowerCase() === 'localhost') {
+    return false
+  }
+  if (isIP(host)) {
+    // Any literal IP registry is rejected, private or not: real missions
+    // reference DNS-named registries, and an IP literal at this position
+    // exists only to steer the runner's connection somewhere specific
+    // (the private/reserved table above names the worst of them).
     return false
   }
   return true
