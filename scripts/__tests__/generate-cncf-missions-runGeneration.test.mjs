@@ -341,6 +341,40 @@ describe('generate-cncf-missions.mjs runGeneration (in-process)', () => {
     expect(summaries[0].payload).toMatchObject({ batchIndex: 999, projectsProcessed: 0 })
   })
 
+  it('treats an empty-string BATCH_INDEX as unbatched, not NaN (the #4426 pin)', async () => {
+    const { logger, summaries } = makeLogger()
+    const writer = makeWriter()
+    const stubs = makeStubs({ issues: [mockIssue()] })
+
+    // A workflow-matrix regression can hand the generator an empty-string
+    // BATCH_INDEX (the sentinel .github/workflows/cncf-mission-gen.yml's
+    // `is_targeted == 'true' && '' || matrix.batch` expression intends for
+    // unbatched runs). The guarded parser maps '' to null (unbatched, whole
+    // targeted list); the unguarded shape this test must NOT regress to
+    // parses '' to NaN, and slice(NaN, NaN + size) yields a silent
+    // zero-project batch that writes generation-report-NaN.md, records
+    // batchIndex NaN and still exits 0 (issue #4426, the #4420 class).
+    const code = await runGeneration({
+      env: { ...EMPTY_ENV, TARGET_PROJECTS: 'argo', BATCH_INDEX: '', BATCH_SIZE: '20' },
+      githubToken: 'token',
+      sourcesConfig: CONFIG,
+      searchState: { version: 1, projects: {} },
+      cwd: workdir,
+      logger,
+      writeFile: writer.fn,
+      ...stubs,
+    })
+
+    expect(code).toBe(0)
+    // Unbatched: the targeted project is searched, not zero projects.
+    expect(stubs.calls.findIssues).toEqual(['argo'])
+    // The unbatched report name (never a NaN suffix) and record: the summary
+    // encodes an unbatched run as batchIndex -1, never NaN.
+    expect(writer.writes.some((w) => w.path === join(workdir, 'generation-report.md'))).toBe(true)
+    expect(writer.writes.some((w) => w.path === join(workdir, 'generation-report-NaN.md'))).toBe(false)
+    expect(summaries[0].payload).toMatchObject({ batchIndex: -1, projectsProcessed: 1 })
+  })
+
   it('records the canonical id even when Copilot issue creation fails', async () => {
     const { logger, summaries } = makeLogger()
     const stubs = makeStubs({ issues: [mockIssue({ number: 55 })], createResult: null })
