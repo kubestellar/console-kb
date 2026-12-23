@@ -113,7 +113,14 @@ function spec16Slice(spec) {
   const start = spec.indexOf(
     "### Spec 16: `alert-canary.yml` alert-health step",
   )
-  const end = spec.indexOf('### Spec 17:')
+  // The slice ends at the magnitude legs' own step-update subsection
+  // (the #4421 folded finding), which sits between the outcome leg's
+  // step-update and spec 17 and carries its own "Not yet landed"
+  // banner - wording the flip arm below must not read as this
+  // section's (the PR #4096 collision class, one level down).
+  const end = spec.indexOf(
+    "#### The `alert_failure_count`/`alert_total_runs` legs' step-update",
+  )
   if (start === -1 || end === -1 || end <= start) {
     throw new Error(
       'spec 16 anchors missing or out of order in prevention-specs.md; ' +

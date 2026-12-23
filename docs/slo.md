@@ -693,7 +693,8 @@ alone. The tested script half:
 `scripts/workflow-failure-notify.mjs` gained the
 `canary-summary` mode (one bounded `alert-canary-summary` record
 line - status, run_count, patrol_liveness, scheduled_staleness,
-late_count, patrol_run_count, alert_health, window_hours, action -
+late_count, patrol_run_count, alert_health, alert_failure_count,
+alert_total_runs, window_hours, action -
 keyed on `CANARY_STATUS`, never the count alone, with `run_count`
 carrying the literal `unknown` after a failed query so the record can
 never read as a clean zero; exit 0 on `pass` and `stale` - a stale
@@ -773,6 +774,28 @@ emission, the exact tuple on the unbound leg - the drift suite
 `scripts/__tests__/alert-health-leg-wiring-doc-drift.test.mjs`
 pinned both directions until the binding flipped its
 `LEG_BINDING_LANDED` constant in the same change)),
+and the fourth window carries its magnitude pair the same way the
+second and third carry theirs (the #4421 folded finding, the #4299
+class one window later): `alert_failure_count` and
+`alert_total_runs` read the health step's published
+`failure_count`/`total` outputs - the pair the alarm body the step
+files carries while the record bound only the verdict, so the
+number a health triage starts from (how many of the alert's runs
+are failing, of how many) died in the step log - each optional env
+(`ALERT_FAILURE_COUNT` / `ALERT_TOTAL_RUNS`) with the
+literal-`unknown` absent-measurement default, a
+non-negative-integer shape check and a polarity-only cross-check
+against `ALERT_HEALTH` (a count bound while the outcome leg reads
+`unknown` is a broken binding that exits 1 before any emission).
+The script half is live; the workflow half - the two bindings in
+the record step's env map - is held in runbook Prevention spec 16's
+`alert_failure_count`/`alert_total_runs` step-update and pinned in
+both directions by
+`scripts/__tests__/alert-health-magnitude-wiring-doc-drift.test.mjs`
+(the `ALERT_HEALTH` outcome leg's own two-half shape, one landing
+later), so until a workflows-capable lane lands them every record
+carries both legs as the literal `unknown`, the honest
+absent-measurement reading.
 and any measured action on a
 `query_error` status
 (the dead alert query skips the patrol-liveness step, so nothing

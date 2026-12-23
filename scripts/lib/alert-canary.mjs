@@ -551,6 +551,21 @@ export function isCanaryActionValue(value) {
  *        "unknown" when the step did not run or the caller bound
  *        nothing; defaults to "unknown" - the same absent-measurement
  *        polarity every outcome leg carries
+ * @param {string} [options.alertFailureCount] - the alert-health
+ *        step's published failing count (the fourth window's
+ *        magnitude: how many of the alert workflow's in-window runs
+ *        concluded `failure`/`startup_failure`, the step's
+ *        `failure_count` output), or the literal "unknown" on the
+ *        same absent paths the other magnitude legs take; defaults
+ *        to "unknown" - issue #4299's polarity one window later, so
+ *        the health verdict's numerator does not die in the step log
+ * @param {string} [options.alertTotalRuns] - the alert-health step's
+ *        published window total (the same window's `total` output,
+ *        the verdict's denominator), or the literal "unknown" on the
+ *        same absent paths; defaults to "unknown" - the pair
+ *        `failure_count=0, total=0` (an empty window, the liveness
+ *        step's alarm) must stay distinguishable from
+ *        `failure_count=0, total=100` (a measured-clean fleet)
  * @returns {Record<string, string|number>} the bounded record
  */
 export function buildCanarySummaryRecord({
@@ -563,6 +578,8 @@ export function buildCanarySummaryRecord({
   patrolRunCount = 'unknown',
   lateCount = 'unknown',
   alertHealth = 'unknown',
+  alertFailureCount = 'unknown',
+  alertTotalRuns = 'unknown',
 } = {}) {
   return {
     level: status === 'query_error' ? 'error' : 'info',
@@ -573,6 +590,8 @@ export function buildCanarySummaryRecord({
     late_count: String(lateCount),
     patrol_run_count: String(patrolRunCount),
     alert_health: String(alertHealth),
+    alert_failure_count: String(alertFailureCount),
+    alert_total_runs: String(alertTotalRuns),
     window_hours: windowHours,
     action,
   }
@@ -595,6 +614,8 @@ export const CANARY_SUMMARY_ROWS = [
   ['late_count', 'Overdue workflows'],
   ['patrol_run_count', 'Patrol runs in window'],
   ['alert_health', 'Alert health'],
+  ['alert_failure_count', 'Alert runs failing'],
+  ['alert_total_runs', 'Alert runs in window'],
   ['window_hours', 'Window (h)'],
   ['action', 'Action'],
 ]

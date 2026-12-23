@@ -182,9 +182,25 @@
  *                     liveness legs skipped, CANARY_ACTION the
  *                     health step's filing) was refused as a crossed
  *                     binding with no emission.
+ *   ALERT_FAILURE_COUNT - the alert-health step's published failing
+ *                     count (the fourth window's magnitude numerator:
+ *                     how many of the alert workflow's in-window runs
+ *                     concluded failure/startup_failure, the step's
+ *                     `failure_count` output). Optional with the same
+ *                     literal-unknown default and the same
+ *                     polarity-only cross-check against ALERT_HEALTH
+ *                     the PATROL_RUN_COUNT/LATE_COUNT legs carry
+ *                     against their status legs.
+ *   ALERT_TOTAL_RUNS - the alert-health step's published window total
+ *                     (the same window's `total` output, the verdict's
+ *                     denominator - failure_count=0 over total=0 is
+ *                     the liveness step's alarm, failure_count=0 over
+ *                     total=100 a measured-clean fleet). Optional with
+ *                     the same default and cross-check.
  * canary-summary prints one `alert-canary-summary` JSON line on stdout
  * (`{event, level, status, run_count, patrol_liveness,
  * scheduled_staleness, patrol_run_count, late_count, alert_health,
+ * alert_failure_count, alert_total_runs,
  * window_hours, action}` via the shared logger's summary()) plus the
  * $GITHUB_STEP_SUMMARY table when that variable is set - the
  * every-scheduled-detector-emits-one convention
@@ -972,6 +988,50 @@ export function main(mode, env = process.env) {
         )
         process.exit(1)
       }
+      // The fourth window's magnitude legs (issue #4299's shape one
+      // window later): the alert-health step publishes its
+      // failure_count/total pair to $GITHUB_OUTPUT ahead of its
+      // -eq 0 guard, and the record step binds only the window's
+      // outcome (ALERT_HEALTH) - so the pair that says how many of
+      // the alert's runs are failing, of how many, dies in the step
+      // log while the tracker the alarm files carries it. The legs
+      // are optional with the absent-measurement default (the
+      // literal "unknown", never a number), the same polarity-only
+      // cross-checks the other magnitude legs carry: a bound value
+      // must be a non-negative integer, and a count bound while
+      // ALERT_HEALTH still reads the absent-measurement "unknown"
+      // is a broken binding that exits 1 before any emission. The
+      // total leg exists because the pair is the verdict's
+      // denominator: failure_count=0 over total=0 is the liveness
+      // step's alarm (an empty window), while failure_count=0 over
+      // total=100 is a measured-clean fleet - indistinguishable
+      // magnitudes with opposite meanings.
+      const alertFailureCount = env.ALERT_FAILURE_COUNT === undefined || env.ALERT_FAILURE_COUNT === '' ? 'unknown' : env.ALERT_FAILURE_COUNT
+      if (alertFailureCount !== 'unknown' && !/^\d+$/.test(alertFailureCount)) {
+        process.stderr.write(
+          `workflow-failure-notify.mjs: canary-summary: ALERT_FAILURE_COUNT '${alertFailureCount}' is neither the literal unknown nor a non-negative integer\n`,
+        )
+        process.exit(1)
+      }
+      if (alertHealth === 'unknown' && alertFailureCount !== 'unknown') {
+        process.stderr.write(
+          `workflow-failure-notify.mjs: canary-summary: ALERT_FAILURE_COUNT '${alertFailureCount}' does not match ALERT_HEALTH 'unknown' (expected unknown)\n`,
+        )
+        process.exit(1)
+      }
+      const alertTotalRuns = env.ALERT_TOTAL_RUNS === undefined || env.ALERT_TOTAL_RUNS === '' ? 'unknown' : env.ALERT_TOTAL_RUNS
+      if (alertTotalRuns !== 'unknown' && !/^\d+$/.test(alertTotalRuns)) {
+        process.stderr.write(
+          `workflow-failure-notify.mjs: canary-summary: ALERT_TOTAL_RUNS '${alertTotalRuns}' is neither the literal unknown nor a non-negative integer\n`,
+        )
+        process.exit(1)
+      }
+      if (alertHealth === 'unknown' && alertTotalRuns !== 'unknown') {
+        process.stderr.write(
+          `workflow-failure-notify.mjs: canary-summary: ALERT_TOTAL_RUNS '${alertTotalRuns}' does not match ALERT_HEALTH 'unknown' (expected unknown)\n`,
+        )
+        process.exit(1)
+      }
       // The run-wide action leg (issue #4249's fold, the #4238
       // PATROL_ACTION class ported to the canary's own record - the
       // last unguarded leg): CANARY_ACTION carries what the canary
@@ -1027,6 +1087,8 @@ export function main(mode, env = process.env) {
         patrolRunCount,
         lateCount,
         alertHealth,
+        alertFailureCount,
+        alertTotalRuns,
       })
       // The event name stays a literal so the registry-drift scanner
       // (render-ci-step-summary-registry-drift.test.mjs) keeps
@@ -1041,6 +1103,8 @@ export function main(mode, env = process.env) {
         patrol_run_count: record.patrol_run_count,
         late_count: record.late_count,
         alert_health: record.alert_health,
+        alert_failure_count: record.alert_failure_count,
+        alert_total_runs: record.alert_total_runs,
         window_hours: record.window_hours,
         action: record.action,
       })

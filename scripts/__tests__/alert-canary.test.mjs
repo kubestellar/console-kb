@@ -414,6 +414,55 @@ describe('buildCanarySummaryRecord', () => {
     // same distinction the patrol_liveness leg carries.
     expect(record.level).toBe('info')
   })
+
+  it('defaults the fourth window\'s magnitude legs to the literal unknown, never a number', () => {
+    // The alert-health window's pair (the #4299 magnitude class one
+    // window later): the health step publishes failure_count/total to
+    // $GITHUB_OUTPUT ahead of its -eq 0 guard, and an unbound
+    // magnitude leg must read as unmeasured - the literal "unknown",
+    // never a clean zero - so a future workflow edit that drops the
+    // binding surfaces as "unknown" instead of converting every
+    // canary run into an all-clear magnitude for the health window.
+    const record = buildCanarySummaryRecord({ status: 'pass', runCount: '100' })
+    expect(record.alert_failure_count).toBe('unknown')
+    expect(record.alert_total_runs).toBe('unknown')
+    // And they stay strings: "unknown" must never parse as a number.
+    expect(typeof record.alert_failure_count).toBe('string')
+    expect(typeof record.alert_total_runs).toBe('string')
+  })
+
+  it('carries the health window\'s measured pair through to the record, keeping its textual form', () => {
+    // The pair a measured health window publishes: the failing count
+    // over the window total, both digit-only (the count mode's
+    // `failure_count=<N>` / `total=<M>` lines). The pair is the
+    // verdict's denominator story - failure_count=0 over total=0 is
+    // the liveness step's alarm, failure_count=0 over total=100 a
+    // measured-clean fleet - so both legs ride the record together.
+    const record = buildCanarySummaryRecord({
+      status: 'pass',
+      runCount: '100',
+      alertHealth: 'success',
+      alertFailureCount: '0',
+      alertTotalRuns: '55',
+    })
+    expect(record.alert_failure_count).toBe('0')
+    expect(record.alert_total_runs).toBe('55')
+    // A detected health window (the alert-health step's failure: that
+    // step filed its tracker and exited 1) keeps the record at info
+    // level with its magnitude beside it - the alarm belongs to the
+    // step that filed it, the same distinction every window leg
+    // carries.
+    const detected = buildCanarySummaryRecord({
+      status: 'pass',
+      runCount: '100',
+      alertHealth: 'failure',
+      alertFailureCount: '7',
+      alertTotalRuns: '55',
+    })
+    expect(detected.level).toBe('info')
+    expect(detected.alert_failure_count).toBe('7')
+    expect(detected.alert_total_runs).toBe('55')
+  })
 })
 
 describe('isPatrolLivenessValue', () => {
@@ -454,6 +503,8 @@ describe('CANARY_SUMMARY_ROWS', () => {
       ['late_count', 'Overdue workflows'],
       ['patrol_run_count', 'Patrol runs in window'],
       ['alert_health', 'Alert health'],
+      ['alert_failure_count', 'Alert runs failing'],
+      ['alert_total_runs', 'Alert runs in window'],
       ['window_hours', 'Window (h)'],
       ['action', 'Action'],
     ])

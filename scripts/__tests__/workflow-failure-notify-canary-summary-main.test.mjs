@@ -592,6 +592,114 @@ describe('workflow-failure-notify.mjs main() — canary-summary', () => {
     expect(record.patrol_run_count).toBe('1')
   })
 
+  it('carries the health window\'s published pair into the record (the fourth window\'s magnitude)', async () => {
+    // The alert-health step writes failure_count/total to
+    // $GITHUB_OUTPUT ahead of its -eq 0 guard; before the
+    // alert_failure_count/alert_total_runs legs existed the pair died
+    // in the step log while the alarm body the step files carried it.
+    // A success status pairs with the clean pair the count mode
+    // prints on a measured-clean fleet (0 over the window total).
+    const { main } = await loadModule()
+    const result = main('canary-summary', {
+      ...SUMMARY_ENV,
+      ALERT_HEALTH: 'success',
+      ALERT_FAILURE_COUNT: '0',
+      ALERT_TOTAL_RUNS: '55',
+    })
+    expect(result).toBe(0)
+    const record = JSON.parse(recordLine(writeSpy))
+    expect(record.alert_failure_count).toBe('0')
+    expect(record.alert_total_runs).toBe('55')
+  })
+
+  it('defaults both unbound health magnitude legs to the literal unknown, never a number', async () => {
+    // The absent-measurement polarity, one window later: until the
+    // workflow half binds the pair, every record carries the honest
+    // "unknown" for the health window's magnitude - an unbound
+    // magnitude is unmeasured, not a measured zero.
+    const { main } = await loadModule()
+    const result = main('canary-summary', { ...SUMMARY_ENV })
+    expect(result).toBe(0)
+    const record = JSON.parse(recordLine(writeSpy))
+    expect(record.alert_failure_count).toBe('unknown')
+    expect(record.alert_total_runs).toBe('unknown')
+  })
+
+  it('fails fast on a numeric ALERT_FAILURE_COUNT riding an unknown status leg, nothing emitted', async () => {
+    // The broken-binding pair (the PATROL_RUN_COUNT/LATE_COUNT
+    // guards' shape): a count bound while ALERT_HEALTH reads the
+    // absent-measurement "unknown" means the record step bound a
+    // magnitude no outcome leg measured - a partial record that
+    // reads as a run that happened, refused before any emission.
+    const { main } = await loadModule()
+    exitSpy.mockImplementation((code) => {
+      throw new Error(`__PROCESS_EXIT_${code}__`)
+    })
+    expect(() =>
+      main('canary-summary', { ...SUMMARY_ENV, ALERT_FAILURE_COUNT: '2' }),
+    ).toThrow('__PROCESS_EXIT_1__')
+    expect(stderrSpy).toHaveBeenCalledWith(
+      expect.stringContaining("ALERT_FAILURE_COUNT '2' does not match ALERT_HEALTH 'unknown'"),
+    )
+    expect(recordLine(writeSpy)).toBeUndefined()
+  })
+
+  it('fails fast on a numeric ALERT_TOTAL_RUNS riding an unknown status leg, nothing emitted', async () => {
+    // The same broken-binding pair for the denominator leg: the
+    // total is a magnitude of the same window, so the same
+    // polarity-only cross-check applies.
+    const { main } = await loadModule()
+    exitSpy.mockImplementation((code) => {
+      throw new Error(`__PROCESS_EXIT_${code}__`)
+    })
+    expect(() =>
+      main('canary-summary', { ...SUMMARY_ENV, ALERT_TOTAL_RUNS: '55' }),
+    ).toThrow('__PROCESS_EXIT_1__')
+    expect(stderrSpy).toHaveBeenCalledWith(
+      expect.stringContaining("ALERT_TOTAL_RUNS '55' does not match ALERT_HEALTH 'unknown'"),
+    )
+    expect(recordLine(writeSpy)).toBeUndefined()
+  })
+
+  it('fails fast on a fractional ALERT_FAILURE_COUNT under a measured status', async () => {
+    const { main } = await loadModule()
+    exitSpy.mockImplementation((code) => {
+      throw new Error(`__PROCESS_EXIT_${code}__`)
+    })
+    expect(() =>
+      main('canary-summary', {
+        ...SUMMARY_ENV,
+        ALERT_HEALTH: 'success',
+        ALERT_FAILURE_COUNT: '1.5',
+      }),
+    ).toThrow('__PROCESS_EXIT_1__')
+    expect(stderrSpy).toHaveBeenCalledWith(
+      expect.stringContaining("ALERT_FAILURE_COUNT '1.5' is neither the literal unknown nor a non-negative integer"),
+    )
+  })
+
+  it('accepts the detected pair the health step publishes on a failing-alert window', async () => {
+    // A "failure" health outcome is that step's DETECTED state (it
+    // filed its tracker and exited 1); the record carries the pair it
+    // measured - a positive failing count over the window total - at
+    // info level and exit 0, the alarm belonging to the step that
+    // filed it.
+    const { main } = await loadModule()
+    const result = main('canary-summary', {
+      ...SUMMARY_ENV,
+      ALERT_HEALTH: 'failure',
+      ALERT_FAILURE_COUNT: '7',
+      ALERT_TOTAL_RUNS: '55',
+    })
+    expect(result).toBe(0)
+    expect(exitSpy).not.toHaveBeenCalled()
+    const record = JSON.parse(recordLine(writeSpy))
+    expect(record.alert_health).toBe('failure')
+    expect(record.alert_failure_count).toBe('7')
+    expect(record.alert_total_runs).toBe('55')
+    expect(record.level).toBe('info')
+  })
+
   it('accepts a filing on a pass status when the health window detected (the fourth writer, both later windows skipped)', async () => {
     // The record the first real alert-health detection produces
     // (spec 16): the alert-liveness window stays green (status pass),
