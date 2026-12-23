@@ -270,6 +270,36 @@ describe('generate-platform-missions.mjs runGeneration (in-process)', () => {
     expect(summaries[0].payload).toMatchObject({ batchIndex: 1 })
   })
 
+  it('treats an empty-string BATCH_INDEX as unbatched, not NaN (the #4420 divergence pin)', async () => {
+    const { logger, summaries } = makeLogger()
+    const stubs = makeStubs()
+    const writer = makeWriter()
+
+    const code = await runGeneration({
+      // A workflow-matrix regression can hand the generator an empty
+      // BATCH_INDEX. The live inline parser maps '' to null (unbatched,
+      // whole catalog); the dead lib/batch-env.mjs shape it must NOT
+      // regress to parses '' to NaN, and slice(NaN, NaN + size) yields
+      // a silent zero-platform batch that still exits 0.
+      env: { ...PROXY_ENV, BATCH_INDEX: '' },
+      cwd: workdir,
+      logger,
+      writeFile: writer.fn,
+      platforms: PLATFORMS,
+      ...makeFs(),
+      ...stubs,
+    })
+
+    expect(code).toBe(0)
+    // Unbatched: every platform in the catalog is processed, not zero.
+    expect(stubs.calls.gather).toEqual(PLATFORMS.map((p) => p.name))
+    // The unbatched report name (no NaN suffix) and record: the summary
+    // record encodes an unbatched run as batchIndex -1 (generation-run-
+    // summary.mjs's `batchIndex ?? -1`), never NaN.
+    expect(writer.writes.some((w) => w.path === join(workdir, 'platform-report-all.md'))).toBe(true)
+    expect(summaries[0].payload).toMatchObject({ batchIndex: -1 })
+  })
+
   it('skips a platform whose existing mission is fresh, without synthesizing', async () => {
     const { logger, summaries } = makeLogger()
     const stubs = makeStubs()
