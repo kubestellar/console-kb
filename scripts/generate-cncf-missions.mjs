@@ -59,10 +59,35 @@ const MIN_REACTIONS = parseInt(process.env.MIN_REACTIONS || '10', 10)
 const TARGET_PROJECTS = process.env.TARGET_PROJECTS
   ? process.env.TARGET_PROJECTS.split(',').map(s => s.trim()).filter(Boolean)
   : null
-import { DRY_RUN, BATCH_INDEX, BATCH_SIZE } from './lib/batch-env.mjs'
+// Only DRY_RUN comes from the read-once batch-env constants: createCopilotIssue()
+// below reads it at call time. BATCH_INDEX/BATCH_SIZE are parsed inline in
+// runGeneration() on the injected `env` object (issue #4426), the same shape as
+// the sibling generators since #4420/#4040/#4058/#4084: the read-once module
+// constants are incompatible with runGeneration's env-injection seam, and the
+// shared helper's BATCH_INDEX parser also lacks the empty-string guard the
+// three runGeneration consumers carry ('' means unbatched, not NaN).
+import { DRY_RUN } from './lib/batch-env.mjs'
 import { createLogger } from './lib/logger.mjs'
 
 const log = createLogger('generate-cncf-missions')
+
+/**
+ * Parses BATCH_INDEX from the injected env: a batch number, or null when
+ * unset or empty (unbatched: the whole catalog, no slicing).
+ *
+ * The empty-string refusal is the #4426 fix (the #4420 class): the sentinel
+ * a workflow-matrix regression or a future targeted-run handoff can deliver.
+ * Handing it to parseInt yields NaN, and NaN != null passes the batch arm,
+ * where projects.slice(NaN, NaN + size) is [] - a run that processes zero
+ * projects, writes generation-report-NaN.md, records batchIndex NaN in the
+ * summary event and still exits 0. The three sibling runGeneration parsers
+ * (generate-platform-missions, generate-cncf-install-missions,
+ * enrich-install-missions) carry the same refusal inline.
+ */
+function parseBatchIndex(raw) {
+  if (raw == null || raw === '') return null
+  return parseInt(raw, 10)
+}
 
 const FORCE_RESCAN = process.env.FORCE_RESCAN === 'true'
 const ENABLED_SOURCES = process.env.ENABLED_SOURCES
@@ -339,7 +364,15 @@ export async function runGeneration({
   const targetProjects = env.TARGET_PROJECTS
     ? env.TARGET_PROJECTS.split(',').map(s => s.trim()).filter(Boolean)
     : null
-  const batchIndex = env.BATCH_INDEX != null ? parseInt(env.BATCH_INDEX, 10) : null
+  // Batch parsing on the injected env (issue #4426, the #4420 class): an
+  // empty-string BATCH_INDEX means unbatched (whole catalog), the same
+  // contract the three sibling runGeneration parsers carry. parseBatchIndex
+  // below refuses the empty string before parseInt; on the unguarded shape,
+  // parseInt('') is NaN, NaN != null passes, and
+  // projects.slice(NaN, NaN + size) is [] - a batch that silently
+  // processes zero projects, writes generation-report-NaN.md, records
+  // batchIndex NaN in the summary event and still exits 0.
+  const batchIndex = parseBatchIndex(env.BATCH_INDEX)
   const batchSize = parseInt(env.BATCH_SIZE || '20', 10)
   const dryRun = env.DRY_RUN === 'true'
   const forceRescan = env.FORCE_RESCAN === 'true'
