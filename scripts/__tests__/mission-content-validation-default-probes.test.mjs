@@ -128,6 +128,101 @@ describe("mission-content-validation validateContainerImageRef (#4007)", () => {
     ).toBe(true)
   })
 
+  // ── registry-host arms (#4414, CWE-918) ─────────────────────────────────
+  // The registry host of a PR-controlled containerImages entry is where
+  // `crane digest` opens its TCP+TLS connection. The #4007 flag checks
+  // never looked at the network destination, so a ref naming an internal
+  // host (private RFC 1918, RFC 6598 CGNAT, link-local cloud metadata,
+  // loopback, `localhost`) passed and the PR-triggered validation runner
+  // dialed it, handing a fork PR a reachability oracle. These arms pin the
+  // widened validator: the refs below must be rejected before any exec.
+  it('rejects a registry host that is a private IPv4 literal with a port', () => {
+    expect(validateContainerImageRef('10.0.0.1:5000/foo')).toBe(false)
+  })
+
+  it('rejects a registry host that is the cloud metadata address', () => {
+    expect(validateContainerImageRef('169.254.169.254:80/steal')).toBe(false)
+    expect(validateContainerImageRef('169.254.169.254/app')).toBe(false)
+  })
+
+  it('rejects a registry host that is loopback, in either spelling', () => {
+    expect(validateContainerImageRef('127.0.0.1/foo')).toBe(false)
+    expect(validateContainerImageRef('localhost:5000/foo')).toBe(false)
+    expect(validateContainerImageRef('localhost/foo')).toBe(false)
+  })
+
+  it('rejects RFC 1918 and CGNAT registry literals', () => {
+    expect(validateContainerImageRef('192.168.1.5/foo')).toBe(false)
+    expect(validateContainerImageRef('172.16.3.4/foo')).toBe(false)
+    expect(validateContainerImageRef('100.100.100.200/latest/meta-data')).toBe(false)
+  })
+
+  it('rejects IPv6 literal registry hosts, including the bracketed and mapped forms', () => {
+    expect(validateContainerImageRef('[::1]:5000/foo')).toBe(false)
+    expect(validateContainerImageRef('[::ffff:127.0.0.1]/foo')).toBe(false)
+    expect(validateContainerImageRef('[fd00::1]/foo')).toBe(false)
+  })
+
+  it('rejects any literal-IP registry host, public included', () => {
+    // A public IP literal at the registry position is still a runner
+    // steering its connection at a specific address; every real mission
+    // registry is a DNS name.
+    expect(validateContainerImageRef('8.8.8.8/foo')).toBe(false)
+  })
+
+  it('still accepts DNS-named registries, with and without ports', () => {
+    expect(validateContainerImageRef('ghcr.io/example/app:v1.0.0')).toBe(true)
+    expect(validateContainerImageRef('myregistry.example.com:5000/app:v2')).toBe(true)
+    expect(validateContainerImageRef('docker.io/library/nginx')).toBe(true)
+  })
+
+  it('still accepts registry-less refs (docker.io default) and rejects none of the #4007 arms', () => {
+    expect(validateContainerImageRef('nginx:latest')).toBe(true)
+    expect(validateContainerImageRef('library/alpine')).toBe(true)
+    expect(validateContainerImageRef('--help')).toBe(false)
+  })
+
+  it('defaultCheckImage returns false for private-host refs without invoking crane', () => {
+    // Same seam assertion as the flag-shaped arm below: a rejected ref
+    // must never reach the exec.
+    process.env.PATH = '/var/empty'
+    expect(defaultCheckImage('169.254.169.254:80/steal')).toBe(false)
+    expect(defaultCheckImage('10.0.0.1:5000/foo')).toBe(false)
+  })
+
+  it('runContentValidation reports a private-registry-host containerImages entry as a warning and never calls checkImage for it', () => {
+    const seen = []
+    const dir = mkdtempSync(join(tmpdir(), 'mcv-ssrf-'))
+    try {
+      const mission = {
+        metadata: {
+          name: 'ssrf-probe',
+          containerImages: ['169.254.169.254:80/steal'],
+        },
+      }
+      const missionPath = join(dir, 'ssrf-probe.json')
+      writeFileSync(missionPath, JSON.stringify(mission))
+
+      const { findings } = runContentValidation([missionPath], [], {
+        checkImage: img => {
+          seen.push(img)
+          return true
+        },
+      })
+
+      expect(seen).toEqual([])
+      expect(findings).toEqual([
+        {
+          level: 'warning',
+          filePath: missionPath,
+          message: 'Container image not found in registry: 169.254.169.254:80/steal',
+        },
+      ])
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it('defaultCheckImage returns false for flag-shaped refs without invoking crane', () => {
     // PATH points at an empty dir: if the validator were bypassed and crane
     // actually invoked, the binary lookup would throw and still return
