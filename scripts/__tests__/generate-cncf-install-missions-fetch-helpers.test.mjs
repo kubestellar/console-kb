@@ -487,19 +487,46 @@ describe('checkHelmRepoUrl', () => {
 })
 
 describe('fetchArtifactHubIndexForRepo', () => {
+  // safeFetch talks to node:http/node:https directly (the mocked transport
+  // above), so these drive the same fakeHttpResponder seam the
+  // checkHelmRepoUrl tests use rather than stubbing global fetch.
   it('returns the index.yaml text on success', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ status: 200, body: 'apiVersion: v1' })))
+    fakeHttpResponder = () => ({ status: 200, body: 'apiVersion: v1' })
     expect(await fetchArtifactHubIndexForRepo('https://charts.example.com')).toBe('apiVersion: v1')
   })
 
   it('returns null on a non-ok response', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ status: 404 })))
+    fakeHttpResponder = () => ({ status: 404 })
     expect(await fetchArtifactHubIndexForRepo('https://charts.example.com')).toBeNull()
   })
 
-  it('returns null when fetch throws', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('timeout') }))
+  it('returns null when the transport throws', async () => {
+    fakeHttpResponder = () => { throw new Error('timeout') }
     expect(await fetchArtifactHubIndexForRepo('https://charts.example.com')).toBeNull()
+  })
+
+  // Issue #4414's folded variant: the guard must refuse an internal
+  // registry-chart URL before any connection is attempted, and the
+  // refusal reads as null — the same polarity an unreachable public
+  // chart repo already carries.
+  it('returns null for a loopback chart repo URL (guard refusal, no connection)', async () => {
+    // fakeHttpResponder throws if reached; the guard rejects the literal
+    // before node:http is asked to dial it.
+    fakeHttpResponder = () => { throw new Error('guard bypassed: connection attempted') }
+    expect(await fetchArtifactHubIndexForRepo('http://127.0.0.1:8080')).toBeNull()
+    expect(await fetchArtifactHubIndexForRepo('http://localhost:8080/charts')).toBeNull()
+  })
+
+  it('returns null for a private/link-local chart repo URL (guard refusal, no connection)', async () => {
+    fakeHttpResponder = () => { throw new Error('guard bypassed: connection attempted') }
+    expect(await fetchArtifactHubIndexForRepo('http://10.0.0.5:8080')).toBeNull()
+    expect(await fetchArtifactHubIndexForRepo('http://169.254.169.254/latest/meta-data/')).toBeNull()
+    expect(await fetchArtifactHubIndexForRepo('http://[::ffff:127.0.0.1]:9090/charts')).toBeNull()
+  })
+
+  it('returns null for a non-http(s) scheme (guard refusal)', async () => {
+    fakeHttpResponder = () => { throw new Error('guard bypassed: connection attempted') }
+    expect(await fetchArtifactHubIndexForRepo('file:///etc/passwd')).toBeNull()
   })
 })
 
