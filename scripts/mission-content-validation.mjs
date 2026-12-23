@@ -35,9 +35,10 @@
  */
 import { readFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
+import { isIP } from 'node:net'
 import { parse as parseYaml } from 'yaml'
 import { createLogger } from './lib/logger.mjs'
-import { isSafeFetchUrlLiteral } from './lib/url-fetch-guard.mjs'
+import { isSafeFetchUrlLiteral, isPrivateOrReservedIp } from './lib/url-fetch-guard.mjs'
 
 const log = createLogger('mission-content-validation')
 
@@ -209,6 +210,36 @@ export function defaultCheckUrl(url) {
 }
 
 /**
+ * Extracts the registry host a `crane digest` probe would dial, or null
+ * when the reference carries no registry component.
+ *
+ * go-containerregistry's reference parsing treats the first `/`-separated
+ * component as the registry exactly when it contains `.` or `:` or equals
+ * `localhost`; anything else is a namespace on the default docker.io
+ * (issue #4414). The host is normalized by parsing it through the WHATWG
+ * URL parser (`new URL('http://<component>/')`), which strips the port and
+ * brackets and canonicalizes alternate IPv4 notations — `0x7f.0.0.1`,
+ * `127.1`, `2130706433` and `0177.0.0.1` all parse to `127.0.0.1` — the
+ * same normalization `validateSchemeAndLiteralHost` gets for free on URL
+ * hosts, so a hex/decimal/shorthand loopback literal cannot slip past the
+ * `isIP` check here the way it can when the raw string is inspected.
+ * Returns null when the component does not name a registry.
+ */
+function registryHostOfImageRef(img) {
+  const first = img.split('/')[0]
+  if (!first.includes('.') && !first.includes(':') && first.toLowerCase() !== 'localhost') {
+    return null
+  }
+  try {
+    return new URL(`http://${first}/`).hostname.replace(/^\[|\]$/g, '')
+  } catch {
+    // Unparseable as a host (e.g. a bare `[` fragment): treat as a named
+    // registry, which the caller's literal checks then pass on to DNS.
+    return first
+  }
+}
+
+/**
  * Validates a container image reference before it is placed into a
  * `crane digest` argv element (ruling on kubestellar/kubestellar-mcp#1399:
  * a user-controlled string must pass a named validator before it reaches a
@@ -221,11 +252,27 @@ export function defaultCheckUrl(url) {
  * mission referencing a nonexistent image would pass the existence check.
  * Image references are `[registry/][namespace/]repo[:tag][@digest]` and
  * never begin with `-`; anything else is rejected before the exec.
+ *
+ * The registry host is also checked against the shared private/reserved-IP
+ * boundary (issue #4414): `crane digest` opens a connection to whatever
+ * registry the ref names, and this validator runs on `pull_request` with
+ * no fork gate, so a PR-controlled `10.0.0.1:5000/repo` or
+ * `169.254.169.254/repo` or `localhost:5000/repo` would make the
+ * GitHub-hosted runner dial it — the same CWE-918 probe the URL-shaped
+ * guards reject for curl. Reuses `isPrivateOrReservedIp` from
+ * `lib/url-fetch-guard.mjs` so the boundary cannot drift from the curl-side
+ * guard. Literal-only, the same scope `validateProbeUrl` draws: a registry
+ * that is a real DNS name resolving privately at connect time is the
+ * tracked TOCTOU class, out of scope here.
  */
 export function validateContainerImageRef(img) {
   if (typeof img !== 'string' || img === '' || img.startsWith('-')) {
     return false
   }
+  const registryHost = registryHostOfImageRef(img)
+  if (registryHost === null) return true
+  if (registryHost.toLowerCase() === 'localhost') return false
+  if (isIP(registryHost) && isPrivateOrReservedIp(registryHost)) return false
   return true
 }
 

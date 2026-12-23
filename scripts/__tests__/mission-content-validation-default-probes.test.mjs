@@ -128,6 +128,75 @@ describe("mission-content-validation validateContainerImageRef (#4007)", () => {
     ).toBe(true)
   })
 
+  // Issue #4414: `crane digest` opens a connection to whatever registry the
+  // ref names, and this validator runs on `pull_request` with no fork gate,
+  // so a PR-controlled registry host naming a loopback/private/link-local/
+  // metadata address would make the GitHub-hosted runner dial it — the same
+  // CWE-918 probe `validateProbeUrl` rejects for the curl side. The registry
+  // host must pass the shared `isPrivateOrReservedIp` boundary.
+  it('rejects a private IPv4 registry host with a port (#4414)', () => {
+    expect(validateContainerImageRef('10.0.0.1:5000/foo')).toBe(false)
+    expect(validateContainerImageRef('192.168.1.5/foo')).toBe(false)
+    expect(validateContainerImageRef('100.64.0.1/foo')).toBe(false)
+  })
+
+  it('rejects the cloud-metadata link-local registry host (#4414)', () => {
+    expect(validateContainerImageRef('169.254.169.254:80/latest')).toBe(false)
+  })
+
+  it('rejects a localhost registry host with and without a port (#4414)', () => {
+    expect(validateContainerImageRef('localhost:5000/foo')).toBe(false)
+    expect(validateContainerImageRef('localhost/foo')).toBe(false)
+  })
+
+  it('rejects loopback/unspecified/multicast IPv4 registry hosts (#4414)', () => {
+    expect(validateContainerImageRef('127.0.0.1/foo')).toBe(false)
+    expect(validateContainerImageRef('0.0.0.0/foo')).toBe(false)
+    expect(validateContainerImageRef('224.0.0.1/foo')).toBe(false)
+  })
+
+  it('rejects an IPv6 loopback registry literal, bracketed with a port (#4414)', () => {
+    expect(validateContainerImageRef('[::1]:5000/foo')).toBe(false)
+    expect(validateContainerImageRef('[::ffff:127.0.0.1]:5000/foo')).toBe(false)
+  })
+
+  it('rejects alternate-notation IPv4 registry hosts the URL parser canonicalizes (#4414)', () => {
+    // `0x7f.0.0.1`, `127.1` and `0177.0.0.1` contain a dot, so
+    // go-containerregistry treats them as the registry; parsing the
+    // component through `new URL()` canonicalizes each to `127.0.0.1`,
+    // which `isIP` then flags — the same normalization the URL-shaped
+    // guards get from the URL parser itself.
+    expect(validateContainerImageRef('0x7f.0.0.1/foo')).toBe(false)
+    expect(validateContainerImageRef('127.1/foo')).toBe(false)
+    expect(validateContainerImageRef('0177.0.0.1/foo')).toBe(false)
+  })
+
+  it('accepts a registry host that is a real DNS name, with and without a port (#4414)', () => {
+    // Literal-only boundary, the same scope `validateProbeUrl` draws: a
+    // registry that is a DNS name is resolved by crane at connect time
+    // (the tracked TOCTOU class, out of scope for this validator).
+    expect(validateContainerImageRef('myregistry.example.com:5000/team/app:1')).toBe(true)
+    expect(validateContainerImageRef('docker.io/library/nginx:latest')).toBe(true)
+  })
+
+  it('accepts a decimal-only first component as a docker.io namespace, not a registry (#4414)', () => {
+    // No dot, no colon, not `localhost`: go-containerregistry parses
+    // `2852039166/foo` as namespace `2852039166` on index.docker.io, so
+    // the probe dials docker.io, never the decimal literal.
+    expect(validateContainerImageRef('2852039166/foo')).toBe(true)
+  })
+
+  it('defaultCheckImage returns false for private-registry refs without invoking crane (#4414)', () => {
+    // PATH points at an empty dir: if the validator were bypassed and crane
+    // actually invoked, the binary lookup would throw — the assert is that
+    // the rejected ref never reaches it under a real PATH either (the exec
+    // is unreachable for rejected refs by construction of defaultCheckImage).
+    process.env.PATH = '/var/empty'
+    expect(defaultCheckImage('10.0.0.1:5000/foo')).toBe(false)
+    expect(defaultCheckImage('169.254.169.254:80/latest')).toBe(false)
+    expect(defaultCheckImage('localhost:5000/foo')).toBe(false)
+  })
+
   it('defaultCheckImage returns false for flag-shaped refs without invoking crane', () => {
     // PATH points at an empty dir: if the validator were bypassed and crane
     // actually invoked, the binary lookup would throw and still return
