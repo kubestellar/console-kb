@@ -79,7 +79,6 @@ const BASELINE_FINDINGS = [
   ['fixes/cncf-generated/open-webui/open-webui-929-feat-allow-login-without-authentication.json', 'Dangerous: rm -rf with root/home path'],
   ['fixes/cncf-generated/podman-container-tools/podman-container-tools-17313-bug-vscode-devcontainers-features-feature-fails-on-.json', 'Resolution contains unfilled PR template'],
   ['fixes/cncf-generated/podman-container-tools/podman-container-tools-20418-podman-restart-service-does-not-restart-unless-stop.json', 'Resolution contains unfilled PR template'],
-  ['fixes/cncf-install/install-containerssh.json', 'Dangerous: rm -rf with root/home path'],
   ['fixes/cncf-install/install-kcp.json', 'Dangerous: rm -rf with root/home path'],
   ['fixes/cncf-install/install-notary-project.json', 'Dangerous: rm -rf with root/home path'],
   ['fixes/cncf-install/install-porter.json', 'Dangerous: rm -rf with root/home path'],
