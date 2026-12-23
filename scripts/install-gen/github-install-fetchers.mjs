@@ -22,6 +22,7 @@
  */
 import { githubApiResponse as githubApi } from '../lib/cncf-github-client.mjs'
 import { fetchReadme, fetchRepoMeta, HELM_DIRS, KUSTOMIZE_DIRS } from '../lib/repo-context.mjs'
+import { safeFetch } from '../lib/url-fetch-guard.mjs'
 
 // ─── GitHub API helpers ──────────────────────────────────────────────
 export async function fetchRawFile(owner, repo, path) {
@@ -144,13 +145,25 @@ export async function fetchArtifactHubChart(projectName) {
   }
 }
 
+/**
+ * Fetches a Helm chart repo's index.yaml body, or null on any failure.
+ *
+ * `helmRepoUrl` is the same LLM-synthesized/mission-content string the
+ * sibling `checkHelmRepoUrl` (lib/helm-sources.mjs) documents the threat
+ * model for, so the fetch goes through `safeFetch` (issue #4414's folded
+ * variant): the shared guard rejects non-http(s) schemes, `localhost`,
+ * and loopback/private/link-local/metadata/cloud-CGNAT literals — bracketed
+ * IPv6 included — and pins the DNS resolution used for validation to the
+ * one used for the connection, closing the TOCTOU/DNS-rebinding gap a
+ * separate pre-check cannot. A guard refusal throws here and lands in the
+ * catch, returning null: the same polarity an unreachable chart repo
+ * already carries, never a report verdict.
+ */
 export async function fetchArtifactHubIndexForRepo(helmRepoUrl) {
   try {
-    const response = await fetch(`${helmRepoUrl}/index.yaml`, {
-      signal: AbortSignal.timeout(8000),
-    })
+    const response = await safeFetch(`${helmRepoUrl}/index.yaml`, { timeoutMs: 8000 })
     if (!response.ok) return null
-    return response.text()
+    return await response.text()
   } catch {
     return null
   }
