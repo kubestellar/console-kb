@@ -2296,6 +2296,62 @@ and the landing PR flipped the recorded-broken-state constant
 `LEG_BINDING_LANDED` to `true` and dropped this banner in the same
 change, exactly as it did.
 
+#### The `alert_failure_count`/`alert_total_runs` legs' step-update (the record step's fourth-window magnitude bindings, the #4421 folded finding)
+
+**Not yet landed** (the script half is on `master`; the workflow half
+needs a workflows-capable lane, held here and pinned by
+`scripts/__tests__/alert-health-magnitude-wiring-doc-drift.test.mjs`
+in both directions). The legs' script half: `canary-summary` reads
+optional `ALERT_FAILURE_COUNT` / `ALERT_TOTAL_RUNS` env with the
+absent-measurement defaults (the literal `unknown`, never a number)
+and the polarity-only cross-checks against `ALERT_HEALTH` (a bound
+count must be a non-negative integer; a count bound while
+`ALERT_HEALTH` reads `unknown` is a broken binding that exits 1
+before any emission), `buildCanarySummaryRecord` emits the
+`alert_failure_count` / `alert_total_runs` keys, and
+`CANARY_SUMMARY_ROWS` renders both rows beside `alert_health`. This
+is issue #4299's magnitude class one window later: the health step
+publishes its `failure_count`/`total` pair to `$GITHUB_OUTPUT`
+ahead of its `-eq 0` guard (lines 130-131 of
+`.github/workflows/alert-canary.yml`), the alarm body it files
+carries the pair, and the record bound only the window's outcome -
+so the pair that says how many of the alert's runs are failing, of
+how many, died in the step log while the tracker got it. The pair
+is the verdict's denominator story:
+`failure_count=0, total=0` is the liveness step's alarm (an empty
+window), while `failure_count=0, total=100` is a measured-clean
+fleet - indistinguishable magnitudes with opposite meanings.
+
+The applied bindings, in the `Write canary outcome record` step's
+env map in `.github/workflows/alert-canary.yml` (after the
+`ALERT_HEALTH:` line, which stays; the step keeps its name, its
+`if: always()` and its run line - only the two bindings are new):
+
+```yaml
+          # The fourth window's magnitude legs: the health step
+          # publishes its pair ahead of its -eq 0 guard, so both
+          # counts reach this record on every measured path. The
+          # absent-measurement default matches the other magnitude
+          # legs (PATROL_RUN_COUNT / LATE_COUNT).
+          ALERT_FAILURE_COUNT: ${{ steps.alert-health.outputs.failure_count || 'unknown' }}
+          ALERT_TOTAL_RUNS: ${{ steps.alert-health.outputs.total || 'unknown' }}
+```
+
+(Applier notes: both bindings carry `|| 'unknown'`, the
+absent-measurement polarity every leg of this record takes - a
+skipped or dead step leaves its output unset, and an unset output
+must read `unknown`, never a fake zero; the mode's cross-check
+exits 1 on a numeric count under an `unknown` outcome leg, so a
+half-bound step fails loudly rather than emitting a partial record.
+The `total` binding reads the output key the step names `total=`,
+which is `steps.alert-health.outputs.total` - not
+`total_runs`, the env var name this record uses for the same value;
+the two names differ deliberately, the env name describing its role
+in the record and the output key the shape the step publishes.
+Until this update lands, every canary record reads
+`alert_failure_count` and `alert_total_runs` as the literal
+`unknown`, which is the correct absent-measurement reading.)
+
 ### Spec 17: `codeql.yml` / `scorecard.yml` / `stale.yml` scan-summary steps (the last Scope-table workflows with no structured record)
 
 **Landed.** The tested script half exists on `master`:
