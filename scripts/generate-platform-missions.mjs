@@ -51,7 +51,14 @@ export { LLM_TIMEOUT_MS }
 const TARGET_PLATFORMS = process.env.TARGET_PLATFORMS
   ? process.env.TARGET_PLATFORMS.split(',').map(s => s.trim()).filter(Boolean)
   : null
-import { DRY_RUN, BATCH_INDEX, BATCH_SIZE } from './lib/batch-env.mjs'
+// Batch-env parsing (BATCH_INDEX/BATCH_SIZE/DRY_RUN) is deliberately
+// inline in runGeneration() on the injected `env` object rather than
+// imported from scripts/lib/batch-env.mjs: the read-once module
+// constants are incompatible with the env-injection seam the in-process
+// tests drive, and the two shapes also differ for an empty-string
+// BATCH_INDEX (NaN vs null/unbatched — pinned by the runGeneration
+// suite's empty-string arm). Importing both parsers in one file left the
+// module constants dead (issue #4420); keep this file single-sourced.
 import { createLogger } from './lib/logger.mjs'
 import {
   buildPlatformGenerationSummaryRecord,
