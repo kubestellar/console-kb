@@ -47,16 +47,16 @@ describe('mission-safety-catalog-scan.mjs CLI', () => {
   it('exits 1 and names the growth when findings exceed the baseline', () => {
     withTempRepo(dir => {
       mkdirSync(join(dir, 'fixes'), { recursive: true })
-      // The committed baseline (28) is read from beside the script, so
-      // write 29 erroring files to outgrow it and pin the exit-1 branch
+      // The committed baseline (27) is read from beside the script, so
+      // write 28 erroring files to outgrow it and pin the exit-1 branch
       // end to end.
-      for (let i = 0; i < 29; i++) {
+      for (let i = 0; i < 28; i++) {
         writeFileSync(join(dir, 'fixes', `bad-${i}.json`), 'rm -rf /')
       }
       const result = runScan(dir, ['--root', dir])
       expect(result.status).toBe(1)
       expect(result.stdout).toContain('::error file=fixes/bad-0.json::Dangerous: rm -rf with root/home path')
-      expect(result.stderr).toMatch(/Catalog safety findings grew: 29 > baseline 28/)
+      expect(result.stderr).toMatch(/Catalog safety findings grew: 28 > baseline 27/)
     })
   })
 
