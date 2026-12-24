@@ -1531,6 +1531,52 @@ works from any checkout between runs: `ALERT_ISSUE_JOB_STATUS=success
 ALERT_ISSUE_ACTION=comment REPOSITORY=kubestellar/console-kb node
 scripts/alert-issue-summary.mjs`.
 
+A twelfth gap of the same family existed on the dedup ledger's own
+merge step: `scripts/merge-search-state.mjs` - the CLI the
+`collect` job's "Merge search state files" step of
+`cncf-mission-gen.yml` has invoked since #3197 - was the one
+remaining workflow-invoked script whose runs left no bounded,
+machine-readable record. Verified live on run 51261580870
+(2026-12-23, all jobs green): the step's whole output was one
+free-text line (`Merged search state: 264 projects`), while every
+sibling a workflow invokes already emitted one
+(`schema-validation-summary`, `mission-scan-summary`, the three
+generation records, `startup-failure-patrol-summary`,
+`burst-tracker-close-audit-summary`, `alert-canary-summary` and the
+rest). This is the step that owns the ledger #4176's ~weekly wipe
+incident lived on, and the two corrupt-base paths did post
+`$GITHUB_STEP_SUMMARY` warnings - but the healthy path and the
+self-heal path left the one free-text line, and the per-batch parse
+failures died as individual `log.warn` lines with no aggregate: a
+week where every batch artifact arrived torn read, in the record
+universe, identically to a clean one. The record has landed, and it
+needed no workflow edit at all - the step already ran the script
+(the difference from the eighth/tenth/eleventh gaps, whose workflow
+halves needed a workflows-capable lane): `buildMergeSummaryRecord`
+in `scripts/lib/search-state-merge.mjs` (beside the merge algorithm
+and the #4176 `corruptBaseDecision` it reports on) builds the
+bounded `search-state-merge-summary` record - `status`
+(`pass`/`self_heal`/`guard_tripped`), `base_projects` (the salvaged
+count on a corrupt base, the number the guard decided on),
+`batch_files`, `batch_parse_failures`, `merged_projects` - which the
+CLI emits through the shared `summary()` helper on every path,
+emit-before-exit on the guard-tripped one (the #4176 exit-1 run is
+the one whose counts a triage reads first), and mirrors into
+`$GITHUB_STEP_SUMMARY` as a table through
+`SEARCH_STATE_MERGE_ROWS`. A `self_heal` reads at info level (the
+#3568 wedge fix firing is detection, not failure); only
+`guard_tripped` reads error, matching the record's own level rule.
+The event is registered in `render-ci-step-summary.mjs`'s
+`KNOWN_EVENTS`, coverage is in-process in
+`scripts/__tests__/merge-search-state-cli.test.mjs` and
+`scripts/__tests__/search-state-merge.test.mjs`, and the
+`scripts/__tests__/search-state-merge-summary-wiring-doc-drift.test.mjs`
+suite holds the wiring in both directions: a workflow that drops its
+`node scripts/merge-search-state.mjs` line goes red there while this
+entry says the record is wired. The by-hand form works from any
+checkout between runs: `cd <tmpdir with the state files> && node
+scripts/merge-search-state.mjs`.
+
 ## References
 
 

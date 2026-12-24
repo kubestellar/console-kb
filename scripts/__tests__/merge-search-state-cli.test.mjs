@@ -33,12 +33,18 @@ const SCRIPT_URL = pathToFileURL(SCRIPT).href
 async function runIn(cwd) {
   const prevCwd = process.cwd()
   const logs = []
+  const stdoutWrites = []
   const stderrWrites = []
   const exit = { called: false, code: 0 }
   const logSpy = vi.spyOn(console, 'log').mockImplementation((m) => logs.push(String(m)))
-  // merge-search-state.mjs logs warnings/errors via the shared structured
-  // logger (scripts/lib/logger.mjs), which writes JSON lines directly to
-  // process.stderr instead of calling console.warn/console.error — see #3599.
+  // The shared structured logger (scripts/lib/logger.mjs) writes both its
+  // per-event JSON lines (stderr) and its summary() records (stdout)
+  // directly to the process streams instead of console.* — see #3599 —
+  // so the search-state-merge-summary record needs the stdout spy too.
+  const stdoutSpy = vi.spyOn(process.stdout, 'write').mockImplementation((m) => {
+    stdoutWrites.push(String(m))
+    return true
+  })
   const stderrSpy = vi.spyOn(process.stderr, 'write').mockImplementation((m) => {
     stderrWrites.push(String(m))
     return true
@@ -56,10 +62,16 @@ async function runIn(cwd) {
       if (e.message !== '__PROCESS_EXIT__') throw e
     }
     const status = exit.called ? exit.code : 0
-    return { status, stdout: logs.join('\n'), stderr: stderrWrites.join('\n') }
+    return {
+      status,
+      stdout: logs.join('\n'),
+      record: stdoutWrites.join('\n'),
+      stderr: stderrWrites.join('\n'),
+    }
   } finally {
     process.chdir(prevCwd)
     logSpy.mockRestore()
+    stdoutSpy.mockRestore()
     stderrSpy.mockRestore()
     exitSpy.mockRestore()
   }
@@ -212,7 +224,13 @@ describe('merge-search-state.mjs CLI', () => {
     }
   })
 
-  it('does not write a job summary when the base search-state.json is valid', async () => {
+  it('does not write a job-summary warning when the base search-state.json is valid (only the record table)', async () => {
+    // Before the search-state-merge-summary record, a valid base wrote
+    // NOTHING to the job summary; now the run appends exactly its own
+    // bounded table and no corrupt-base warning beside it. The old
+    // assertion (summary === '') was the gap this record closes: the
+    // healthy path left the step's whole story in the one free-text
+    // stdout line.
     writeFileSync(
       join(workdir, 'search-state.json'),
       JSON.stringify({ projects: { 'ok/repo': { github: { processedIds: ['a'] } } } }),
@@ -224,7 +242,14 @@ describe('merge-search-state.mjs CLI', () => {
     try {
       const result = await runIn(workdir)
       expect(result.status).toBe(0)
-      expect(readFileSync(summaryPath, 'utf8')).toBe('')
+      const summary = readFileSync(summaryPath, 'utf8')
+      expect(summary).toContain('## Search State Merge')
+      expect(summary).toContain('| Status | pass |')
+      expect(summary).toContain('| Base projects | 1 |')
+      expect(summary).toContain('| Merged projects | 1 |')
+      // The corrupt-base warnings stay on the corrupt paths only.
+      expect(summary).not.toContain('self-healed')
+      expect(summary).not.toContain('guard tripped')
     } finally {
       if (prevSummary === undefined) delete process.env.GITHUB_STEP_SUMMARY
       else process.env.GITHUB_STEP_SUMMARY = prevSummary
@@ -424,5 +449,161 @@ describe('merge-search-state.mjs CLI', () => {
     expect(merged.projects).toEqual({})
     // Base file was overwritten
     expect(existsSync(join(workdir, 'search-state.json'))).toBe(true)
+  })
+
+  describe('search-state-merge-summary record (the workflow-invoked CLI\'s structured output)', () => {
+    it('emits the pass record on the healthy path: base projects, batch files, and merged count', async () => {
+      writeFileSync(
+        join(workdir, 'search-state.json'),
+        JSON.stringify({
+          version: 1,
+          lastUpdated: '2020-01-01T00:00:00.000Z',
+          projects: {
+            'foo/bar': { github: { processedIds: ['a'], lastSearched: '2020-01-01' } },
+          },
+        }),
+      )
+      writeFileSync(
+        join(workdir, 'search-state-0.json'),
+        JSON.stringify({
+          projects: {
+            'baz/qux': { reddit: { processedIds: ['x'], lastSearched: '2022-06-15' } },
+          },
+        }),
+      )
+
+      const result = await runIn(workdir)
+
+      expect(result.status).toBe(0)
+      // The record is one bounded JSON line on stdout beside the
+      // free-text line, through the shared summary() helper.
+      const line = result.record
+        .split('\n')
+        .map((l) => l.trim())
+        .find((l) => l.startsWith('{"event":"search-state-merge-summary"'))
+      expect(line).toBeTruthy()
+      const record = JSON.parse(line)
+      expect(record).toEqual({
+        event: 'search-state-merge-summary',
+        level: 'info',
+        status: 'pass',
+        base_projects: 1,
+        batch_files: 1,
+        batch_parse_failures: 0,
+        merged_projects: 2,
+      })
+    })
+
+    it('aggregates the per-batch parse failures into the record (the count the log.warn lines never totaled)', async () => {
+      writeFileSync(join(workdir, 'search-state-0.json'), '{ broken')
+      writeFileSync(join(workdir, 'search-state-1.json'), 'also not json')
+      writeFileSync(
+        join(workdir, 'search-state-2.json'),
+        JSON.stringify({
+          projects: { 'ok/repo': { github: { processedIds: ['a'] } } },
+        }),
+      )
+
+      const result = await runIn(workdir)
+
+      expect(result.status).toBe(0)
+      const line = result.record
+        .split('\n')
+        .map((l) => l.trim())
+        .find((l) => l.startsWith('{"event":"search-state-merge-summary"'))
+      const record = JSON.parse(line)
+      expect(record.batch_files).toBe(3)
+      expect(record.batch_parse_failures).toBe(2)
+      expect(record.status).toBe('pass')
+      expect(record.merged_projects).toBe(1)
+    })
+
+    it('emits the self_heal record at info level when the corrupt base is below the ledger threshold', async () => {
+      writeFileSync(join(workdir, 'search-state.json'), 'not json at all')
+      writeFileSync(
+        join(workdir, 'search-state-0.json'),
+        JSON.stringify({
+          projects: { 'fresh/repo': { github: { processedIds: ['a'] } } },
+        }),
+      )
+
+      const result = await runIn(workdir)
+
+      expect(result.status).toBe(0)
+      const line = result.record
+        .split('\n')
+        .map((l) => l.trim())
+        .find((l) => l.startsWith('{"event":"search-state-merge-summary"'))
+      const record = JSON.parse(line)
+      // A self-heal is the #3568 wedge fix firing, not a merge
+      // failure: info level, so a wired step does not redden a run
+      // the guard correctly self-healed.
+      expect(record.level).toBe('info')
+      expect(record.status).toBe('self_heal')
+      expect(record.base_projects).toBe(0)
+      expect(record.merged_projects).toBe(1)
+    })
+
+    it('emits the guard_tripped record BEFORE the exit 1 (emit-before-exit, the patrol-summary contract)', async () => {
+      // A torn base carrying a real ledger: the guard refuses to
+      // self-heal and the run stops for triage, but the record - the
+      // one artifact naming the salvaged ledger size - must ride the
+      // failed path too.
+      const state = {
+        version: 1,
+        lastUpdated: '2026-12-10T06:34:32.276Z',
+        projects: Object.fromEntries(
+          Array.from({ length: 60 }, (_, i) => [
+            `proj${i}/repo`,
+            { github: { processedIds: [`id${i}`], lastSearched: '2026-12-01' } },
+          ]),
+        ),
+      }
+      writeFileSync(join(workdir, 'search-state.json'), `${JSON.stringify(state, null, 2)}\n}`)
+
+      const result = await runIn(workdir)
+
+      expect(result.status).toBe(1)
+      const line = result.record
+        .split('\n')
+        .map((l) => l.trim())
+        .find((l) => l.startsWith('{"event":"search-state-merge-summary"'))
+      expect(line).toBeTruthy()
+      const record = JSON.parse(line)
+      expect(record.level).toBe('error')
+      expect(record.status).toBe('guard_tripped')
+      // The salvaged ledger size the guard decided on: the number a
+      // triage reads first, previously reconstructible only by
+      // re-running the salvage by hand.
+      expect(record.base_projects).toBe(60)
+      // Nothing was merged or written on this path.
+      expect(record.merged_projects).toBe(0)
+      expect(record.batch_files).toBe(0)
+    })
+
+    it('appends the record table to $GITHUB_STEP_SUMMARY when set (the in-process mirror the ROWS spec drives)', async () => {
+      writeFileSync(
+        join(workdir, 'search-state.json'),
+        JSON.stringify({ projects: { 'ok/repo': { github: { processedIds: ['a'] } } } }),
+      )
+      const summaryPath = join(workdir, 'step-summary.md')
+      closeSync(openSync(summaryPath, 'w'))
+      const prevSummary = process.env.GITHUB_STEP_SUMMARY
+      process.env.GITHUB_STEP_SUMMARY = summaryPath
+      try {
+        const result = await runIn(workdir)
+        expect(result.status).toBe(0)
+        const summary = readFileSync(summaryPath, 'utf8')
+        expect(summary).toContain('## Search State Merge')
+        expect(summary).toContain('| Status | pass |')
+        expect(summary).toContain('| Base projects | 1 |')
+        expect(summary).toContain('| Batch files | 0 |')
+        expect(summary).toContain('| Batch parse failures | 0 |')
+        expect(summary).toContain('| Merged projects | 1 |')
+      } finally {
+        if (prevSummary === undefined) delete process.env.GITHUB_STEP_SUMMARY
+        else process.env.GITHUB_STEP_SUMMARY = prevSummary
+      }
+    })
   })
 })

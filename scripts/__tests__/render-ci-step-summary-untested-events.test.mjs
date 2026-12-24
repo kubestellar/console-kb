@@ -472,4 +472,60 @@ describe('render-ci-step-summary.mjs renderSummary - previously unrendered event
     expect(renderSummary(inputError)).toContain('| Result | ❌ fail |')
     expect(renderSummary(inputError)).not.toContain('| Result | ✅ current |')
   })
+
+  it('renders the search-state-merge-summary status split: pass, self_heal, and guard_tripped (the merge CLI record, issue #4421 folded variant)', () => {
+    // Shape scripts/merge-search-state.mjs's emitSummaryRecord sends
+    // through log.summary(): buildMergeSummaryRecord's keys, all
+    // bounded primitives (a status vocabulary word and four counts).
+    // `pass` is the normal merge; `self_heal` is the #3568 wedge fix
+    // firing on a corrupt base below the #4176 ledger threshold
+    // (info level - the detection working, not a failure);
+    // `guard_tripped` is the guard refusing to erase a real ledger
+    // (the CLI exits 1 after emitting).
+    const pass = JSON.stringify({
+      event: 'search-state-merge-summary',
+      level: 'info',
+      status: 'pass',
+      base_projects: 264,
+      batch_files: 14,
+      batch_parse_failures: 0,
+      merged_projects: 264,
+    })
+    expect(renderSummary(pass)).toContain('| Status | pass |')
+    expect(renderSummary(pass)).toContain('| Base projects | 264 |')
+    expect(renderSummary(pass)).toContain('| Batch files | 14 |')
+    expect(renderSummary(pass)).toContain('| Batch parse failures | 0 |')
+    expect(renderSummary(pass)).toContain('| Merged projects | 264 |')
+    expect(renderSummary(pass)).toContain('| Result | ✅ pass |')
+
+    const selfHeal = JSON.stringify({
+      event: 'search-state-merge-summary',
+      level: 'info',
+      status: 'self_heal',
+      base_projects: 0,
+      batch_files: 14,
+      batch_parse_failures: 1,
+      merged_projects: 212,
+    })
+    expect(renderSummary(selfHeal)).toContain('| Status | self_heal |')
+    // The aggregated parse-failure count the per-batch log.warn lines
+    // never totaled, now a row a reader can see.
+    expect(renderSummary(selfHeal)).toContain('| Batch parse failures | 1 |')
+    expect(renderSummary(selfHeal)).toContain('| Result | ⚠️ self_heal |')
+    expect(renderSummary(selfHeal)).not.toContain('| Result | ❌')
+
+    const guardTripped = JSON.stringify({
+      event: 'search-state-merge-summary',
+      level: 'error',
+      status: 'guard_tripped',
+      base_projects: 60,
+      batch_files: 0,
+      batch_parse_failures: 0,
+      merged_projects: 0,
+    })
+    expect(renderSummary(guardTripped)).toContain('| Status | guard_tripped |')
+    expect(renderSummary(guardTripped)).toContain('| Base projects | 60 |')
+    expect(renderSummary(guardTripped)).toContain('| Result | 🛑 guard_tripped |')
+    expect(renderSummary(guardTripped)).not.toContain('| Result | ✅')
+  })
 })
