@@ -2932,3 +2932,119 @@ audit trail (no gate named the workflow either way until
 state in the same change as this note). The script's import chain is
 node-builtin-only, so the auto-review job that invokes it needs no
 `npm ci`, the same property the build-index invocation relies on.
+
+### Spec 21: `scripts-tests.yml` workflow-inline-drift summary step (the gate family's last job with no structured record, from #4432)
+
+Not yet landed. The tested script half exists on `master`:
+`scripts/inline-drift-summary.mjs` with its pure helpers in
+`scripts/lib/inline-drift-summary.mjs`, emitting the bounded
+`inline-drift-summary` record (status `pass`/`warn`/`fail`/`unknown`,
+job, workflow_count, run_block_count, pair_count, warning_only,
+repository) through `lib/logger.mjs`'s `summary()` helper plus the
+`$GITHUB_STEP_SUMMARY` table via the shared
+`lib/step-summary-table.mjs`, keyed on the gate job's own outcome
+through `GATE_JOB_STATUS` - never on the job's log, because the log
+is exactly what the gap leaves empty - with `workflow_count` and
+`run_block_count` derived at run time from the same
+`.github/workflows/` directory the gate scans (never a pasted
+constant, the homebrew-tap #810 lesson) and `pair_count` reading the
+gate's own published count with the literal-`unknown`
+absent-measurement default. Pinned by
+`scripts/__tests__/inline-drift-summary.test.mjs` (in-process, per
+the CLI entry coverage floor), registered in
+`render-ci-step-summary.mjs`'s `KNOWN_EVENTS` (its rows in
+`INLINE_DRIFT_SUMMARY_ROWS`), and rendered by the render suite
+(`render-ci-step-summary-untested-events.test.mjs`). The event's
+result arm keeps the gate's polarity: `warn` is the gate DETECTING
+drifted copies its warning-only ceiling (`WARNING_ONLY`, the
+#1200 one-release ruling shape) held green - info level, exit 0, the
+same distinction `patrol-summary` draws for `burst`; `fail` covers
+failure/cancelled/skipped job outcomes alike (a skipped check is no
+window at all); `unknown` must never read as a pass.
+
+The gap: the `workflow-inline-drift` job of
+`.github/workflows/scripts-tests.yml` runs
+`python3 scripts/__tests__/check-workflow-inline-drift.test.py` and
+`python3 scripts/check_workflow_inline_drift.py`, and its runs leave
+no `*_SUMMARY:` line in the step log, no `$GITHUB_STEP_SUMMARY`
+entry, no scanned counts (verified live on run 51490387124,
+2026-12-24: zero `{"event":"...-summary"}` matches in the downloaded
+job log, while the same run's three sibling jobs - the test job, the
+duplication ratchet, the exec-site ledger - each emit theirs). It is
+the last job in that workflow without one, and the one gate in the
+file whose exit contract is warning-only, so a drifted-copy tree, a
+clean tree and a silently no-op tree all read identically green from
+the Summary tab. This is the #4023 gate-summaries class's fourth
+instance; the job landed 2026-12-17 (with the #4156 rewiring), one
+week after that finding closed the class for its two sibling ratchet
+jobs. This section is the durable in-repo home for the step YAML the
+workflow half needs (the #4065 closing-keyword convention; tracked as
+#4432).
+
+The job's `run:` block currently ends at the gate invocation. The
+replacement appends the summary step invocation and publishes the
+gate's pair count first (the whole `run:` block, the gate's two lines
+unchanged at the top):
+
+```yaml
+      - name: Check inline workflow-logic copies for drift
+        # Gate for #4156 ... (the existing comment block stays)
+        id: gate
+        run: |
+          python3 scripts/__tests__/check-workflow-inline-drift.test.py
+          python3 scripts/check_workflow_inline_drift.py
+      - name: Write inline-drift outcome record
+        # Spec 21: the gate job's own record, so a green run leaves a
+        # grep-able line naming the input universe it scanned (28
+        # workflows / 86 run blocks at the landing) and the drifted
+        # pairs it measured, and a warning-only window reads warn,
+        # never pass. Keyed on the JOB's outcome through
+        # GATE_JOB_STATUS, never on the log (the log is what the gap
+        # leaves empty); the counts are derived at run time from the
+        # same directory the gate scans.
+        if: always()
+        env:
+          GATE_JOB_STATUS: ${{ job.status }}
+          DRIFTED_PAIRS: ${{ steps.gate.outputs.pair_count || '' }}
+          REPOSITORY: ${{ github.repository }}
+        run: node scripts/inline-drift-summary.mjs
+```
+
+The gate script itself needs one small addition for the
+`DRIFTED_PAIRS` binding to read a measured count: publish the pair
+count to `$GITHUB_OUTPUT` before its exit paths
+(`echo "pair_count=<N>" >> "$GITHUB_OUTPUT"` inside
+`check_workflow_inline_drift.py`'s `main()`, ahead of the warning-only
+exit 0 and the enforcement exit 1), and give the gate step an
+`id: gate`. An `if: always()` summary STEP (not a job) is correct
+here because the job has no job-level gate: the two python lines run
+unconditionally, so the step fires on every path a summary JOB would,
+unlike the spec 19 shape whose job-level `if:` gate forced the
+summary into its own `needs`-chained job (issue #4336).
+
+Operational notes:
+
+- The step needs no `npm ci`: `scripts/inline-drift-summary.mjs`'s
+  import chain (`lib/logger.mjs`, `lib/step-summary-table.mjs`,
+  `lib/inline-drift-summary.mjs`) is node-builtin-only, the same
+  property spec 20's `slo-prose-refresh.mjs` invocation relies on.
+- `GATE_JOB_STATUS` must read `job.status` (not a step outcome):
+  the gate's exit-1-by-design arm under enforcement and its
+  warning-only green arm both need the job-level verdict, and a
+  cancelled job must read `fail` - a skipped check is no window.
+- The by-hand form works from any checkout between runs:
+
+```sh
+GATE_JOB_STATUS=success DRIFTED_PAIRS=0 \
+  REPOSITORY=kubestellar/console-kb node scripts/inline-drift-summary.mjs
+```
+
+- When this lands, the recorded-broken-state constant
+  (`SUMMARY_STEP_INVOKE`) in the wiring doc-drift suite added with
+  this spec flips to `true` in the same change and the
+  not-yet-landed wording above is replaced by the landed-note shape
+  specs 1, 5, 6 and 20 carry; the `SPLIT_HALVES` enumeration in
+  `scripts/__tests__/workflow-half-tracker-drift.test.mjs` carries
+  this spec's entry from the moment this section exists (the suite
+  derives its list from the runbook's own spec headings, so the
+  enumeration test needs no separate refresh).

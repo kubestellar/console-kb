@@ -473,6 +473,89 @@ describe('render-ci-step-summary.mjs renderSummary - previously unrendered event
     expect(renderSummary(inputError)).not.toContain('| Result | ✅ current |')
   })
 
+  it('renders the inline-drift-summary status split: pass, warn, fail, and unknown (the workflow-inline-drift gate record, issue #4432)', () => {
+    // Shape scripts/inline-drift-summary.mjs's runCli sends through
+    // log.summary(): buildInlineDriftSummaryRecord's keys, all bounded
+    // primitives (a status vocabulary word, two derived counts, the
+    // gate's pair measurement, the warning-only ceiling marker).
+    // `pass` is a green job over a measured-clean window; `warn` is
+    // the gate DETECTING drifted copies its warning-only ceiling held
+    // green (info level - the detection working, not a failure, the
+    // same polarity `stale` carries in the canary record); `fail` is
+    // every concrete non-success job outcome; `unknown` is the
+    // caller's absent-value default.
+    const pass = JSON.stringify({
+      event: 'inline-drift-summary',
+      level: 'info',
+      status: 'pass',
+      job: 'workflow-inline-drift',
+      workflow_count: 28,
+      run_block_count: 86,
+      pair_count: 0,
+      warning_only: true,
+      repository: 'kubestellar/console-kb',
+    })
+    expect(renderSummary(pass)).toContain('| Status | pass |')
+    expect(renderSummary(pass)).toContain('| Workflows scanned | 28 |')
+    expect(renderSummary(pass)).toContain('| Run blocks compared | 86 |')
+    expect(renderSummary(pass)).toContain('| Drifted pairs | 0 |')
+    expect(renderSummary(pass)).toContain('| Warning-only ceiling | true |')
+    expect(renderSummary(pass)).toContain('| Repository | kubestellar/console-kb |')
+    expect(renderSummary(pass)).toContain('| Result | \u2705 pass |')
+
+    // `warn` is the ceiling-suppressed detection: the gate measured
+    // drifted pairs, the job stayed green, the record must not read
+    // as a clean window.
+    const warn = JSON.stringify({
+      event: 'inline-drift-summary',
+      level: 'info',
+      status: 'warn',
+      job: 'workflow-inline-drift',
+      workflow_count: 28,
+      run_block_count: 86,
+      pair_count: 3,
+      warning_only: true,
+      repository: 'kubestellar/console-kb',
+    })
+    expect(renderSummary(warn)).toContain('| Drifted pairs | 3 |')
+    expect(renderSummary(warn)).toContain('| Result | \u26a0\ufe0f warn |')
+    expect(renderSummary(warn)).not.toContain('| Result | \u2705 pass |')
+
+    // `fail` is a failed/cancelled/skipped job: no window at all, not
+    // a clean one, whatever the counts carry.
+    const fail = JSON.stringify({
+      event: 'inline-drift-summary',
+      level: 'error',
+      status: 'fail',
+      job: 'workflow-inline-drift',
+      workflow_count: 28,
+      run_block_count: 86,
+      pair_count: 0,
+      warning_only: true,
+      repository: 'kubestellar/console-kb',
+    })
+    expect(renderSummary(fail)).toContain('| Status | fail |')
+    expect(renderSummary(fail)).toContain('| Result | \u274c fail |')
+
+    // `unknown` (the caller's absent-value default) must never read
+    // as a pass; the unmeasured pair count rides the literal
+    // "unknown", never a coerced zero.
+    const unknown = JSON.stringify({
+      event: 'inline-drift-summary',
+      level: 'error',
+      status: 'unknown',
+      job: 'workflow-inline-drift',
+      workflow_count: 0,
+      run_block_count: 0,
+      pair_count: 'unknown',
+      warning_only: true,
+      repository: 'unknown',
+    })
+    expect(renderSummary(unknown)).toContain('| Drifted pairs | unknown |')
+    expect(renderSummary(unknown)).toContain('| Result | \u2753 unknown |')
+    expect(renderSummary(unknown)).not.toContain('| Result | \u2705 pass |')
+  })
+
   it('renders the search-state-merge-summary status split: pass, self_heal, and guard_tripped (the merge CLI record, issue #4421 folded variant)', () => {
     // Shape scripts/merge-search-state.mjs's emitSummaryRecord sends
     // through log.summary(): buildMergeSummaryRecord's keys, all
