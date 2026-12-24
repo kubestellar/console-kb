@@ -40,12 +40,16 @@
  * spawn, no writes outside the injected writeFile seam.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import {
   countGeneratedMissions,
   formatGeneratedCount,
   GENERATED_AUTHOR,
   GENERATED_ONES_ANCHOR,
   refreshGeneratedCount,
+  SLO_PROSE_REFRESH_ROWS,
 } from '../lib/slo-prose-refresh.mjs'
 
 // The drift pin's prose shape, lifted from the live docs/slo.md
@@ -341,5 +345,167 @@ describe('runCli: the in-process wiring of scripts/slo-prose-refresh.mjs', { tim
     expect(code).toBe(0)
     expect(writes).toEqual(['/alt/slo.md'])
     expect(files.get('/alt/slo.md')).toContain('against 5 generated ones')
+  })
+
+  // ── The $GITHUB_STEP_SUMMARY table (issue #4450) ──────────────────
+  //
+  // The three auto-ingest workflows invoke this script inside their
+  // commit steps and never render the tee'd log, so the table the
+  // CLI itself appends is the run's only Summary-tab surface. The
+  // seam mirrors the doc-write seam: injectable, in-process, no real
+  // $GITHUB_STEP_SUMMARY file.
+  let tableWrites
+
+  function tableAppend(title, rows, opts = {}) {
+    tableWrites.push({ title, rows, opts })
+  }
+
+  beforeEach(() => {
+    tableWrites = []
+  })
+
+  function tableFor() {
+    expect(tableWrites).toHaveLength(1)
+    const { title, rows } = tableWrites[0]
+    expect(title).toBe('📝 SLO Prose Refresh Summary')
+    return { title, rows }
+  }
+
+  it('appends the step-summary table with the verdict rows on a current run', async () => {
+    const { runCli } = await loadModule()
+    const { readFile } = drive({
+      index: LAGGED_INDEX,
+      slo: CURRENT_PROSE,
+    })
+    const code = runCli({
+      env: {},
+      readFile,
+      writeFile: () => {},
+      logger: fakeLogger,
+      repoRoot: '/repo',
+      appendTable: tableAppend,
+    })
+    expect(code).toBe(0)
+    const { rows } = tableFor()
+    const byLabel = Object.fromEntries(rows)
+    expect(byLabel['Outcome']).toBe('current')
+    expect(byLabel['Generated missions']).toBe(5)
+    expect(byLabel['Generated (formatted)']).toBe('5')
+    expect(byLabel['Doc rewritten']).toBe(false)
+  })
+
+  it('appends the table with the from/to pair on an updated run, after the record', async () => {
+    const { runCli } = await loadModule()
+    const { readFile, writeFile } = drive({
+      index: LAGGED_INDEX,
+      slo: 'against 4 generated ones, ~1% community content) are mapped in\n',
+    })
+    const order = []
+    const code = runCli({
+      env: {},
+      readFile,
+      writeFile,
+      logger: {
+        summary: (event, fields) => {
+          order.push('record')
+          fakeLogger.summary(event, fields)
+        },
+      },
+      repoRoot: '/repo',
+      appendTable: (title, rows) => {
+        order.push('table')
+        tableAppend(title, rows)
+      },
+    })
+    expect(code).toBe(0)
+    // Emit-before-table (issue #4450): the JSON line stays
+    // grep-able in the raw log on every path, and the table never
+    // replaces it.
+    expect(order).toEqual(['record', 'table'])
+    const byLabel = Object.fromEntries(tableFor().rows)
+    expect(byLabel['Outcome']).toBe('updated')
+    expect(byLabel['Prose said']).toBe('4')
+    expect(byLabel['Index says']).toBe('5')
+    expect(byLabel['Doc rewritten']).toBe(true)
+  })
+
+  it('appends the table on the input_error path too (a failed run is not an empty Summary tab)', async () => {
+    const { runCli } = await loadModule()
+    const err = new Error("ENOENT: no such file or directory, open '/repo/fixes/index.json'")
+    err.code = 'ENOENT'
+    const code = runCli({
+      env: {},
+      readFile: () => {
+        throw err
+      },
+      writeFile: () => {},
+      logger: fakeLogger,
+      repoRoot: '/repo',
+      appendTable: tableAppend,
+    })
+    expect(code).toBe(1)
+    const byLabel = Object.fromEntries(tableFor().rows)
+    expect(byLabel['Outcome']).toBe('input_error')
+  })
+
+  it('the table rows are exactly SLO_PROSE_REFRESH_ROWS (the renderer and the CLI share one row spec)', async () => {
+    const { runCli } = await loadModule()
+    const { readFile } = drive({
+      index: LAGGED_INDEX,
+      slo: CURRENT_PROSE,
+    })
+    runCli({
+      env: {},
+      readFile,
+      writeFile: () => {},
+      logger: fakeLogger,
+      repoRoot: '/repo',
+      appendTable: tableAppend,
+    })
+    const labels = tableWrites[0].rows.map(([label]) => label)
+    expect(labels).toEqual(SLO_PROSE_REFRESH_ROWS.map(([, label]) => label))
+  })
+
+  it('the default seam writes the real table to $GITHUB_STEP_SUMMARY and is a no-op when unset', async () => {
+    // The default appendTable (appendStepSummaryTable): with the env
+    // var set, the run leaves the two-column markdown in the file the
+    // runner provides; with it unset, nothing is written and nothing
+    // throws (the local-run contract).
+    const { runCli } = await loadModule()
+    const { readFile } = drive({
+      index: LAGGED_INDEX,
+      slo: CURRENT_PROSE,
+    })
+    const dir = mkdtempSync(join(tmpdir(), 'slo-prose-summary-'))
+    const stepSummaryPath = join(dir, 'step-summary.md')
+    writeFileSync(stepSummaryPath, '')
+    try {
+      const code = runCli({
+        env: { GITHUB_STEP_SUMMARY: stepSummaryPath },
+        readFile,
+        writeFile: () => {},
+        logger: fakeLogger,
+        repoRoot: '/repo',
+      })
+      expect(code).toBe(0)
+      const table = readFileSync(stepSummaryPath, 'utf8')
+      expect(table).toContain('## 📝 SLO Prose Refresh Summary')
+      expect(table).toContain('| Metric | Value |')
+      expect(table).toContain('| Outcome | current |')
+      expect(table).toContain('| Generated (formatted) | 5 |')
+
+      // Unset: the same run writes nothing and does not throw.
+      const before = readFileSync(stepSummaryPath, 'utf8')
+      runCli({
+        env: {},
+        readFile,
+        writeFile: () => {},
+        logger: fakeLogger,
+        repoRoot: '/repo',
+      })
+      expect(readFileSync(stepSummaryPath, 'utf8')).toBe(before)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })

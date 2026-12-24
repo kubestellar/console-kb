@@ -48,6 +48,10 @@ import {
   buildResolutionSummary,
   buildPRBody,
 } from './lib/cncf-mission-builder.mjs'
+import {
+  appendGenerationSummaryTable,
+  CNCF_MISSION_GENERATION_SUMMARY_ROWS,
+} from './lib/generation-run-summary.mjs'
 const __dirname = dirname(fileURLToPath(import.meta.url))
 
 const GITHUB_TOKEN = process.env.GITHUB_TOKEN
@@ -359,6 +363,12 @@ export async function runGeneration({
   // check-exec-sites-ledger.mjs.
   logger = log,
   initializeSourcesImpl = null,
+  // The step-summary table seam (issue #4450): the default appends
+  // the same two-column table the two sibling generators append, from
+  // the same lib row spec the renderer's KNOWN_EVENTS entry reads;
+  // injectable so the in-process suite drives the table write the
+  // same way it drives the report write.
+  appendTable = appendGenerationSummaryTable,
 } = {}) {
   const startedAt = Date.now()
   const targetProjects = env.TARGET_PROJECTS
@@ -422,13 +432,23 @@ export async function runGeneration({
     console.log('No projects in this batch range. Exiting.')
     const reportPath = join(cwd, batchIndex != null ? `generation-report-${batchIndex}.md` : 'generation-report.md')
     writeFile(reportPath, formatReport({ generated: 0, skipped: 0, errors: 0, projects: [], missions: [] }))
-    logger.summary('cncf-mission-generation-summary', {
+    const emptyBatchRecord = {
       batchIndex: batchIndex ?? -1,
       projectsProcessed: 0,
       generated: 0,
       skipped: 0,
       errors: 0,
       durationMs: Date.now() - startedAt,
+    }
+    logger.summary('cncf-mission-generation-summary', emptyBatchRecord)
+    // The empty-batch early return surfaces its table too (issue
+    // #4450): a matrix batch that legitimately processes zero
+    // projects must read as that from the Summary tab, not as a run
+    // that left nothing behind.
+    appendTable({
+      title: '🌱 CNCF Mission Generation Summary',
+      rows: CNCF_MISSION_GENERATION_SUMMARY_ROWS,
+      record: emptyBatchRecord,
     })
     return 0
   }
@@ -640,13 +660,26 @@ export async function runGeneration({
   console.log(`Done: ${report.generated} generated, ${report.skipped} skipped, ${report.errors} errors`)
 
   const durationMs = Date.now() - startedAt
-  logger.summary('cncf-mission-generation-summary', {
+  const summaryRecord = {
     batchIndex: batchIndex ?? -1,
     projectsProcessed: projects.length,
     generated: report.generated,
     skipped: report.skipped,
     errors: report.errors,
     durationMs,
+  }
+  logger.summary('cncf-mission-generation-summary', summaryRecord)
+  // Structured record + step-summary table on every path (issue
+  // #4450), the same convention the two sibling generators carry:
+  // the workflow greps `**Mission PRs created:**` markdown out of the
+  // free-text report and loses batchIndex/durationMs entirely, so the
+  // table is the run's only bounded Summary-tab surface. Rows come
+  // from the same CNCF_MISSION_GENERATION_SUMMARY_ROWS the
+  // renderer's KNOWN_EVENTS entry reads.
+  appendTable({
+    title: '🌱 CNCF Mission Generation Summary',
+    rows: CNCF_MISSION_GENERATION_SUMMARY_ROWS,
+    record: summaryRecord,
   })
 
   // Exit with error if error rate is too high (>30% of total attempted)

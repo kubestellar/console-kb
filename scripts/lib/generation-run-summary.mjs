@@ -63,6 +63,26 @@ export const PLATFORM_GENERATION_SUMMARY_ROWS = [
 ]
 
 /**
+ * The original CNCF mission generator's row spec
+ * (`cncf-mission-generation-summary`, issue #4450): the same
+ * (record key, table label) shape as the two sibling generators, so
+ * the table generate-cncf-missions.mjs appends in-process and the
+ * renderer's KNOWN_EVENTS `fields` list (which moved onto this
+ * constant in the same change) can never drift apart. The record has
+ * no avgScore and no verdict split - it counts generated/skipped/
+ * errors over the projects processed - so the row set is its own,
+ * not a copy of a sibling's.
+ */
+export const CNCF_MISSION_GENERATION_SUMMARY_ROWS = [
+  ['batchIndex', 'Batch'],
+  ['projectsProcessed', 'Projects processed'],
+  ['generated', 'Mission PRs created'],
+  ['skipped', 'Skipped'],
+  ['errors', 'Errors'],
+  ['durationMs', 'Duration (ms)'],
+]
+
+/**
  * Normalizes a run's outcome counters into the bounded summary record
  * both generators emit on stdout as one JSON line via
  * `lib/logger.mjs`'s `summary()`.

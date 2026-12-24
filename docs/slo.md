@@ -77,7 +77,17 @@ workflows-capable lane; the third index-committing workflow
 (`cncf-install-gen.yml`) gained the same invocation 2026-12-21, so the
 prose refresh runs on every auto-ingest all three workflows carry and
 the window between such an ingest and the
-next hand refresh can no longer redden a mission-adding PR. The by-hand
+next hand refresh can no longer redden a mission-adding PR. The run also
+mirrors its record into `$GITHUB_STEP_SUMMARY` as the standard
+two-column table (issue
+[#4450](https://github.com/kubestellar/console-kb/issues/4450)): the
+three auto-ingest workflows invoke the script inside their commit steps
+and never pipe its log through the renderer, so the table the CLI
+appends itself — from the same `SLO_PROSE_REFRESH_ROWS` the renderer's
+registry entry reads, emit-before-table so the JSON line stays
+grep-able — is the run's only Summary-tab surface, and a
+`current`/`updated`/`input_error` run is distinguishable from the
+Summary tab, not only from a raw log download. The by-hand
 form still works from any checkout between runs
 (`node scripts/slo-prose-refresh.mjs`).
 
@@ -1189,7 +1199,8 @@ after #3658 landed without registering it (issue
 PR [#3979](https://github.com/kubestellar/console-kb/pull/3979)). Two
 more emitters had the same drop — `mission-freshness-audit-summary`
 (#3977) and `cncf-mission-generation-summary`, whose per-batch record is
-otherwise unreachable once the generate job ends — registered and guarded
+otherwise unreachable once the generate job ends — registered and
+guarded
 by issue [#3998](https://github.com/kubestellar/console-kb/issues/3998)'s
 registry-drift test, which diffs `KNOWN_EVENTS` against every
 `summary()` emitter in `scripts/` on every `Scripts Tests` run, so the
@@ -1198,7 +1209,17 @@ fails CI instead of posting a placeholder. Piping a script's log through
 `node scripts/render-ci-step-summary.mjs --event <event> --title <title>`
 now works for both new events; wiring either into a workflow step
 remains a `.github/workflows/**` change (see the freshness audit's
-script header for the ready-to-run invocation). The freshness audit's
+script header for the ready-to-run invocation). The generator's run
+itself now also mirrors the record into `$GITHUB_STEP_SUMMARY` as the
+standard two-column table (issue
+[#4450](https://github.com/kubestellar/console-kb/issues/4450)): its
+workflow reconstructs counts by grepping `**Mission PRs created:**`
+markdown out of the free-text report, losing `batchIndex` and
+`durationMs` entirely, so the table `generate-cncf-missions.mjs`
+appends after its `summary()` emission — from the same
+`CNCF_MISSION_GENERATION_SUMMARY_ROWS` the renderer's registry entry
+reads, on the empty-batch early return as well as the completion path —
+is the run's only bounded Summary-tab surface. The freshness audit's
 wiring has since landed: `.github/workflows/mission-freshness-audit.yml`
 runs the script weekly (Monday 07:30 UTC), exports `GITHUB_TOKEN` to it
 so its GitHub `releases/latest` fallback runs inside the authenticated
