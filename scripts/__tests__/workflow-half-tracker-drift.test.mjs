@@ -220,6 +220,16 @@ const SPLIT_HALVES = [
     // the spec's step invokes.
     scriptNeedle: 'runCli',
   },
+  {
+    name: 'workflow-inline-drift outcome-record step',
+    modeString: 'node scripts/inline-drift-summary.mjs',
+    specHeading:
+      '### Spec 21: `scripts-tests.yml` workflow-inline-drift summary step (the gate family\'s last job with no structured record, from #4432)',
+    script: 'scripts/inline-drift-summary.mjs',
+    // The invocation names the script's own file, so the load-bearing
+    // part the script must keep defining is the record it emits.
+    scriptNeedle: 'inline-drift-summary',
+  },
 ]
 
 describe('workflow-half tracker drift guards', () => {

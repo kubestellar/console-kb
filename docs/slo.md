@@ -1577,6 +1577,64 @@ entry says the record is wired. The by-hand form works from any
 checkout between runs: `cd <tmpdir with the state files> && node
 scripts/merge-search-state.mjs`.
 
+A thirteenth gap of the same family exists on the `scripts-tests.yml`
+gate job the record convention never reached: the
+`workflow-inline-drift` job (the copy-identity gate for inline
+workflow logic, landed 2026-12-17 with the #4156 rewiring) is the one
+job in that workflow - and the last repo-local gate job of any kind -
+whose runs leave no bounded, machine-readable record: no
+`*_SUMMARY:` line in the step log, no `$GITHUB_STEP_SUMMARY` entry,
+no scanned counts. Verified live 2026-12-24 on run 51490387124 (the
+newest `Scripts Tests` run on master): zero
+`{"event":"...-summary"}` matches in the downloaded job log, while
+the same run's three sibling jobs - the test job, the duplication
+ratchet, the exec-site ledger - each emit theirs. It is also the one
+gate in the file whose exit contract is a one-release warning-only
+ratchet (`WARNING_ONLY` in `scripts/check_workflow_inline_drift.py`,
+pinned by its own python suite), so a drifted-copy tree, a clean
+tree and a silently no-op tree all read identically green from the
+Summary tab, with the drifted-pair count living only in
+`::warning::` annotations the Actions UI collapses by default.
+This is the #4023 gate-summaries class's fourth instance: the job
+landed one week after that finding closed the class for its two
+sibling ratchet jobs. **The tested script half has landed**:
+`scripts/inline-drift-summary.mjs` with its pure helpers in
+`scripts/lib/inline-drift-summary.mjs` emit the bounded
+`inline-drift-summary` record (status
+(`pass`/`warn`/`fail`/`unknown`), job, workflow_count,
+run_block_count, pair_count, warning_only, repository), keyed on the
+gate job's own outcome through `GATE_JOB_STATUS` - never on the
+job's log, because the log is exactly what the gap leaves empty -
+with the two counts derived at run time from the same
+`.github/workflows/` directory the gate scans (never a pasted
+constant, the homebrew-tap #810 lesson: the live tree measures 28
+workflows / 86 run blocks, and the derivation follows the tree), and
+`pair_count` reading the gate's own published count with the
+literal-`unknown` absent-measurement default. `warn` is the gate
+DETECTING drifted copies its warning-only ceiling held green - info
+level, exit 0, the same polarity `stale` carries in the canary
+record and `burst` in the patrol's; `fail` covers
+failure/cancelled/skipped job outcomes alike (a skipped check is no
+window at all); `unknown` must never read as a pass. The event is
+registered in `render-ci-step-summary.mjs`'s `KNOWN_EVENTS` (its
+rows in `INLINE_DRIFT_SUMMARY_ROWS`), coverage is in-process in
+`scripts/__tests__/inline-drift-summary.test.mjs` (per the CLI entry
+coverage floor, whose table carries the script's entry), and the
+`scripts/__tests__/inline-drift-summary-wiring-doc-drift.test.mjs`
+suite holds the wiring state in both directions. No executed line of any workflow invokes
+`scripts/inline-drift-summary.mjs` yet: the
+workflow half - one `if: always()` step in the `workflow-inline-drift`
+job of
+`scripts-tests.yml`, reading `job.status` and the gate's published
+pair count - needs a workflows-capable lane this lane's token cannot
+provide, and Prevention spec 21 in the scheduled-workflow-failure
+runbook carries its exact YAML (the durable in-repo spec home the
+#4065 closing-keyword drift demanded). The by-hand form works from
+any checkout between runs:
+`GATE_JOB_STATUS=success DRIFTED_PAIRS=0
+REPOSITORY=kubestellar/console-kb node
+scripts/inline-drift-summary.mjs`.
+
 ## References
 
 

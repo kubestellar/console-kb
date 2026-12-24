@@ -107,6 +107,7 @@ import { SCAN_SUMMARY_ROWS } from './lib/scan-summary.mjs'
 import { ALERT_ISSUE_SUMMARY_ROWS } from './lib/alert-issue-summary.mjs'
 import { SLO_PROSE_REFRESH_ROWS } from './lib/slo-prose-refresh.mjs'
 import { SEARCH_STATE_MERGE_ROWS } from './lib/search-state-merge.mjs'
+import { INLINE_DRIFT_SUMMARY_ROWS } from './lib/inline-drift-summary.mjs'
 
 /**
  * Known summary events this renderer understands, and how to format them.
@@ -459,6 +460,30 @@ export const KNOWN_EVENTS = {
     result: s =>
       (s.status === 'guard_tripped' ? '🛑 guard_tripped'
         : s.status === 'self_heal' ? '⚠️ self_heal'
+        : s.status === 'pass' ? '✅ pass'
+        : '❓ unknown'),
+  },
+  'inline-drift-summary': {
+    // The (record key, table label) pairs live in
+    // lib/inline-drift-summary.mjs next to the record builder, so the
+    // table this renderer posts from a tee'd log and the table
+    // scripts/inline-drift-summary.mjs appends in-process cannot drift
+    // apart (the LINT_SUMMARY_ROWS / PATROL_SUMMARY_ROWS convention).
+    fields: INLINE_DRIFT_SUMMARY_ROWS,
+    // `warn` is the gate DETECTING its class - drifted inline copies
+    // the gate measured and its warning-only ceiling (WARNING_ONLY,
+    // the #1200 one-release ruling shape) suppressed to ::warning::
+    // annotations while the job stays green - recorded at info level,
+    // not a gate failure (the same polarity `stale` carries in the
+    // canary record and `burst` in the patrol's); `fail` covers
+    // failure/cancelled/skipped job outcomes alike because all three
+    // leave the workflows directory un-drift-verified by that run - a
+    // skipped check is no window at all, not a clean one; `unknown`
+    // (the caller's absent-value default) must never read as a pass.
+    result: s =>
+      (s.status === 'query_error' ? '❌ query_error'
+        : s.status === 'fail' ? '❌ fail'
+        : s.status === 'warn' ? '⚠️ warn'
         : s.status === 'pass' ? '✅ pass'
         : '❓ unknown'),
   },
