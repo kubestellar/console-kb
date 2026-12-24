@@ -2935,7 +2935,21 @@ node-builtin-only, so the auto-review job that invokes it needs no
 
 ### Spec 21: `scripts-tests.yml` workflow-inline-drift summary step (the gate family's last job with no structured record, from #4432)
 
-Not yet landed. The tested script half exists on `master`:
+**Landed 2026-12-24** (both halves: the script half by PR #4442, the
+workflow half applied from this spec by a workflows-capable lane):
+the `workflow-inline-drift` job of `scripts-tests.yml` now carries
+the `Write inline-drift outcome record` step (`if: always()`, reading
+`GATE_JOB_STATUS: ${{ job.status }}`, `DRIFTED_PAIRS: ${{
+steps.gate.outputs.pair_count || '' }}`, `REPOSITORY: ${{
+github.repository }}`, invoking `node scripts/inline-drift-summary.mjs`),
+and the gate step carries `id: gate` with
+`check_workflow_inline_drift.py` publishing its measured pair count
+to `$GITHUB_OUTPUT` before its exit paths. The prose and YAML that
+follow describe the pre-landing spec and are kept as the record of
+what this spec closed and why the step is shaped the way it is; the
+operational notes below it remain the triage guidance.
+
+The tested script half exists on `master`:
 `scripts/inline-drift-summary.mjs` with its pure helpers in
 `scripts/lib/inline-drift-summary.mjs`, emitting the bounded
 `inline-drift-summary` record (status `pass`/`warn`/`fail`/`unknown`,

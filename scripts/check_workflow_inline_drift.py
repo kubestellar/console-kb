@@ -60,6 +60,7 @@ enforcing, 2 usage error.
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import sys
 from collections import defaultdict
@@ -358,6 +359,26 @@ def check_all(root: Path) -> list[tuple[str, str, str, str]]:
     return violations
 
 
+def _publish_pair_count(count: int) -> None:
+    """Publish the measured drifted-pair count to ``$GITHUB_OUTPUT``.
+
+    Spec 21 (issue #4432): the gate job's summary step reads the
+    measured window through ``steps.gate.outputs.pair_count`` (the
+    DRIFTED_PAIRS env binding), so a green run's record can say
+    ``pair_count: 0`` instead of the literal ``unknown`` the
+    absent-measurement default carries. Writing the count BEFORE the
+    exit paths (both the warning-only exit 0 and the enforcement
+    exit 1) is the write-ahead rule every summary binding uses: a
+    detected window still reaches the record. Outside Actions the
+    function is a no-op (no ``GITHUB_OUTPUT`` in the environment).
+    """
+    output_path = os.environ.get("GITHUB_OUTPUT")
+    if not output_path:
+        return
+    with open(output_path, "a", encoding="utf-8") as output_file:
+        output_file.write(f"pair_count={count}\n")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--root", default=".", help="repository root (default: cwd)")
@@ -365,6 +386,7 @@ def main(argv: list[str] | None = None) -> int:
 
     root = Path(args.root).resolve()
     violations = check_all(root)
+    _publish_pair_count(len(violations))
     if violations:
         for site_a, site_b, text_a, text_b in violations:
             message = (
