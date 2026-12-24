@@ -10,15 +10,29 @@
  * Driven here with a stubbed process.exit and captured stdout, against
  * both a synthetic --root tree (growth, ratchet-down) and the real
  * repository tree (at-baseline pass).
+ *
+ * The growth arm DERIVES its file count from the committed baseline file
+ * at module scope (issue #4455) instead of inlining the current number:
+ * the count is SAFETY_BASELINE + 2 (two above, so the growth branch fires
+ * with margin), and the findings/filesScanned pins are built from the same
+ * constant. A baseline move (the ratchet's prescribed single-file change)
+ * therefore keeps this suite green without hand-edits; the coupling is
+ * held by the drift suite's baseline-coupling arm in
+ * mission-safety-catalog-scan.test.mjs.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from 'node:fs'
 import { join, dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { tmpdir } from 'node:os'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const SCRIPTS_DIR = resolve(__dirname, '..')
+// The committed ratchet baseline the CLI reads from beside the script
+// (issue #4455: never inline this count - the baseline moves by design).
+const SAFETY_BASELINE = JSON.parse(
+  readFileSync(join(SCRIPTS_DIR, 'mission-safety-catalog-baseline.json'), 'utf8'),
+).count
 
 async function runMain(argv) {
   const { main } = await import('../mission-safety-catalog-scan.mjs')
@@ -93,7 +107,11 @@ describe('mission-safety-catalog-scan.mjs main() in-process', () => {
   it('exits 1 with the growth message on a tree that outgrows the baseline', async () => {
     await withTempRepo(async dir => {
       mkdirSync(join(dir, 'fixes'), { recursive: true })
-      for (let i = 0; i < 29; i++) {
+      // baseline + 2 files (issue #4455: the count derives from the
+      // committed baseline, two above so the growth branch fires with
+      // margin over whatever the ratchet currently pins).
+      const growthCount = SAFETY_BASELINE + 2
+      for (let i = 0; i < growthCount; i++) {
         writeFileSync(join(dir, 'fixes', `bad-${i}.json`), 'rm -rf /')
       }
       const { logs, errors, exitCode } = await runMain(['--root', dir])
@@ -107,9 +125,9 @@ describe('mission-safety-catalog-scan.mjs main() in-process', () => {
         .split('\n')
         .find(l => l.includes('mission-safety-catalog-scan-summary'))
       const parsed = JSON.parse(summary)
-      expect(parsed.findings).toBe(29)
+      expect(parsed.findings).toBe(growthCount)
       expect(parsed.status).toBe('regression')
-      expect(parsed.filesScanned).toBe(29)
+      expect(parsed.filesScanned).toBe(growthCount)
       // The ::error:: exit sentence goes through console.error, which the
       // vitest worker redirects; the spawn CLI suite pins it end to end.
     })
