@@ -143,8 +143,27 @@ directory, and the hyphenless `search-state*.json` glob #4178 first landed
 still matches that flat file - so every batch artifact kept carrying it
 and the concurrent extraction kept tearing the one path; only the
 hyphenated glob excludes the flat file. The #4177 script half additionally
-refuses to erase a salvageable ledger on a corrupt base. Two gaps remain,
-and both require editing `.github/workflows/*.yml`, tracked in the same
+refuses to erase a salvageable ledger on a corrupt base.
+
+The merge step now also leaves a bounded structured record on every path,
+not only the corrupt ones: `scripts/merge-search-state.mjs` emits one
+`search-state-merge-summary` JSON line per run (status
+`pass`/`self_heal`/`guard_tripped`, `base_projects`,
+`batch_files`, `batch_parse_failures`, `merged_projects`) through the
+shared `scripts/lib/logger.mjs` `summary()` helper and mirrors it into
+`$GITHUB_STEP_SUMMARY` as a table, registered in
+`render-ci-step-summary.mjs`'s `KNOWN_EVENTS` - the convention every
+sibling workflow-invoked script already carried. The record rides the
+guard-tripped exit-1 path too (emit-before-exit), so the salvaged ledger
+size the #4176 guard decided on - the number a triage reads first - is
+grep-able instead of reconstructible only by re-running the salvage by
+hand; and `batch_parse_failures` aggregates the per-batch parse failures
+that previously died as individual `log.warn` lines. When triaging this
+runbook's detection steps, read the run's `search-state-merge-summary`
+line before anything else: it names which of the three merge paths the
+run took and what the ledger held on each side of it.
+
+Two gaps remain, and both require editing `.github/workflows/*.yml`, tracked in the same
 follow-up as
 [`runbooks/incident-response-index-publish-failure.md`](./incident-response-index-publish-failure.md#prevention-tracked-not-implemented-by-this-runbook)
 and the open `[operations]` issue on scheduled-workflow failure alerts:

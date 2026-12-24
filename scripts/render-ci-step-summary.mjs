@@ -22,7 +22,8 @@
  * `exec-sites-ledger-summary` from check-exec-sites-ledger.mjs,
  * `startup-failure-patrol-summary` from startup-failure-patrol.mjs's
  * patrol-summary mode, and `burst-tracker-close-audit-summary` from
- * check-burst-tracker-closes.mjs's --audit mode) from
+ * check-burst-tracker-closes.mjs's --audit mode, and
+ * `search-state-merge-summary` from merge-search-state.mjs) from
  * stdin, and renders that summary as a GitHub Actions job-summary
  * markdown table on stdout.
  *
@@ -105,6 +106,7 @@ import { LINT_SUMMARY_ROWS } from './lib/lint-summary.mjs'
 import { SCAN_SUMMARY_ROWS } from './lib/scan-summary.mjs'
 import { ALERT_ISSUE_SUMMARY_ROWS } from './lib/alert-issue-summary.mjs'
 import { SLO_PROSE_REFRESH_ROWS } from './lib/slo-prose-refresh.mjs'
+import { SEARCH_STATE_MERGE_ROWS } from './lib/search-state-merge.mjs'
 
 /**
  * Known summary events this renderer understands, and how to format them.
@@ -435,6 +437,29 @@ export const KNOWN_EVENTS = {
         : s.status === 'updated' ? '✍️ updated'
         : s.status === 'current' ? '✅ current'
         : s.status === 'absent' ? '❓ absent'
+        : '❓ unknown'),
+  },
+  'search-state-merge-summary': {
+    // The (record key, table label) pairs live in
+    // lib/search-state-merge.mjs next to the record builder, so the
+    // table this renderer posts from a tee'd log and the table
+    // scripts/merge-search-state.mjs appends in-process cannot drift
+    // apart (the LINT_SUMMARY_ROWS / PATROL_SUMMARY_ROWS convention).
+    fields: SEARCH_STATE_MERGE_ROWS,
+    // `self_heal` is the merge DETECTING its class - a corrupt base
+    // below the #4176 ledger threshold, the #3568 wedge fix firing -
+    // recorded at info level, not a merge failure; `guard_tripped` is
+    // the #4176 guard refusing to erase a real ledger (the CLI exits
+    // 1 on it, emit-before-exit) and reads error; `pass` is the normal
+    // merge. A batch_parse_failures count above zero is a warning
+    // grade the record carries but the verdict does not fail on (the
+    // merge's own exit rule: a skipped batch is non-fatal by design,
+    // and the count exists precisely because the free-text log could
+    // not aggregate it).
+    result: s =>
+      (s.status === 'guard_tripped' ? '🛑 guard_tripped'
+        : s.status === 'self_heal' ? '⚠️ self_heal'
+        : s.status === 'pass' ? '✅ pass'
         : '❓ unknown'),
   },
 }

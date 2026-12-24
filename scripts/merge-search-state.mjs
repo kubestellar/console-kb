@@ -9,10 +9,29 @@
  *
  * All I/O lives here; the merge algorithm itself is in
  * lib/search-state-merge.mjs so it can be unit-tested directly.
+ *
+ * Every run also emits one bounded `search-state-merge-summary` JSON line
+ * on stdout through lib/logger.mjs's `summary()` helper (status,
+ * base_projects, batch_files, batch_parse_failures, merged_projects) and
+ * mirrors it into `$GITHUB_STEP_SUMMARY` as a table when that variable is
+ * set - the convention every sibling workflow-invoked script already
+ * carries (validate-schema, scan-pr, the generators, the patrol; see
+ * lib/generation-run-summary.mjs's inventory). Before this record the
+ * step's whole output was the free-text `Merged search state: N projects`
+ * line, so the per-batch parse-failure count died unaggregated and the
+ * corrupt-base paths (a self-heal below the #4176 ledger threshold, and
+ * the guard-tripped exit-1) left only their `postSummary` warnings. The
+ * record rides every path, emit-before-exit on the guard-tripped one.
  */
 import { readdirSync, readFileSync, renameSync, writeFileSync, existsSync, appendFileSync } from 'fs'
-import { mergeSearchStates, corruptBaseDecision } from './lib/search-state-merge.mjs'
+import {
+  mergeSearchStates,
+  corruptBaseDecision,
+  buildMergeSummaryRecord,
+  SEARCH_STATE_MERGE_ROWS,
+} from './lib/search-state-merge.mjs'
 import { createLogger } from './lib/logger.mjs'
+import { appendStepSummaryTable } from './lib/step-summary-table.mjs'
 
 // Best-effort: append a warning to the GitHub Actions job summary so a
 // self-healed corrupt base is visible in the run's UI, not just in raw logs.
@@ -82,10 +101,19 @@ function salvagePrefixProjects(raw) {
 
 function main() {
   let baseState = null
+  // Which merge path the run took, for the summary record: 'pass' (a
+  // parseable or absent base), 'self_heal' (corrupt base below the
+  // #4176 ledger threshold), or 'guard_tripped' (corrupt base carrying
+  // a real ledger; the CLI exits 1 after emitting). 'base_projects'
+  // counts the base's projects - the salvaged count on a corrupt base
+  // (the number the guard decided on), the parsed count otherwise.
+  let mergeStatus = 'pass'
+  let baseProjects = 0
   if (existsSync('search-state.json')) {
     const rawBase = readFileSync('search-state.json', 'utf8')
     try {
       baseState = JSON.parse(rawBase)
+      baseProjects = Object.keys(baseState?.projects || {}).length
     } catch (e) {
       // Base state is corrupt. The previous behaviour was to exit(1), which
       // permanently broke the scheduled cncf-mission-gen workflow (see
@@ -113,7 +141,9 @@ function main() {
       // recovers the project count even when JSON.parse rejects the file.
       const salvage = salvagePrefixProjects(rawBase)
       const decision = corruptBaseDecision({ projects: Object.fromEntries(salvage) })
+      baseProjects = decision.projects
       if (!decision.selfHeal) {
+        mergeStatus = 'guard_tripped'
         const stamp = new Date().toISOString().replace(/[:.]/g, '-')
         const preserved = `search-state.json.corrupt-${stamp}`
         try {
@@ -133,6 +163,20 @@ function main() {
             `[kubestellar/console-kb#4176](https://github.com/kubestellar/console-kb/issues/4176); ` +
             `see ` +
             `[runbooks/incident-response-search-state-corruption.md](https://github.com/kubestellar/console-kb/blob/master/runbooks/incident-response-search-state-corruption.md)).`,
+        )
+        // Emit-before-exit (the patrol-summary contract): the record
+        // must ride the failed path too - the guard-tripped run is the
+        // one whose counts a triage reads first, and nothing was merged
+        // or written on this path, so merged_projects/batch counts
+        // report the empty state honestly.
+        emitSummaryRecord(
+          buildMergeSummaryRecord({
+            status: mergeStatus,
+            baseProjects,
+            batchFiles: 0,
+            batchParseFailures: 0,
+            mergedProjects: 0,
+          }),
         )
         process.exit(1)
       }
@@ -163,15 +207,18 @@ function main() {
           `[runbooks/incident-response-search-state-corruption.md](https://github.com/kubestellar/console-kb/blob/master/runbooks/incident-response-search-state-corruption.md).`,
       )
       baseState = null
+      mergeStatus = 'self_heal'
     }
   }
 
   const batchFiles = readdirSync('.').filter((f) => /^search-state-\d+\.json$/.test(f))
   const batchStates = []
+  let batchParseFailures = 0
   for (const f of batchFiles) {
     try {
       batchStates.push(JSON.parse(readFileSync(f, 'utf8')))
     } catch (e) {
+      batchParseFailures += 1
       log.warn(`Error merging ${f}: ${e.message}`)
     }
   }
@@ -179,6 +226,35 @@ function main() {
   const merged = mergeSearchStates(baseState, batchStates)
   writeFileSync('search-state.json', JSON.stringify(merged, null, 2))
   console.log(`Merged search state: ${Object.keys(merged.projects).length} projects`)
+  emitSummaryRecord(
+    buildMergeSummaryRecord({
+      status: mergeStatus,
+      baseProjects,
+      batchFiles: batchFiles.length,
+      batchParseFailures,
+      mergedProjects: Object.keys(merged.projects).length,
+    }),
+  )
+}
+
+// The merge's one bounded CI-observability record: the JSON line through
+// the shared summary() helper (the event name stays a literal so the
+// registry-drift scanner in
+// __tests__/render-ci-step-summary-registry-drift.test.mjs keeps finding
+// this emission site, the check-exec-sites-ledger convention for
+// summary() calls) plus the step-summary table when the runner set the
+// variable. No-op for the table when GITHUB_STEP_SUMMARY is unset
+// (local runs, unit tests that don't set it).
+function emitSummaryRecord(record) {
+  log.summary('search-state-merge-summary', record)
+  appendStepSummaryTable(
+    'Search State Merge',
+    SEARCH_STATE_MERGE_ROWS.map(([key, label]) => [label, record[key]]),
+    // The appendFile injection the shared helper's callers all pass
+    // (lint-summary.mjs's shape): tests drive the write in-process
+    // without a real $GITHUB_STEP_SUMMARY file.
+    { appendFile: appendFileSync },
+  )
 }
 
 main()
