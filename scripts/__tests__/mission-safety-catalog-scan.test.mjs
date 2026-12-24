@@ -355,3 +355,58 @@ describe('shipped catalog coherence with the Scan Mission Files PR-mode rules', 
     expect(findings).toEqual([])
   })
 })
+
+/**
+ * The baseline-coupling arm (issue #4455): the growth-message suites must
+ * DERIVE their file counts from the committed baseline files, not inline
+ * the current numbers. The live instance: PR #4413's first push lowered
+ * the baseline 28 -> 27 without realigning the suite's inline counts and
+ * reddened run 51268838702 with a fixture-naming failure; the fixup
+ * commit that realigned them is the manual remediation this arm retires.
+ *
+ * The pins read the two suites' sources the way the doc-drift family
+ * does (doc-cited-paths-drift, fixer-schema-doc-drift): the growth arms
+ * must reference SAFETY_BASELINE / MALICIOUS_BASELINE in their count
+ * expressions and growth-message assertions, and no growth arm may
+ * carry a bare literal count. A future arm pasting a literal (the
+ * re-hardcode this arm exists to catch) fails here with a message
+ * naming the coupling, not the fixture.
+ */
+describe('catalog-scan suites derive their growth counts from the committed baselines (issue #4455)', () => {
+  const CLI_SUITE = path.join(SCRIPTS_DIR, '__tests__', 'mission-safety-catalog-scan-cli.test.mjs')
+  const MAIN_SUITE = path.join(SCRIPTS_DIR, '__tests__', 'mission-safety-catalog-scan-main.test.mjs')
+
+  it('the cli suite reads both baselines at module scope', () => {
+    const src = fs.readFileSync(CLI_SUITE, 'utf8')
+    expect(src).toContain("readFileSync(join(SCRIPTS_DIR, 'mission-safety-catalog-baseline.json'), 'utf8')")
+    expect(src).toContain("readFileSync(join(SCRIPTS_DIR, 'mission-safety-catalog-malicious-baseline.json'), 'utf8')")
+  })
+
+  it('the cli suite growth arms key on SAFETY_BASELINE / MALICIOUS_BASELINE, not literals', () => {
+    const src = fs.readFileSync(CLI_SUITE, 'utf8')
+    expect(src).toMatch(/for \(let i = 0; i < SAFETY_BASELINE \+ 1; i\+\+\)/)
+    expect(src).toMatch(/new RegExp\(`Catalog safety findings grew: \$\{SAFETY_BASELINE \+ 1\} > baseline \$\{SAFETY_BASELINE\}`\)/)
+    expect(src).toMatch(/for \(let i = 0; i < MALICIOUS_BASELINE \+ 1; i\+\+\)/)
+    expect(src).toMatch(/new RegExp\(`malicious offending files grew: \$\{MALICIOUS_BASELINE \+ 1\} > baseline \$\{MALICIOUS_BASELINE\}`\)/)
+    expect(src).toMatch(/toBe\(MALICIOUS_BASELINE\)/)
+  })
+
+  it('the cli suite carries no bare literal growth counts (the 4413 re-hardcode shape)', () => {
+    const src = fs.readFileSync(CLI_SUITE, 'utf8')
+    // A literal `i < 28` / `i < 56` loop bound or a literal-bearing
+    // growth-message regex is the desync shape PR #4413 reddened on.
+    expect(src).not.toMatch(/for \(let i = 0; i < \d+; i\+\+\)/)
+    expect(src).not.toMatch(/findings grew: \d+ > baseline \d+/)
+    expect(src).not.toMatch(/maliciousBaseline\)\.toBe\(\d+\)/)
+  })
+
+  it('the main suite reads the safety baseline at module scope and keys its growth arm on it', () => {
+    const src = fs.readFileSync(MAIN_SUITE, 'utf8')
+    expect(src).toContain("readFileSync(join(SCRIPTS_DIR, 'mission-safety-catalog-baseline.json'), 'utf8')")
+    expect(src).toMatch(/const growthCount = SAFETY_BASELINE \+ 2/)
+    expect(src).toMatch(/for \(let i = 0; i < growthCount; i\+\+\)/)
+    expect(src).toMatch(/toBe\(growthCount\)/)
+    expect(src).not.toMatch(/for \(let i = 0; i < \d+; i\+\+\)/)
+    expect(src).not.toMatch(/parsed\.findings\)\.toBe\(\d+\)/)
+  })
+})
