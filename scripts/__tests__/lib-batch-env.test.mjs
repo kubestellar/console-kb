@@ -1,15 +1,21 @@
 /**
  * Unit tests for scripts/lib/batch-env.mjs — the shared read-once
- * constants extracted in kubestellar/console-kb#3500.
+ * constant extracted in kubestellar/console-kb#3500.
  *
  * Because the module captures process.env at load time, each test uses
  * vi.resetModules() + dynamic import to re-read env under the current
  * suite's mutations. This matches the pattern the existing generator
  * tests (mission-executor-composition.test.mjs, ...) already rely on.
+ *
+ * The module's export set (DRY_RUN only — the batch constants were
+ * removed with their last consumer, see the scope note in the module
+ * and issue #4420's completion) is pinned by the sibling
+ * lib-batch-env-dead-exports-drift.test.mjs; this suite covers the
+ * DRY_RUN parsing contract itself.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const KEYS = ['DRY_RUN', 'BATCH_INDEX', 'BATCH_SIZE']
+const KEYS = ['DRY_RUN']
 const ORIGINAL_ENV = Object.fromEntries(KEYS.map((k) => [k, process.env[k]]))
 
 function restoreEnv() {
@@ -47,53 +53,5 @@ describe('scripts/lib/batch-env.mjs — DRY_RUN', () => {
       const mod = await loadModule()
       expect(mod.DRY_RUN, `DRY_RUN=${JSON.stringify(truthyish)}`).toBe(false)
     }
-  })
-})
-
-describe('scripts/lib/batch-env.mjs — BATCH_INDEX', () => {
-  beforeEach(() => {
-    for (const k of KEYS) delete process.env[k]
-  })
-  afterEach(restoreEnv)
-
-  it('is null when BATCH_INDEX is unset', async () => {
-    const mod = await loadModule()
-    expect(mod.BATCH_INDEX).toBeNull()
-  })
-
-  it('parses a numeric BATCH_INDEX to an integer', async () => {
-    process.env.BATCH_INDEX = '3'
-    const mod = await loadModule()
-    expect(mod.BATCH_INDEX).toBe(3)
-  })
-
-  it('accepts "0" (a valid batch index)', async () => {
-    process.env.BATCH_INDEX = '0'
-    const mod = await loadModule()
-    expect(mod.BATCH_INDEX).toBe(0)
-  })
-})
-
-describe('scripts/lib/batch-env.mjs — BATCH_SIZE', () => {
-  beforeEach(() => {
-    for (const k of KEYS) delete process.env[k]
-  })
-  afterEach(restoreEnv)
-
-  it('defaults to 20 when unset', async () => {
-    const mod = await loadModule()
-    expect(mod.BATCH_SIZE).toBe(20)
-  })
-
-  it('defaults to 20 when set to empty string', async () => {
-    process.env.BATCH_SIZE = ''
-    const mod = await loadModule()
-    expect(mod.BATCH_SIZE).toBe(20)
-  })
-
-  it('parses a numeric BATCH_SIZE to an integer', async () => {
-    process.env.BATCH_SIZE = '50'
-    const mod = await loadModule()
-    expect(mod.BATCH_SIZE).toBe(50)
   })
 })
