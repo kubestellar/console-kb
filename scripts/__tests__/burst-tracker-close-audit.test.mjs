@@ -855,32 +855,45 @@ describe('helper layer in-process (ghBin stub through runCli)', () => {
   }
 
   /**
-   * Writes a Node gh stub serving one scripted `gh api` call per
-   * invocation, keyed by path substring - the same trick the spawn
-   * suite's writeGhStub uses, but a Node script so it can live in a
-   * per-test tmpdir with no shell-quoting hazards.
+   * Writes a shell gh stub serving one scripted `gh api` call per
+   * invocation, keyed by path substring - the same heredoc shape the
+   * spawn suite's writeGhStub (burst-tracker-close-audit-cli.test.mjs)
+   * has always used.
+   *
+   * Why shell and not the Node script this used to write: the
+   * cap-walk tests drive LISTING_PAGE_CAP + 1 (51) and
+   * EVENTS_PAGE_CAP + 1 (21) sequential stub invocations, and each
+   * Node stub start paid a full node startup plus a parse of the
+   * ~480KB route table the stub embeds as a JSON literal. Measured on
+   * this host (2026-12-24, load 30-50): 51 Node-stub spawns cost
+   * 20.5-107.9s across 60 runs - past the tests' 30s timeouts on most
+   * runs, the third timeout bump in the class's history (#4191,
+   * #4316, then the 97af8e92/751f092e 30s raises) - while the same
+   * 51 routes served by this shell heredoc shape cost 1.1-1.3s
+   * (shell startup is ~2ms and `cat` never parses the table; the
+   * kernel reads the heredoc straight off the script file). The
+   * walk's polarity, not its per-spawn cost, is what the tests pin,
+   * so the cheap stub keeps the coverage and drops the flake class
+   * instead of chasing it with a fourth timeout raise.
+   *
+   * A `null` payload keeps the dead-query semantics the Node stub
+   * carried: the route matches, the stub exits 1.
    */
   function writeGhStub(dir, routes) {
-    const ghPath = join(dir, 'gh.mjs')
+    const ghPath = join(dir, 'gh')
     const script = [
-      '#!/usr/bin/env node',
-      `const routes = ${JSON.stringify(routes)}`,
-      'const argv = process.argv.slice(2).join(" ")',
-      'for (const [needle, payload] of routes) {',
-      '  if (argv.includes(needle)) {',
-      '    if (payload === null) { console.error("gh api: Not Found"); process.exit(1) }',
-      '    process.stdout.write(JSON.stringify(payload))',
-      '    process.exit(0)',
-      '  }',
-      '}',
-      'console.error("gh api: no scripted route matched: " + argv)',
-      'process.exit(1)',
+      '#!/bin/sh',
+      ...routes.map(([needle, payload]) =>
+        payload === null
+          ? `case "$*" in *"${needle}"*) echo "gh api: Not Found" >&2; exit 1;; esac`
+          : `case "$*" in *"${needle}"*) cat <<'JSON'\n${JSON.stringify(payload)}\nJSON\nexit 0;; esac`
+      ),
+      'echo "gh api: no scripted route matched: $*" >&2',
+      'exit 1',
     ].join('\n')
     writeFileSync(ghPath, script)
-    const shim = join(dir, 'gh')
-    writeFileSync(shim, `#!/bin/sh\nexec ${process.execPath} "${ghPath}" "$@"\n`)
-    chmodSync(shim, 0o755)
-    return shim
+    chmodSync(ghPath, 0o755)
+    return ghPath
   }
 
   /** A full listing page of plain closed non-tracker issues. */
@@ -1049,12 +1062,10 @@ describe('helper layer in-process (ghBin stub through runCli)', () => {
     }
   })
 
-  // The events-cap twin spawns EVENTS_PAGE_CAP + 1 = 21 stub `gh` processes,
-  // each parsing the same embedded route table as the listing-cap walk below,
-  // so it needs ~6s wall clock against the 5s default and flakes on any
-  // loaded runner (measured 5.88s on master d82b3e4e, 2 of 3 battery runs
-  // failing on 2026-12-18; the walk's polarity, not its speed, is what this
-  // pins - the same 97af8e92 fix the listing-cap twin already carries).
+  // The events-cap twin spawns EVENTS_PAGE_CAP + 1 = 21 stub `gh`
+  // processes through the same shell heredoc stub (see writeGhStub):
+  // ~0.5s total (the 751f092e 30s timeout stays as headroom; the walk's
+  // polarity, not its speed, is what this pins).
   it('refuses to judge a close-event history still full at the events cap', { timeout: 30_000 }, () => {
     const dir = mkdtempSync(join(tmpdir(), 'burst-audit-events-cap-'))
     try {
@@ -1124,11 +1135,12 @@ describe('helper layer in-process (ghBin stub through runCli)', () => {
     }
   })
 
-  // The cap-walk test spawns LISTING_PAGE_CAP + 1 stub `gh` processes and
-  // each one parses the full ~480KB route table the stub embeds, so the
-  // test needs ~6s wall clock against the 5s default and flakes on any
-  // loaded runner (measured 5 of 6 runs over the limit locally on
-  // 2026-12-12; the walk's polarity, not its speed, is what this pins).
+  // The cap-walk test spawns LISTING_PAGE_CAP + 1 stub `gh` processes.
+  // The stub is the shell heredoc shape (see writeGhStub), so 51 spawns
+  // cost ~1.2s (measured 2026-12-24, load 30-50: 1.1-1.3s, vs 20.5-107.9s
+  // for the Node-stub shape this suite used before, which is why the
+  // test first carried the 97af8e92 30s timeout - kept now as headroom,
+  // the walk's polarity, not its speed, is what this pins).
   it('refuses to audit a listing still full at the page cap (truncation polarity)', { timeout: 30_000 }, () => {
     const dir = mkdtempSync(join(tmpdir(), 'burst-audit-cap-'))
     try {
