@@ -236,7 +236,13 @@ describe('merge-search-state.mjs CLI', () => {
       JSON.stringify({ projects: { 'ok/repo': { github: { processedIds: ['a'] } } } }),
     )
     const summaryPath = join(workdir, 'step-summary.md')
-    closeSync(openSync(summaryPath, 'w'))
+    // Create the summary with a plain write rather than
+    // closeSync(openSync(path, 'w')): openSync is an access whose
+    // result can go stale before the read below (the CLI appends by
+    // path between them), the check-then-use shape CodeQL's
+    // file-system-race query flags on this test (console 0b925d2ac
+    // is the repo-family precedent for dropping the shape).
+    writeFileSync(summaryPath, '')
     const prevSummary = process.env.GITHUB_STEP_SUMMARY
     process.env.GITHUB_STEP_SUMMARY = summaryPath
     try {
@@ -587,7 +593,11 @@ describe('merge-search-state.mjs CLI', () => {
         JSON.stringify({ projects: { 'ok/repo': { github: { processedIds: ['a'] } } } }),
       )
       const summaryPath = join(workdir, 'step-summary.md')
-      closeSync(openSync(summaryPath, 'w'))
+      // Same create-by-write shape as the sibling tests above: a
+      // plain write followed by the awaited CLI's append and one read
+      // of the final bytes has no probe to go stale (the CodeQL
+      // file-system-race shape the guard-warning test documents).
+      writeFileSync(summaryPath, '')
       const prevSummary = process.env.GITHUB_STEP_SUMMARY
       process.env.GITHUB_STEP_SUMMARY = summaryPath
       try {
