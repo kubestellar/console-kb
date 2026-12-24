@@ -62,13 +62,15 @@ const GATE_WORKFLOW = join(REPO_ROOT, '.github', 'workflows', 'scripts-tests.yml
 const SCRIPT = join(REPO_ROOT, 'scripts', 'inline-drift-summary.mjs')
 
 /**
- * Records the wiring state this suite pins: `false` while no workflow
- * step invokes scripts/inline-drift-summary.mjs (the
- * recorded-broken-state convention, #25697's shape). The same PR that
- * lands the step flips this constant to `true` AND drops the not-yet
- * wording; either half landing alone fails this suite.
+ * Records the wiring state this suite pins: `true` since the Spec 21
+ * workflow half landed (the `Write inline-drift outcome record` step
+ * of scripts-tests.yml's workflow-inline-drift job invokes
+ * scripts/inline-drift-summary.mjs; the recorded-broken-state
+ * convention, #25697's shape). The same PR that landed the step
+ * flipped this constant to `true` AND dropped the not-yet wording;
+ * either half landing alone fails this suite.
  */
-export const SUMMARY_STEP_INVOKE = false
+export const SUMMARY_STEP_INVOKE = true
 
 /**
  * The thirteenth-gap entry's own slice of docs/slo.md: from the

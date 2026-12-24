@@ -117,7 +117,31 @@ jobs:
         # its own job, the same dedicated-job shape the duplication
         # ratchet and the exec-site ledger use). The ubuntu-latest
         # runner image ships python3, so no setup-python step (the
-        # kubestellar-mcp PR #1550 port's shape).
+        # kubestellar-mcp PR #1550 port's shape). The id names the
+        # step for the summary step's DRIFTED_PAIRS binding below
+        # (Prevention spec 21, issue #4432): the gate publishes its
+        # measured pair count to $GITHUB_OUTPUT before its exit
+        # paths, and the record step reads it as
+        # steps.gate.outputs.pair_count.
+        id: gate
         run: |
           python3 scripts/__tests__/check-workflow-inline-drift.test.py
           python3 scripts/check_workflow_inline_drift.py
+
+      - name: Write inline-drift outcome record
+        # Spec 21 (issue #4432): the gate job's own record, so a green
+        # run leaves a grep-able line naming the input universe it
+        # scanned (28 workflows / 86 run blocks at the landing) and
+        # the drifted pairs it measured, and a warning-only window
+        # reads warn, never pass. Keyed on the JOB's outcome through
+        # GATE_JOB_STATUS, never on the log (the log is what the gap
+        # leaves empty); the counts are derived at run time from the
+        # same directory the gate scans. The script's import chain is
+        # node-builtin-only, so no npm ci (the spec 20
+        # slo-prose-refresh invocation's property).
+        if: always()
+        env:
+          GATE_JOB_STATUS: ${{ job.status }}
+          DRIFTED_PAIRS: ${{ steps.gate.outputs.pair_count || '' }}
+          REPOSITORY: ${{ github.repository }}
+        run: node scripts/inline-drift-summary.mjs

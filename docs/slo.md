@@ -1622,15 +1622,16 @@ rows in `INLINE_DRIFT_SUMMARY_ROWS`), coverage is in-process in
 `scripts/__tests__/inline-drift-summary.test.mjs` (per the CLI entry
 coverage floor, whose table carries the script's entry), and the
 `scripts/__tests__/inline-drift-summary-wiring-doc-drift.test.mjs`
-suite holds the wiring state in both directions. No executed line of any workflow invokes
-`scripts/inline-drift-summary.mjs` yet: the
-workflow half - one `if: always()` step in the `workflow-inline-drift`
-job of
-`scripts-tests.yml`, reading `job.status` and the gate's published
-pair count - is Prevention spec 21 in the scheduled-workflow-failure
-runbook's prevention-specs section, waiting for a workflows-capable
-lane this lane's token cannot provide (the durable in-repo spec home
-the #4065 closing-keyword drift demanded). The by-hand form works
+suite holds the wiring state in both directions. **Both halves have
+landed**: the script half by PR #4442, and the workflow half (the
+`Write inline-drift outcome record` step - `if: always()`, reading
+`job.status` and the gate's `id: gate` step's published `pair_count`
+output - added after the gate's two python lines in the
+`workflow-inline-drift` job of `scripts-tests.yml`, with the gate
+publishing its measured count to `$GITHUB_OUTPUT` before its exit
+paths) is Prevention spec 21 in the scheduled-workflow-failure
+runbook's prevention-specs section, applied 2026-12-24 by a
+workflows-capable lane. The by-hand form works
 from any checkout between runs:
 `GATE_JOB_STATUS=success DRIFTED_PAIRS=0
 REPOSITORY=kubestellar/console-kb node
