@@ -32,10 +32,11 @@
  * seam only, leaving nothing on disk outside the per-test workdir.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { mkdtempSync, rmSync, existsSync } from 'node:fs'
+import { mkdtempSync, rmSync, existsSync, writeFileSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, dirname, resolve } from 'node:path'
 import { runGeneration } from '../generate-cncf-missions.mjs'
+import { CNCF_MISSION_GENERATION_SUMMARY_ROWS } from '../lib/generation-run-summary.mjs'
 
 // Only the built-in github-issues source: the external source classes have
 // their own suites and would need network stubs irrelevant here.
@@ -532,5 +533,130 @@ describe('generate-cncf-missions.mjs runGeneration (in-process)', () => {
     const suiteDir = dirname(resolve(import.meta.url.replace('file://', '')))
     expect(existsSync(join(suiteDir, 'search-state.json'))).toBe(false)
     expect(existsSync(join(process.cwd(), 'search-state.json'))).toBe(false)
+  })
+
+  // ── The $GITHUB_STEP_SUMMARY table (issue #4450) ──────────────────
+  //
+  // The generator's workflow greps `**Mission PRs created:**`
+  // markdown out of the free-text report and loses batchIndex and
+  // durationMs entirely; the table the run itself appends is the
+  // run's only bounded Summary-tab surface. The appendTable seam
+  // mirrors the report-write seam (injectable, in-process).
+  function makeTableSink() {
+    const tables = []
+    return {
+      tables,
+      appendTable: ({ title, rows, record }) => tables.push({ title, rows, record }),
+    }
+  }
+
+  it('appends the step-summary table after the record on the completion path', async () => {
+    const { logger, summaries } = makeLogger()
+    const stubs = makeStubs({ issues: [mockIssue()] })
+    const sink = makeTableSink()
+
+    const code = await runGeneration({
+      env: { ...EMPTY_ENV, TARGET_PROJECTS: 'argo' },
+      githubToken: 'token',
+      sourcesConfig: CONFIG,
+      searchState: { version: 1, projects: {} },
+      cwd: workdir,
+      logger,
+      writeFile: makeWriter().fn,
+      ...stubs,
+      ...sink,
+    })
+
+    expect(code).toBe(0)
+    expect(sink.tables).toHaveLength(1)
+    const table = sink.tables[0]
+    expect(table.title).toBe('🌱 CNCF Mission Generation Summary')
+    expect(table.rows).toEqual(CNCF_MISSION_GENERATION_SUMMARY_ROWS)
+    // The table's record IS the emitted summary record (one shape,
+    // two surfaces): every field the JSON line carries, the table
+    // carries too, so batchIndex and durationMs are no longer
+    // Summary-tab-invisible.
+    expect(table.record).toEqual(summaries[0].payload)
+    expect(table.record.batchIndex).toBe(-1)
+    expect(table.record.projectsProcessed).toBe(1)
+    expect(typeof table.record.durationMs).toBe('number')
+  })
+
+  it('appends the table on the empty-batch early return too', async () => {
+    // The out-of-range batch shape: a matrix batch that legitimately
+    // processes zero projects must read as that from the Summary tab,
+    // not as a run that left nothing behind.
+    const { logger, summaries } = makeLogger()
+    const sink = makeTableSink()
+
+    const code = await runGeneration({
+      env: { ...EMPTY_ENV, TARGET_PROJECTS: 'argo', BATCH_INDEX: '999', BATCH_SIZE: '20' },
+      githubToken: 'token',
+      sourcesConfig: CONFIG,
+      searchState: { version: 1, projects: {} },
+      cwd: workdir,
+      logger,
+      writeFile: makeWriter().fn,
+      ...makeStubs(),
+      ...sink,
+    })
+
+    expect(code).toBe(0)
+    expect(sink.tables).toHaveLength(1)
+    expect(sink.tables[0].record).toEqual(summaries[0].payload)
+    expect(sink.tables[0].record).toMatchObject({ batchIndex: 999, projectsProcessed: 0 })
+  })
+
+  it('the real default seam writes the table to $GITHUB_STEP_SUMMARY and is a no-op when unset', async () => {
+    // The default appendTable (appendGenerationSummaryTable): with
+    // the env var set, the run leaves the two-column markdown in the
+    // file the runner provides; with it unset, nothing is written
+    // and nothing throws.
+    const { logger } = makeLogger()
+    const dir = mkdtempSync(join(tmpdir(), 'cncf-gen-summary-'))
+    const stepSummaryPath = join(dir, 'step-summary.md')
+    writeFileSync(stepSummaryPath, '')
+    try {
+      const prev = process.env.GITHUB_STEP_SUMMARY
+      process.env.GITHUB_STEP_SUMMARY = stepSummaryPath
+      let code
+      try {
+        code = await runGeneration({
+          env: { ...EMPTY_ENV, TARGET_PROJECTS: 'argo', DRY_RUN: 'true', GITHUB_STEP_SUMMARY: stepSummaryPath },
+          githubToken: 'token',
+          sourcesConfig: CONFIG,
+          searchState: { version: 1, projects: {} },
+          cwd: workdir,
+          logger,
+          writeFile: makeWriter().fn,
+          ...makeStubs(),
+        })
+      } finally {
+        if (prev === undefined) delete process.env.GITHUB_STEP_SUMMARY
+        else process.env.GITHUB_STEP_SUMMARY = prev
+      }
+      expect(code).toBe(0)
+      const table = readFileSync(stepSummaryPath, 'utf8')
+      expect(table).toContain('## 🌱 CNCF Mission Generation Summary')
+      expect(table).toContain('| Metric | Value |')
+      expect(table).toContain('| Projects processed | 1 |')
+      expect(table).toContain('| Mission PRs created | 0 |')
+
+      // Unset: the same run writes nothing more and does not throw.
+      const before = readFileSync(stepSummaryPath, 'utf8')
+      await runGeneration({
+        env: { ...EMPTY_ENV, TARGET_PROJECTS: 'argo', DRY_RUN: 'true' },
+        githubToken: 'token',
+        sourcesConfig: CONFIG,
+        searchState: { version: 1, projects: {} },
+        cwd: workdir,
+        logger,
+        writeFile: makeWriter().fn,
+        ...makeStubs(),
+      })
+      expect(readFileSync(stepSummaryPath, 'utf8')).toBe(before)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })

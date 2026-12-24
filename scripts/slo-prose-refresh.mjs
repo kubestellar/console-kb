@@ -41,14 +41,25 @@
  * logger so the run's Actions log carries a machine-readable record
  * of what the refresh did.
  *
+ * Mirrors the record into $GITHUB_STEP_SUMMARY as the standard
+ * two-column table (issue #4450): every sibling summary CLI surfaces
+ * its record there, and the three auto-ingest workflows that invoke
+ * this script never pipe through render-ci-step-summary.mjs, so
+ * without the table a current/updated/input_error run leaves the
+ * Summary tab empty. The emit-before-table order keeps the JSON line
+ * grep-able in the raw log on every path; the table is a no-op when
+ * GITHUB_STEP_SUMMARY is unset (local runs).
+ *
  * No network, no subprocess, no external data flow: filesystem
  * read/write of two repository files only.
  */
-import { readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync, appendFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { createLogger } from './lib/logger.mjs'
+import { appendStepSummaryTable } from './lib/step-summary-table.mjs'
 import {
+  SLO_PROSE_REFRESH_ROWS,
   countGeneratedMissions,
   formatGeneratedCount,
   refreshGeneratedCount,
@@ -77,6 +88,10 @@ const DEFAULT_SLO_PATH = join(REPO_ROOT, 'docs', 'slo.md')
  * @param {(p: string, c: string) => void} [deps.writeFile] - file write
  * @param {(event: string, fields: object) => void} [deps.logger]
  * @param {string} [deps.repoRoot] - base the defaults resolve against
+ * @param {(title: string, rows: Array<[string, string|number]>, opts?: object) => void} [deps.appendTable]
+ *   step-summary table write (issue #4450); injectable so the
+ *   in-process suite drives the table the same way it drives the
+ *   doc write
  * @returns {number} POSIX exit code
  */
 export function runCli({
@@ -85,9 +100,25 @@ export function runCli({
   writeFile = writeFileSync,
   logger = log,
   repoRoot = REPO_ROOT,
+  appendTable = (title, rows, opts = {}) =>
+    appendStepSummaryTable(title, rows, { appendFile: appendFileSync, ...opts }),
 } = {}) {
   const indexPath = env.INDEX_PATH || join(repoRoot, 'fixes', 'index.json')
   const sloPath = env.SLO_PATH || join(repoRoot, 'docs', 'slo.md')
+
+  // Emit the record then its $GITHUB_STEP_SUMMARY table, one shape
+  // for every path (issue #4450): emit-before-table keeps the JSON
+  // line grep-able in the raw log, and the table rides the error
+  // paths too - an input_error run must be distinguishable from a
+  // clean one from the Summary tab, not only from the raw log.
+  // error_message is not a table row (SLO_PROSE_REFRESH_ROWS stays
+  // the bounded field set; the message rides the JSON line only).
+  const emit = (record) => {
+    logger.summary('slo-prose-refresh-summary', record)
+    appendTable('📝 SLO Prose Refresh Summary', SLO_PROSE_REFRESH_ROWS.map(
+      ([key, label]) => [label, record[key] ?? ''],
+    ), { env })
+  }
 
   let indexRaw
   let sloText
@@ -95,7 +126,7 @@ export function runCli({
     indexRaw = readFile(indexPath)
     sloText = readFile(sloPath)
   } catch (err) {
-    logger.summary('slo-prose-refresh-summary', {
+    emit({
       level: 'error',
       status: 'input_error',
       error_message: err?.message ?? 'unreadable input',
@@ -109,7 +140,7 @@ export function runCli({
   try {
     index = JSON.parse(indexRaw)
   } catch (err) {
-    logger.summary('slo-prose-refresh-summary', {
+    emit({
       level: 'error',
       status: 'input_error',
       error_message: `index is not valid JSON: ${err?.message ?? 'parse error'}`,
@@ -129,11 +160,12 @@ export function runCli({
     writeFile(sloPath, text, 'utf8')
   }
 
-  // The event name stays a literal so the registry-drift scanner
+  // The event name stays a literal inside emit() so the
+  // registry-drift scanner
   // (render-ci-step-summary-registry-drift.test.mjs) keeps finding
   // this emission site (the check-exec-sites-ledger convention for
   // summary() calls).
-  logger.summary('slo-prose-refresh-summary', {
+  emit({
     level: 'info',
     status: outcome,
     generated,

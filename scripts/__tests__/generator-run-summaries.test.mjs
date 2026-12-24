@@ -43,6 +43,7 @@ import {
   buildPlatformGenerationSummaryRecord,
   INSTALL_GENERATION_SUMMARY_ROWS,
   PLATFORM_GENERATION_SUMMARY_ROWS,
+  CNCF_MISSION_GENERATION_SUMMARY_ROWS,
 } from '../lib/generation-run-summary.mjs'
 import { buildInstallGenerationSummaryRecord as buildInstallRecordFromScript } from '../generate-cncf-install-missions.mjs'
 import { buildPlatformGenerationSummaryRecord as buildPlatformRecordFromScript } from '../generate-platform-missions.mjs'
@@ -290,6 +291,34 @@ describe('script re-exports keep the import paths stable', () => {
 
   it('generate-platform-missions.mjs re-exports buildPlatformGenerationSummaryRecord', () => {
     expect(buildPlatformRecordFromScript).toBe(buildPlatformGenerationSummaryRecord)
+  })
+
+  it('CNCF_MISSION_GENERATION_SUMMARY_ROWS is the exact field set generate-cncf-missions.mjs records (issue #4450)', () => {
+    // The original generator's record has no builder function (its
+    // emission sites build the record inline), so the row spec is
+    // pinned directly against the field list both its emission sites
+    // carry: a new record field that misses the rows, or a row that
+    // names a field neither site emits, fails here first.
+    expect(CNCF_MISSION_GENERATION_SUMMARY_ROWS.map(([key]) => key)).toEqual([
+      'batchIndex',
+      'projectsProcessed',
+      'generated',
+      'skipped',
+      'errors',
+      'durationMs',
+    ])
+    // The renderer's KNOWN_EVENTS entry consumes the same array (one
+    // shape, one home): importing it here would re-pin the renderer's
+    // membership, which registry-drift already owns, so this only
+    // asserts the label set the renderer's own rendering tests read.
+    expect(CNCF_MISSION_GENERATION_SUMMARY_ROWS.map(([, label]) => label)).toEqual([
+      'Batch',
+      'Projects processed',
+      'Mission PRs created',
+      'Skipped',
+      'Errors',
+      'Duration (ms)',
+    ])
   })
 
   it('a real createLogger() summary() line carries the record verbatim (the generators literal-call shape)', () => {

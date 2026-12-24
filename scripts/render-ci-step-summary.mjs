@@ -97,6 +97,7 @@
 import {
   INSTALL_GENERATION_SUMMARY_ROWS,
   PLATFORM_GENERATION_SUMMARY_ROWS,
+  CNCF_MISSION_GENERATION_SUMMARY_ROWS,
 } from './lib/generation-run-summary.mjs'
 import { PATROL_SUMMARY_ROWS } from './lib/startup-failure-patrol.mjs'
 import { AUDIT_SUMMARY_ROWS } from './lib/burst-tracker-close-audit.mjs'
@@ -212,14 +213,12 @@ export const KNOWN_EVENTS = {
     result: s => ((s.broken ?? 0) > 0 ? '❌ fail' : '✅ pass'),
   },
   'cncf-mission-generation-summary': {
-    fields: [
-      ['batchIndex', 'Batch'],
-      ['projectsProcessed', 'Projects processed'],
-      ['generated', 'Mission PRs created'],
-      ['skipped', 'Skipped'],
-      ['errors', 'Errors'],
-      ['durationMs', 'Duration (ms)'],
-    ],
+    // The (record key, table label) pairs live in
+    // lib/generation-run-summary.mjs next to the sibling generators'
+    // row specs, so the table this renderer posts from a tee'd log
+    // and the table generate-cncf-missions.mjs appends in-process
+    // cannot drift apart (issue #4450).
+    fields: CNCF_MISSION_GENERATION_SUMMARY_ROWS,
     // Matches the script's own exit rule: >30% errors fails the batch.
     result: s => ((s.errors ?? 0) > 0 ? '❌ fail' : '✅ pass'),
   },
