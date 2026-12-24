@@ -39,6 +39,7 @@ Your fixer file must conform to the `kc-mission-v1` format:
 - **Required fields**: `version`, `name`, `mission`
 - **Author fields**: set `author` to the human contributor's name (and `authorGithub` to their GitHub handle) so the catalog's community-vs-generated author split stays meaningful (#4087); automation and placeholder labels are excluded from the community count
 - **Schema reference**: [`docs/fixer-schema.yaml`](docs/fixer-schema.yaml) contains the complete annotated field reference and example (note: beyond schema validity, every mission is also scored against the 60/100 quality bar described in Step 3)
+- **Publish category**: the category a mission publishes under in `fixes/index.json` (and therefore the Console KB page) defaults to the file's `fixes/<directory>/` segment and can be overridden per-mission with a top-level `category` field (or `metadata.category`); the declared value need not match any `fixes/` directory and does not move the file. Shipped examples: [`fixes/troubleshooting/etcd-backup.json`](fixes/troubleshooting/etcd-backup.json) declares `metadata.category: "cluster-operations"` and [`fixes/workloads/storage-migration.json`](fixes/workloads/storage-migration.json) declares `metadata.category: "storage"`
 - **Local validation**: Before opening a PR, run the mission validator described in Step 3 (`npm run validate` or `node scripts/validate-schema.mjs <path>`) to catch schema issues early
 
 **Minimal example:**
