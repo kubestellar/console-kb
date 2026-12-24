@@ -210,6 +210,16 @@ const SPLIT_HALVES = [
     scriptNeedle: 'alert-issue-summary',
   },
   {
+    name: 'workflow-inline-drift outcome-record step',
+    modeString: 'node scripts/inline-drift-summary.mjs',
+    specHeading:
+      '### Spec 21: `scripts-tests.yml` workflow-inline-drift summary step (the gate family\'s last job with no structured record, from #4432)',
+    script: 'scripts/inline-drift-summary.mjs',
+    // The invocation names the script's own file, so the load-bearing
+    // part the script must keep defining is the record it emits.
+    scriptNeedle: 'inline-drift-summary',
+  },
+  {
     name: 'build-index slo.md prose refresh',
     modeString: 'node scripts/slo-prose-refresh.mjs',
     specHeading:
