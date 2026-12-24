@@ -176,6 +176,8 @@ node scripts/scan-pr.mjs fixes/your-category/your-fix.yaml
 node scripts/scan-pr.mjs runbooks/your-runbook.json
 ```
 
+Every run also writes `scan-results.md` at the repository root — the same file the `Scan Mission Files` workflow reads on the runner to build its PR comment. A local run leaves it behind as a scratch file; it is gitignored, so leave it or delete it, but never commit it.
+
 One caveat when the file you touched is already on `master`: the malicious-content
 checks (curl pipes, backticks, privileged containers and the like) fire on some
 shipped catalog files - the runbook that quotes Helm's official install script, a
