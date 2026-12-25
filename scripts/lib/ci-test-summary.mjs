@@ -369,7 +369,7 @@ export const CLI_ENTRY_FLOORS = {
   'merge-search-state.mjs': 94.42, // measured 96.42 CI / 100 local
   'mission-content-validation.mjs': 94.18, // measured 96.18 (CI + local)
   'mission-executor.mjs': 94.82, // measured 96.82 (CI + local)
-  'mission-freshness-audit.mjs': 92.91, // measured 94.91 (CI + local)
+  'mission-freshness-audit.mjs': 94.57, // measured 96.57 local (issue #4458's unknown-split suites drive renderTierBody's two-population arms and the two not-version-shaped reason branches in-process; was 92.91 measured 94.91 before them)
   'mission-safety-catalog-scan.mjs': 89.1, // measured 91.17 (local, the suites that drive it directly: the drift suite + in-process main() suite + spawn CLI suite; #4322's second pass added the malicious-ratchet arms — growth, ratchet-down, allow-list and summary legs — all driven in-process, but the file grew faster than its suites). Floor set measured-minus-2 per the table convention; ratchet back up when the next suite lands.
   'mission-safety-scan.mjs': 87.18, // measured 89.18 (local; the #4248 import-direction inversion moved the scanFileForSafetyIssues rule seam down into lib/mission-safety-rules.mjs (measures 100) and gave this CLI a runCli seam — the in-process suite __tests__/mission-safety-scan-runcli.test.mjs now measures the CLI path the spawn suite cannot)
   'quality-scorer.mjs': 97.25, // measured 99.25 (CI + local)
