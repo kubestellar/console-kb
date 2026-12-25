@@ -38,7 +38,7 @@ All runbooks follow the `kc-mission-v1` schema with `missionClass: "runbook"`. T
 > ITSs, `control.kubestellar.io`) are **deprecated and no longer actively maintained**.
 > Users should migrate to [kubestellar/console](https://github.com/kubestellar/console) as the
 > actively maintained replacement. Runbooks that target the legacy chart should carry this notice
-> and link readers to the migration guide at <https://docs.kubestellar.io/main/direct/get-started/>.
+> and link readers to the migration guide at <https://kubestellar.io/docs/user-guide/general-setup/overview>.
 
 ## Repository Incident Response
 
