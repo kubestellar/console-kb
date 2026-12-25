@@ -153,12 +153,18 @@ was filed against (#4329's timeouts) must never ride it.
 
 For install missions, run the mission executor against a disposable cluster (for example, Kind) before opening your PR. This mirrors the integration-style validation done by automation.
 
+The executor drives step extraction, failure diagnosis, and final verification through an OpenAI-compatible LLM proxy, configured exclusively via environment variables (`scripts/lib/llm-proxy-config.mjs`; the same proxy the scheduled generation workflows use through their `LLM_BASE_URL`/`LLM_API_KEY` repo secrets). It fails fast with a structured error before touching the cluster when the proxy env is unset — in dry-run mode too — so export it first:
+
 ```bash
 # From the repository root
-export GITHUB_TOKEN=<github-token-with-models-access>
+export LLM_BASE_URL=...  # proxy base URL, e.g. https://llm-proxy.example.com/v1
+export LLM_API_KEY=...   # proxy API key
+export LLM_MODEL=...     # optional, defaults to gpt-4o-mini
 export KUBECONFIG=~/.kube/config
 node scripts/mission-executor.mjs fixes/your-category/your-install-mission.json
 ```
+
+Any OpenAI-compatible endpoint works as the proxy; the module validates the URL structurally (https only, no embedded credentials) and reads the env per call. The executor reads no GitHub token, so none is needed for this step.
 
 You can validate command extraction without executing cluster changes by enabling dry-run mode:
 
