@@ -1279,7 +1279,26 @@ runbook's "Prevention (specs tracked, not implemented by this runbook)"
 section, spec 6 (the durable in-repo spec home the #4065
 closing-keyword drift demanded; before it, the spec was readable only
 inside closed #4063, and a closed issue is not a durable home for a
-spec).
+spec). The `unknown` tier the body renders is split into its two
+populations since issue
+[#4458](https://github.com/kubestellar/console-kb/issues/4458): the
+unpinned missions (the `UNPINNED_REASON` rows - no version pin
+anywhere in the mission JSON, a catalog verdict: 36 of the 65
+`fixes/platform-install` missions on 2026-12-25, the population the
+#4388 widened scope made the majority of the tier, 38 of 89 unknown
+rows) render under their own `Unpinned missions` sub-heading with an
+explanatory sentence, and the audit-side unknowns (rate-limited or
+dead lookups, unreachable indexes, symbolic pins) under `Audit-side
+unknowns`, each sub-section carrying its count; the remediation
+paragraph names both with their opposite responses, where before the
+#4388 widening it told the responder every unknown row was an
+audit-side limitation (true of the pre-widening catalog's 36/36, false
+of the widened catalog's majority - the first widened-scope tracker
+would have deprioritized 38 unpinned missions as rate-limit noise).
+Every unknown row also carries a reason since the same issue: a pin
+that exists but does not parse as a version (`latest`, `redirect`,
+`server`, `main`) gets its own `not version-shaped` reason instead of
+arriving reason-blank, held by the same suite.
 
 The startup-failure patrol has the same half-wired shape for its own
 two silent modes. The patrol (`.github/workflows/startup-failure-patrol.yml`,

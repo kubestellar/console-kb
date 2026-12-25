@@ -43,6 +43,17 @@
  *   constraints accept a leading `v`), and prerelease-suffixed latest
  *   versions (alpha/beta/rc) are reported but never counted as the
  *   upgrade target, matching how the #3970/#3971 refreshes chose pins.
+ * - The `unknown` tier holds two populations with opposite responses
+ *   (issue #4458, made visible by the #4388 widened scope): unpinned
+ *   missions (UNPINNED_REASON - no version pin anywhere in the mission
+ *   JSON, a catalog verdict; 36 of 65 platform-install missions on
+ *   2026-12-25) and audit-side unknowns (rate limits, unreachable
+ *   indexes, symbolic pins). Every unknown row carries a reason; a pin
+ *   that exists but does not parse as a version gets its own
+ *   `not version-shaped` reason rather than arriving reason-blank; and
+ *   renderTierBody() splits the unknown detail table into the two
+ *   sub-sections so the tracker body a responder triages names the
+ *   split instead of burying it in 89 reason strings.
  * - Emits one bounded JSON summary line via `scripts/lib/logger.mjs`
  *   `summary()` (`mission-freshness-audit-summary`: counts per tier),
  *   matching the convention of `validate-schema.mjs` and
@@ -93,6 +104,21 @@ const log = createLogger('mission_freshness_audit')
  * scope).
  */
 export const DEFAULT_FIXES_DIRS = ['fixes/cncf-install', 'fixes/platform-install']
+
+/**
+ * The reason string auditCatalog() stamps on a mission that carries no
+ * version pin anywhere in its JSON (no helm `--version`, no
+ * `metadata.projectVersion` with a `metadata.sourceUrls.repo`). Exported
+ * so renderTierBody() can split the unknown tier's two populations on
+ * the exact string the audit writes (never a copy of it) and the drift
+ * suites can pin the coupling: this row is a catalog verdict (the
+ * mission installs whatever its chart or repo serves at run time), not
+ * an audit-side limitation, and no auth mode or retry reclassifies it
+ * (issue #4458 - the widened #4388 scope made this population the
+ * majority of the unknown tier: 38 of 89 rows on 2026-12-25, 36 of
+ * them in fixes/platform-install, 82% of that directory's rows).
+ */
+export const UNPINNED_REASON = 'no helm pin and no repo/projectVersion'
 
 /**
  * Parse a version string into a comparable [major, minor, patch] tuple.
@@ -398,7 +424,20 @@ export async function auditCatalog(
       } else if (cmp === 'current') {
         results.push({ dir: fixesDir, file, tier: 'current', chart: pin.chart, pinned: pin.pinned, latest: top })
       } else {
-        results.push({ dir: fixesDir, file, tier: 'unknown', chart: pin.chart, pinned: pin.pinned, latest: top })
+        // A pin that exists but does not parse as a version (the
+        // symbolic forms: `latest`, `redirect`, `server`, `main`).
+        // Carries a reason since #4458 so the row is distinguishable
+        // in the unknown tier's detail table from the unpinned and
+        // audit-side populations instead of arriving reason-blank.
+        results.push({
+          dir: fixesDir,
+          file,
+          tier: 'unknown',
+          reason: `pinned value not version-shaped: ${pin.pinned}`,
+          chart: pin.chart,
+          pinned: pin.pinned,
+          latest: top,
+        })
       }
       continue
     }
@@ -407,7 +446,7 @@ export async function auditCatalog(
     const repo = mission?.metadata?.sourceUrls?.repo?.replace('https://github.com/', '').replace(/\/+$/, '')
     const pv = mission?.metadata?.projectVersion
     if (!repo || !pv) {
-      results.push({ dir: fixesDir, file, tier: 'unknown', reason: 'no helm pin and no repo/projectVersion' })
+      results.push({ dir: fixesDir, file, tier: 'unknown', reason: UNPINNED_REASON })
       continue
     }
     const tag = await latest(repo)
@@ -420,6 +459,19 @@ export async function auditCatalog(
       results.push({ dir: fixesDir, file, tier: 'stale-app', pinned: pv, latest: tag, repo })
     } else if (cmp === 'behind-prerelease') {
       results.push({ dir: fixesDir, file, tier: 'behind-prerelease', pinned: pv, latest: tag, repo })
+    } else if (cmp === 'unknown') {
+      // Same #4458 reason-blank fix as the Helm arm: a projectVersion
+      // that does not parse as a version is a row the responder must
+      // be able to tell apart from a rate-limited lookup.
+      results.push({
+        dir: fixesDir,
+        file,
+        tier: 'unknown',
+        reason: `projectVersion not version-shaped: ${pv}`,
+        pinned: pv,
+        latest: tag,
+        repo,
+      })
     } else {
       results.push({ dir: fixesDir, file, tier: cmp, pinned: pv, latest: tag, repo })
     }
@@ -564,6 +616,32 @@ export function renderTierBody({
     const rows = report.results.filter((r) => r.tier === tier)
     if (tier === 'current' || rows.length === 0) continue
     lines.push(`### Tier: \`${tier}\` (${rows.length})`, '')
+    if (tier === 'unknown') {
+      // The unknown tier holds two populations the remediation line
+      // below must not conflate (the #4458 finding): missions with no
+      // version pin anywhere in their JSON (the reason
+      // UNPINNED_REASON names - a structural property of the mission
+      // that no amount of GitHub auth or chart-index reachability
+      // fixes: the mission installs whatever the chart serves at run
+      // time), and audit-side unknowns (rate-limited or dead lookups,
+      // indexes that cannot be fetched, symbolic pins that do not
+      // parse as versions). Splitting the detail table into the two
+      // sub-sections keeps every row visible while making the split
+      // the responder triages on explicit in the body itself, not
+      // something to rediscover by reading 89 reason strings.
+      const unpinnedRows = rows.filter((r) => r.reason === UNPINNED_REASON)
+      const auditSideRows = rows.filter((r) => r.reason !== UNPINNED_REASON)
+      lines.push(`#### Unpinned missions (${unpinnedRows.length})`, '')
+      lines.push(
+        'No version pin exists anywhere in the mission JSON - there is nothing to compare, so no auth mode or retry reclassifies these rows. Each one installs whatever its chart or repo serves at run time.',
+        '',
+      )
+      pushUnknownRows(lines, unpinnedRows)
+      lines.push(`#### Audit-side unknowns (${auditSideRows.length})`, '')
+      pushUnknownRows(lines, auditSideRows)
+      lines.push('')
+      continue
+    }
     const columns = TIER_COLUMNS[tier] ?? ['Mission', 'Reason']
     lines.push(`| ${columns.join(' | ')} |`)
     lines.push(`| ${columns.map(() => '---').join(' | ')} |`)
@@ -596,12 +674,30 @@ export function renderTierBody({
   }
 
   lines.push(
-    'Remediation follows the method of [issue #3975](https://github.com/kubestellar/console-kb/issues/3975): fix `broken` first (the install command does not run), then `stale-chart`/`stale-app` (pin to the current chart line or release, writing the sequential upgrade path where upstream requires it). `unknown` rows are audit-side limitations, not catalog verdicts - a rate-limited anonymous run classifies real drift as `unknown` (see the GitHub auth row above).',
+    'Remediation follows the method of [issue #3975](https://github.com/kubestellar/console-kb/issues/3975): fix `broken` first (the install command does not run), then `stale-chart`/`stale-app` (pin to the current chart line or release, writing the sequential upgrade path where upstream requires it). The `unknown` tier holds two populations with opposite responses: the unpinned missions above are a catalog verdict (no version pin exists in the mission JSON, so the mission installs whatever its chart or repo serves at run time - auth mode and retries cannot reclassify them), while the audit-side unknowns are limitations of the run, not catalog verdicts - a rate-limited anonymous run classifies real drift as `unknown` (see the GitHub auth row above).',
     '',
     '---',
     '*This issue was automatically created by the Mission Freshness Audit workflow.*',
   )
   return `${lines.join('\n')}\n`
+}
+
+/**
+ * Renders one unknown-population detail table (the two sub-sections
+ * the unknown tier splits into since #4458). Shared by the unpinned
+ * and audit-side sub-sections so the two tables cannot drift apart in
+ * shape; `rows` is already filtered to one population by the caller.
+ * @param {string[]} lines - the body lines accumulated so far (mutated)
+ * @param {object[]} rows - the population's result rows
+ * @returns {void}
+ */
+function pushUnknownRows(lines, rows) {
+  lines.push('| Mission | Reason |', '| --- | --- |')
+  for (const r of rows) {
+    const file = r.dir ? `${r.dir}/${r.file}` : (r.file ?? '')
+    lines.push(`| \`${mdEscapeTierField(file)}\` | ${mdEscapeTierField(r.reason ?? '')} |`)
+  }
+  lines.push('')
 }
 
 /**

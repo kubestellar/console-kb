@@ -14,6 +14,7 @@ import {
   auditCatalogs,
   isSafeChartIndexUrl,
   DEFAULT_FIXES_DIRS,
+  UNPINNED_REASON,
 } from '../mission-freshness-audit.mjs'
 
 describe('parseVersion', () => {
@@ -524,7 +525,44 @@ describe('auditCatalog remaining tier branches (issue #4025)', () => {
     const report = await auditCatalog(tmp, { fetchImpl: async () => ({ ok: false }) })
     const r = report.results.find((x) => x.file === 'install-nometa.json')
     expect(r.tier).toBe('unknown')
+    expect(r.reason).toBe(UNPINNED_REASON)
     expect(r.reason).toBe('no helm pin and no repo/projectVersion')
+  })
+
+  it('gives a helm unknown row a reason when the pinned value is not version-shaped (issue #4458)', async () => {
+    // The symbolic-pin class the live catalog carries (`latest`,
+    // `redirect`, `server`, `main`): the pin resolves against the index
+    // but parseVersion refuses it, and the row used to arrive in the
+    // unknown tier with NO reason - indistinguishable in the tracker's
+    // detail table from a rate-limited lookup. The reason string names
+    // the pinned value so the responder can see the row is a mission
+    // property, not an audit-side failure.
+    writeFileSync(join(tmp, 'install-symbolic-pin.json'), JSON.stringify(helmMission('https://charts.example.com', 'latest')))
+    const indexBody = ['apiVersion: v1', 'entries:', '  demo:', '  - version: latest', '  - version: 1.0.0', ''].join('\n')
+    const fetchImpl = async (url) => url === 'https://charts.example.com/index.yaml'
+      ? { ok: true, text: async () => indexBody }
+      : { ok: false }
+    const report = await auditCatalog(tmp, { fetchImpl })
+    const r = report.results.find((x) => x.file === 'install-symbolic-pin.json')
+    expect(r.tier).toBe('unknown')
+    expect(r.reason).toBe('pinned value not version-shaped: latest')
+  })
+
+  it('gives an app unknown row a reason when projectVersion is not version-shaped (issue #4458)', async () => {
+    // The non-Helm arm of the same class: metadata.projectVersion and a
+    // repo both exist, the latest release parses, but the pinned side
+    // does not - the row must not arrive reason-blank.
+    writeFileSync(join(tmp, 'install-symbolic-pv.json'), JSON.stringify({
+      metadata: { projectVersion: 'main', sourceUrls: { repo: 'https://github.com/example/app' } },
+      mission: { steps: [{ description: 'kubectl apply -f https://example.com/install.yaml' }] },
+    }))
+    const report = await auditCatalog(tmp, {
+      fetchImpl: async () => ({ ok: false }),
+      ghLatest: async () => 'v2.0.0',
+    })
+    const r = report.results.find((x) => x.file === 'install-symbolic-pv.json')
+    expect(r.tier).toBe('unknown')
+    expect(r.reason).toBe('projectVersion not version-shaped: main')
   })
 
   it('classifies an app pin behind a prerelease latest release behind-prerelease', async () => {

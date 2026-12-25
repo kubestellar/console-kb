@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { renderTierBody, runCli } from '../mission-freshness-audit.mjs'
+import { renderTierBody, runCli, UNPINNED_REASON } from '../mission-freshness-audit.mjs'
 
 // tier-body tests for mission-freshness-audit.mjs: the rendering half of
 // issue #3975's proposed action step 3 ("a weekly workflow running the
@@ -27,9 +27,17 @@ import { renderTierBody, runCli } from '../mission-freshness-audit.mjs'
 //       pinned and latest versions, and for stale-app the repo slug;
 //     - the `current` tier gets NO detail table (its rows would bury
 //       the actionable ones);
-//     - unknown rows carry their reason;
-//     - the remediation paragraph names the #3975 method and the
-//       unknown-rate-limit caveat;
+//     - unknown rows carry their reason, and the unknown tier's detail
+//       section is SPLIT into its two populations (issue #4458): the
+//       unpinned missions (UNPINNED_REASON rows - a catalog verdict:
+//       no pin exists, so no auth mode or retry reclassifies them) and
+//       the audit-side unknowns, each with its own sub-heading and
+//       count, so a responder triaging the body sees the split instead
+//       of reading 89 reason strings to find it;
+//     - the remediation paragraph names the #3975 method and both
+//       unknown populations with their opposite responses (the
+//       unpinned half is catalog work; the audit-side half is a
+//       limitation of the run, the rate-limit caveat included);
 //     - catalog-controlled strings (mission file names, chart names,
 //       reasons) are markdown-escaped: hostile values cannot break out
 //       of the inline-code span, split the table row, or plant live
@@ -48,7 +56,7 @@ import { renderTierBody, runCli } from '../mission-freshness-audit.mjs'
 const REPORT = {
   generatedAt: '2026-12-07T07:30:00.000Z',
   ghAuth: 'token',
-  counts: { broken: 2, 'stale-chart': 1, 'stale-app': 1, 'behind-prerelease': 0, unknown: 1, current: 3 },
+  counts: { broken: 2, 'stale-chart': 1, 'stale-app': 1, 'behind-prerelease': 0, unknown: 2, current: 3 },
   results: [
     { file: 'install-akri.json', tier: 'broken', chart: 'akri', pinned: '0.12.55', latest: '0.14.0' },
     { file: 'install-kured.json', tier: 'broken', chart: 'kured', pinned: '1.21.0', latest: '6.1.0' },
@@ -57,6 +65,7 @@ const REPORT = {
     { file: 'install-flux2.json', tier: 'current', chart: 'flux2', pinned: '2.16.0', latest: '2.16.0' },
     { file: 'install-velero.json', tier: 'stale-app', pinned: '1.14.0', latest: '1.15.0', repo: 'vmware-tanzu/velero' },
     { file: 'install-x.json', tier: 'unknown', reason: 'chart index unreachable: https://charts.example.com' },
+    { file: 'install-x2.json', dir: 'fixes/platform-install', tier: 'unknown', reason: UNPINNED_REASON },
     { file: 'install-y.json', tier: 'current', chart: 'y', pinned: '1.0.0', latest: '1.0.0' },
   ],
 }
@@ -113,9 +122,9 @@ describe('renderTierBody', () => {
     expect(body).toContain('| `stale-chart` | 1 |')
     expect(body).toContain('| `stale-app` | 1 |')
     expect(body).toContain('| `behind-prerelease` | 0 |')
-    expect(body).toContain('| `unknown` | 1 |')
+    expect(body).toContain('| `unknown` | 2 |')
     expect(body).toContain('| `current` | 3 |')
-    expect(body).toContain('**8 mission(s) audited.**')
+    expect(body).toContain('**9 mission(s) audited.**')
   })
 
   it('renders one detail table per action tier with the pinned/latest columns', () => {
@@ -135,8 +144,31 @@ describe('renderTierBody', () => {
 
   it('renders the reason for unknown rows', () => {
     const body = render()
-    expect(body).toContain('### Tier: `unknown` (1)')
+    expect(body).toContain('### Tier: `unknown` (2)')
     expect(body).toContain('| `install-x.json` | chart index unreachable: https://charts.example.com |')
+  })
+
+  it('splits the unknown tier into its two populations with separate headings and counts (issue #4458)', () => {
+    const body = render()
+    // The unpinned population: its own sub-heading with its count, the
+    // explanatory sentence a responder triages on, and the row itself
+    // (directory-qualified like every other unknown row).
+    expect(body).toContain('#### Unpinned missions (1)')
+    expect(body).toContain('No version pin exists anywhere in the mission JSON')
+    expect(body).toContain(`| \`fixes/platform-install/install-x2.json\` | ${UNPINNED_REASON} |`)
+    // The audit-side population: the rate-limit class the remediation
+    // line used to claim the whole tier was.
+    expect(body).toContain('#### Audit-side unknowns (1)')
+    expect(body).toContain('| `install-x.json` | chart index unreachable: https://charts.example.com |')
+    // The two sub-tables sit under the unknown tier's heading, and the
+    // tier's own count stays the SUM of both populations (the counts
+    // table above still reads the report's counts, unchanged).
+    const tierIdx = body.indexOf('### Tier: `unknown` (2)')
+    const unpinnedIdx = body.indexOf('#### Unpinned missions (1)')
+    const auditIdx = body.indexOf('#### Audit-side unknowns (1)')
+    expect(tierIdx).toBeGreaterThan(-1)
+    expect(unpinnedIdx).toBeGreaterThan(tierIdx)
+    expect(auditIdx).toBeGreaterThan(unpinnedIdx)
   })
 
   it('renders NO detail table for the current tier, and none for an empty tier', () => {
@@ -145,10 +177,32 @@ describe('renderTierBody', () => {
     expect(body).not.toContain('### Tier: `behind-prerelease` (0)')
   })
 
-  it('names the remediation method and the unknown caveat', () => {
+  it('renders an empty unpinned sub-section heading when every unknown row is audit-side', () => {
+    // A report whose unknown tier is entirely audit-side (the
+    // pre-#4388 catalog's steady state, and a fully-pinned future
+    // catalog's): the split must still render, with zero in the
+    // unpinned count, so the two-population shape is stable across
+    // report states rather than appearing only when pins are missing.
+    const report = {
+      ...REPORT,
+      counts: { ...REPORT.counts, unknown: 1 },
+      results: REPORT.results.filter((r) => r.tier !== 'unknown' || r.reason !== UNPINNED_REASON),
+    }
+    const body = renderTierBody({ report, repository: 'kubestellar/console-kb', now: NOW })
+    expect(body).toContain('#### Unpinned missions (0)')
+    expect(body).toContain('#### Audit-side unknowns (1)')
+  })
+
+  it('names the remediation method and both unknown populations with their opposite responses', () => {
     const body = render()
     expect(body).toContain('issues/3975')
     expect(body).toContain('fix `broken` first')
+    // The unpinned half is catalog work, never a run limitation.
+    expect(body).toContain('the unpinned missions above are a catalog verdict')
+    expect(body).toContain('auth mode and retries cannot reclassify them')
+    // The audit-side half keeps the rate-limit caveat the old blanket
+    // claim carried, now scoped to its own population.
+    expect(body).toContain('the audit-side unknowns are limitations of the run, not catalog verdicts')
     expect(body).toContain('a rate-limited anonymous run classifies real drift as `unknown`')
     expect(body.endsWith('*This issue was automatically created by the Mission Freshness Audit workflow.*\n'))
       .toBe(true)
