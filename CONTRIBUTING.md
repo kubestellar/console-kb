@@ -155,10 +155,24 @@ For install missions, run the mission executor against a disposable cluster (for
 
 ```bash
 # From the repository root
-export GITHUB_TOKEN=<github-token-with-models-access>
+export LLM_BASE_URL=<proxy-base-url>   # e.g. https://llm-proxy.example.com/v1
+export LLM_API_KEY=<proxy-api-key>
+export LLM_MODEL=<model-name>          # optional, defaults to gpt-4o-mini
 export KUBECONFIG=~/.kube/config
 node scripts/mission-executor.mjs fixes/your-category/your-install-mission.json
 ```
+
+The executor drives step extraction and failure diagnosis through an
+OpenAI-compatible LLM proxy configured exclusively via these env vars
+(`scripts/lib/llm-proxy-config.mjs` — the same proxy the scheduled
+generation workflows use through their `LLM_BASE_URL`/`LLM_API_KEY` repo
+secrets; see `cncf-install-gen.yml`). A local proxy or any
+OpenAI-compatible endpoint works: the base URL must be https (http only
+on loopback), `/chat/completions` is appended unless already present,
+and `LLM_MODEL` is optional. The executor fails fast with a structured
+error before touching the cluster when the env is unset. The executor
+never reads `GITHUB_TOKEN`; the older guidance to export it predates
+the #3702 proxy migration.
 
 You can validate command extraction without executing cluster changes by enabling dry-run mode:
 
