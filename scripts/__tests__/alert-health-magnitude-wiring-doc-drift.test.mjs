@@ -89,7 +89,7 @@ export const ALERT_TOTAL_RUNS_BINDING =
  * `true` AND drops the not-yet wording; either half landing alone
  * fails this suite.
  */
-export const MAGNITUDE_BINDING_LANDED = false
+export const MAGNITUDE_BINDING_LANDED = true
 
 /** True when the live canary workflow binds the pair. Derived, never
  * pasted, so a workflows-lane PR flips every arm the day it lands

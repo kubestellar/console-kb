@@ -2298,10 +2298,12 @@ change, exactly as it did.
 
 #### The `alert_failure_count`/`alert_total_runs` legs' step-update (the record step's fourth-window magnitude bindings, the #4421 folded finding)
 
-**Not yet landed** (the script half is on `master`; the workflow half
-needs a workflows-capable lane, held here and pinned by
-`scripts/__tests__/alert-health-magnitude-wiring-doc-drift.test.mjs`
-in both directions). The legs' script half: `canary-summary` reads
+**Landed** (the workflow half applied from this spec's step-update
+by a workflows-capable lane, issue
+[#4472](https://github.com/kubestellar/console-kb/issues/4472); held
+in both directions by
+`scripts/__tests__/alert-health-magnitude-wiring-doc-drift.test.mjs`).
+The legs' script half: `canary-summary` reads
 optional `ALERT_FAILURE_COUNT` / `ALERT_TOTAL_RUNS` env with the
 absent-measurement defaults (the literal `unknown`, never a number)
 and the polarity-only cross-checks against `ALERT_HEALTH` (a bound
@@ -2347,10 +2349,7 @@ The `total` binding reads the output key the step names `total=`,
 which is `steps.alert-health.outputs.total` - not
 `total_runs`, the env var name this record uses for the same value;
 the two names differ deliberately, the env name describing its role
-in the record and the output key the shape the step publishes.
-Until this update lands, every canary record reads
-`alert_failure_count` and `alert_total_runs` as the literal
-`unknown`, which is the correct absent-measurement reading.)
+in the record and the output key the shape the step publishes.)
 
 ### Spec 17: `codeql.yml` / `scorecard.yml` / `stale.yml` scan-summary steps (the last Scope-table workflows with no structured record)
 
