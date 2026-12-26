@@ -797,15 +797,18 @@ literal-`unknown` absent-measurement default, a
 non-negative-integer shape check and a polarity-only cross-check
 against `ALERT_HEALTH` (a count bound while the outcome leg reads
 `unknown` is a broken binding that exits 1 before any emission).
-The script half is live; the workflow half - the two bindings in
-the record step's env map - is held in runbook Prevention spec 16's
-`alert_failure_count`/`alert_total_runs` step-update and pinned in
-both directions by
+Both halves have landed (the script half by #4430, the workflow
+half - the two bindings in the record step's env map, applied from
+runbook Prevention spec 16's
+`alert_failure_count`/`alert_total_runs` step-update by a
+workflows-capable lane - by #4472's fix, PR #4473, held in both
+directions by
 `scripts/__tests__/alert-health-magnitude-wiring-doc-drift.test.mjs`
-(the `ALERT_HEALTH` outcome leg's own two-half shape, one landing
-later), so until a workflows-capable lane lands them every record
-carries both legs as the literal `unknown`, the honest
-absent-measurement reading.
+the same two-half shape the `ALERT_HEALTH` outcome leg's landing
+took one landing earlier), so every record now carries both legs as
+measured: the daily 06:30 UTC canary slot writes the pair the
+health step publishes, and the literal `unknown` survives only as
+the absent-measurement default on a skipped or dead step.
 and any measured action on a
 `query_error` status
 (the dead alert query skips the patrol-liveness step, so nothing
