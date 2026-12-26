@@ -49,13 +49,16 @@
  * - once the bindings land, the not-yet wording must be dropped in
  *   the same PR that lands them, and the live workflow must carry
  *   both bindings byte-identically (the ALERT_HEALTH_BINDING shape
- *   the outcome leg's suite holds).
+ *   the outcome leg's suite holds); the slo.md record entry must
+ *   drop its waiting-for-a-lane sentence in the same change (issue
+ *   #4477, the landing PR #4473's missed doc-truth half - the
+ *   sibling outcome leg's landing b966e15f carried its own flip).
  *
  * Pure filesystem reads plus in-process `main()` calls: no network,
  * no GitHub API calls, no workflow changes (the suite's filing lane
- * cannot push workflow files, which is why the not-yet wording
- * exists until a workflows-capable lane applies the step-update and
- * flips this suite's constant).
+ * could not push workflow files, which is why the not-yet wording
+ * existed until a workflows-capable lane applied the step-update and
+ * flipped this suite's constant - PR #4473, issue #4472).
  */
 import { describe, it, expect, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
@@ -73,6 +76,7 @@ const SPEC = join(
 )
 const SCRIPT = join(REPO_ROOT, 'scripts', 'workflow-failure-notify.mjs')
 const LIB = join(REPO_ROOT, 'scripts', 'lib', 'alert-canary.mjs')
+const SLO = join(REPO_ROOT, 'docs', 'slo.md')
 
 /** The pair's env bindings, byte-identical in the spec and the live
  * workflow once they land (the ALERT_HEALTH_BINDING shape the
@@ -87,7 +91,9 @@ export const ALERT_TOTAL_RUNS_BINDING =
  * binds the pair (the recorded-broken-state convention, #25697's
  * shape). The same PR that lands the bindings flips this constant to
  * `true` AND drops the not-yet wording; either half landing alone
- * fails this suite.
+ * fails this suite. Flipped to `true` by the PR that bound the pair
+ * in `alert-canary.yml`'s record step env map (issue #4472's
+ * workflow half, applied per spec 16's step-update).
  */
 export const MAGNITUDE_BINDING_LANDED = true
 
@@ -121,6 +127,29 @@ function magnitudeSpecSlice(spec) {
     )
   }
   return spec.slice(start, end)
+}
+
+/**
+ * The record entry's own slice of docs/slo.md: from the canary
+ * record's paragraph start to the blind-spot paragraph that follows
+ * it. The slo.md flip assertion reads only this slice so another
+ * entry's waiting-for-a-lane wording (several siblings carry their
+ * own) cannot trip it - the #4096 collision class.
+ *
+ * Exits the test process loudly when either anchor is missing, the
+ * same contract the spec slice carries: a moved paragraph must fail
+ * the suite, not silently widen the slice.
+ */
+function sloRecordSlice(slo) {
+  const start = slo.indexOf("The canary's own run outcome is the fourth blind spot's remaining")
+  const end = slo.indexOf('One more blind spot of the same shape')
+  if (start === -1 || end === -1 || end <= start) {
+    throw new Error(
+      'slo.md record-entry anchors missing or out of order; ' +
+        'update sloRecordSlice() when the paragraphs move',
+    )
+  }
+  return slo.slice(start, end)
 }
 
 describe('alert-health magnitude legs wiring doc drift (the #4421 folded finding)', { timeout: 30_000 }, () => {
@@ -225,5 +254,24 @@ describe('alert-health magnitude legs wiring doc drift (the #4421 folded finding
     if (bound) return
     expect(canary).not.toContain('ALERT_FAILURE_COUNT:')
     expect(canary).not.toContain('ALERT_TOTAL_RUNS:')
+  })
+
+  it('once the bindings land, the slo.md record entry names the landed pair, never the waiting-for-a-lane wording', () => {
+    // The landing's doc-truth half (issue #4477): the drift suite
+    // that landed with the pair reads only the workflow and the
+    // runbook spec, so the slo.md parenthetical that described the
+    // gap in the waiting-for-a-lane voice could outlive the gap
+    // itself - the landing PR #4473 merged with that sentence still
+    // claiming no workflows-capable lane had landed the bindings.
+    // The sibling outcome leg's landing flipped its own slo.md
+    // parenthetical in the same change (b966e15f); this arm holds
+    // the magnitude pair's flip to the same standard.
+    if (!bound) return // the unwired state owns the waiting wording
+    const slice = sloRecordSlice(readFileSync(SLO, 'utf8'))
+    expect(slice).not.toMatch(/until a workflows-capable lane lands them/)
+    expect(slice).not.toMatch(/is held in runbook Prevention spec 16's/)
+    expect(slice).toContain('alert_failure_count')
+    expect(slice).toContain('alert_total_runs')
+    expect(slice).toContain('landed')
   })
 })
