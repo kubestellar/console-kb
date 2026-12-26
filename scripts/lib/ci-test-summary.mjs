@@ -353,7 +353,7 @@ export const CLI_ENTRY_FLOORS = {
   'build-index.mjs': 93.29, // measured 95.29 (CI + local)
   'check-burst-tracker-closes.mjs': 95.8, // measured 97.80 (CI + local)
   'check-exec-sites-ledger.mjs': 93.55, // measured 95.55 (CI + local)
-  'check-issue-labels.mjs': 83, // measured 86.78 CI / 85.00 local
+  'check-issue-labels.mjs': 95.5, // measured 97.50 local after the reader-arm suite __tests__/check-issue-labels-branches.test.mjs (35 tests, tmpdir fixtures) drove the comma-string blob arm, the const-repo arm, the workflow $VAR failure arms, the github.com-URL target arm, the class-L-dynamic/class-T stderr arms and the step-summary write (was measured 86.78 CI / 85.00 local; branches 63.56 -> 94.49). Remaining uncovered: the git-environment arms of detectDefaultRepo, the CLI-entry guard line, the default readAllowlist param, and istanbul ||-mappings on structurally-dead sub-expressions.
   'ci-test-summary.mjs': 95.4, // measured 97.40 (CI + local; issue #4224's in-process main() suite lifted it from 74.02)
   'enrich-install-missions.mjs': 94.85, // measured 96.85 (CI + local)
   'fetch-cncf-landscape.mjs': 70.82, // measured 72.82 (CI + local)
