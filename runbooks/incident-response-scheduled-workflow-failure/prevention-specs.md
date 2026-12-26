@@ -740,7 +740,7 @@ Notes for the applier:
 
 ### Spec 7: `scripts-tests.yml` pre-filled label-gate job (from #4055, via #4081)
 
-Not yet landed. The tested script half is on `master` (PR #4467):
+Not yet landed. The tested script half is on `master` (PR #4056):
 `scripts/check-issue-labels.mjs` (PR #4056, issue #4055), the offline
 pre-filled-label gate ported from kubestellar/console#25368, with its
 allowlist (`.github/issue-labels-allowlist.txt`) and behavior suite
@@ -1999,7 +1999,7 @@ invokes `scripts/lint-summary.mjs` with `if: always()` on every run
 of the lint job, so green and red runs both leave the
 `actionlint-summary` record behind. The YAML block below is the
 applied step, kept as the record of what runs, the same shape spec
-8 keeps. The tested script half is on `master` (PR #4467):
+8 keeps. The tested script half is on `master` (PR #4247):
 `scripts/lint-summary.mjs` with its pure helpers in
 `scripts/lib/lint-summary.mjs` (the
 `actionlint-summary` record - status, job, file_count, repository -
@@ -2353,7 +2353,7 @@ in the record and the output key the shape the step publishes.)
 
 ### Spec 17: `codeql.yml` / `scorecard.yml` / `stale.yml` scan-summary steps (the last Scope-table workflows with no structured record)
 
-**Landed.** The tested script half is on `master` (PR #4467):
+**Landed.** The tested script half is on `master` (PR #4283):
 `scripts/scan-summary.mjs` with its pure helpers in
 `scripts/lib/scan-summary.mjs` (the `scan-summary` record - status,
 workflow, job, matrix, repository - keyed on the job's own outcome
@@ -2610,7 +2610,7 @@ that `needs` the gated job - the placement the landed
 the same reason a reusable-caller shape forces: the summary must run
 even when the needed job did not.
 
-The tested script half is on `master` (PR #4467):
+The tested script half is on `master` (PR #4323):
 `scripts/alert-issue-summary.mjs` with its pure helpers in
 `scripts/lib/alert-issue-summary.mjs` (the `alert-issue-summary`
 record - status, job, action, watched_count, repository - keyed on
@@ -2781,7 +2781,7 @@ cannot fix it from their own branch without being stranded by the next
 auto-ingest (documented on PR #4095's branch: a doc refresh to the new
 number was reverted by the next update-branch merge).
 
-The tested script half is on `master` (PR #4467):
+The tested script half is on `master` (PR #4366):
 `scripts/slo-prose-refresh.mjs` with its pure helpers in
 `scripts/lib/slo-prose-refresh.mjs` (count the generated missions an
 index carries with the same author-default rule the drift pin applies,
@@ -2948,7 +2948,7 @@ follow describe the pre-landing spec and are kept as the record of
 what this spec closed and why the step is shaped the way it is; the
 operational notes below it remain the triage guidance.
 
-The tested script half is on `master` (PR #4467):
+The tested script half is on `master` (PR #4442):
 `scripts/inline-drift-summary.mjs` with its pure helpers in
 `scripts/lib/inline-drift-summary.mjs`, emitting the bounded
 `inline-drift-summary` record (status `pass`/`warn`/`fail`/`unknown`,
