@@ -33,19 +33,44 @@ jobs:
     permissions:
       checks: write
       pull-requests: read
+    outputs:
+      pr_checked: ${{ steps.check.outputs.checked || 'unknown' }}
     steps:
       - name: Check PR has a non-empty title and body
+        id: check
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}
           PR_BODY: ${{ github.event.pull_request.body }}
         run: |
           set -euo pipefail
           if [ -z "${PR_TITLE// /}" ]; then
+            echo "checked=fail" >> "$GITHUB_OUTPUT"
             echo "::error::PR title must not be empty."
             exit 1
           fi
           if [ -z "${PR_BODY// /}" ]; then
+            echo "checked=fail" >> "$GITHUB_OUTPUT"
             echo "::error::PR description must not be empty. Please describe the change and, if applicable, link the issue it fixes."
             exit 1
           fi
+          echo "checked=both" >> "$GITHUB_OUTPUT"
           echo "PR title and body are present." >> "$GITHUB_STEP_SUMMARY"
+  summary:
+    name: Emit CI-observability summary
+    needs: verify
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Emit CI-observability summary
+        env:
+          PR_VERIFIER_JOB_STATUS: ${{ needs.verify.result }}
+          PR_VERIFIER_CHECKED: ${{ needs.verify.outputs.pr_checked || 'unknown' }}
+          REPOSITORY: ${{ github.repository }}
+        run: node scripts/pr-verifier-summary.mjs

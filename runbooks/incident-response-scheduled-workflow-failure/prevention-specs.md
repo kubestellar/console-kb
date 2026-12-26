@@ -740,7 +740,7 @@ Notes for the applier:
 
 ### Spec 7: `scripts-tests.yml` pre-filled label-gate job (from #4055, via #4081)
 
-Not yet landed. The tested script half exists on `master`:
+Not yet landed. The tested script half is on `master` (PR #4467):
 `scripts/check-issue-labels.mjs` (PR #4056, issue #4055), the offline
 pre-filled-label gate ported from kubestellar/console#25368, with its
 allowlist (`.github/issue-labels-allowlist.txt`) and behavior suite
@@ -1999,7 +1999,7 @@ invokes `scripts/lint-summary.mjs` with `if: always()` on every run
 of the lint job, so green and red runs both leave the
 `actionlint-summary` record behind. The YAML block below is the
 applied step, kept as the record of what runs, the same shape spec
-8 keeps. The tested script half exists on `master`:
+8 keeps. The tested script half is on `master` (PR #4467):
 `scripts/lint-summary.mjs` with its pure helpers in
 `scripts/lib/lint-summary.mjs` (the
 `actionlint-summary` record - status, job, file_count, repository -
@@ -2354,7 +2354,7 @@ Until this update lands, every canary record reads
 
 ### Spec 17: `codeql.yml` / `scorecard.yml` / `stale.yml` scan-summary steps (the last Scope-table workflows with no structured record)
 
-**Landed.** The tested script half exists on `master`:
+**Landed.** The tested script half is on `master` (PR #4467):
 `scripts/scan-summary.mjs` with its pure helpers in
 `scripts/lib/scan-summary.mjs` (the `scan-summary` record - status,
 workflow, job, matrix, repository - keyed on the job's own outcome
@@ -2611,7 +2611,7 @@ that `needs` the gated job - the placement the landed
 the same reason a reusable-caller shape forces: the summary must run
 even when the needed job did not.
 
-The tested script half exists on `master`:
+The tested script half is on `master` (PR #4467):
 `scripts/alert-issue-summary.mjs` with its pure helpers in
 `scripts/lib/alert-issue-summary.mjs` (the `alert-issue-summary`
 record - status, job, action, watched_count, repository - keyed on
@@ -2782,7 +2782,7 @@ cannot fix it from their own branch without being stranded by the next
 auto-ingest (documented on PR #4095's branch: a doc refresh to the new
 number was reverted by the next update-branch merge).
 
-The tested script half exists on `master`:
+The tested script half is on `master` (PR #4467):
 `scripts/slo-prose-refresh.mjs` with its pure helpers in
 `scripts/lib/slo-prose-refresh.mjs` (count the generated missions an
 index carries with the same author-default rule the drift pin applies,
@@ -2949,7 +2949,7 @@ follow describe the pre-landing spec and are kept as the record of
 what this spec closed and why the step is shaped the way it is; the
 operational notes below it remain the triage guidance.
 
-The tested script half exists on `master`:
+The tested script half is on `master` (PR #4467):
 `scripts/inline-drift-summary.mjs` with its pure helpers in
 `scripts/lib/inline-drift-summary.mjs`, emitting the bounded
 `inline-drift-summary` record (status `pass`/`warn`/`fail`/`unknown`,
@@ -3053,7 +3053,7 @@ GATE_JOB_STATUS=success DRIFTED_PAIRS=0 \
   REPOSITORY=kubestellar/console-kb node scripts/inline-drift-summary.mjs
 ```
 
-- When this lands, the recorded-broken-state constant
+- Landed-with-this-change: the recorded-broken-state constant
   (`SUMMARY_STEP_INVOKE`) in the wiring doc-drift suite added with
   this spec flips to `true` in the same change and the
   not-yet-landed wording above is replaced by the landed-note shape
@@ -3065,12 +3065,13 @@ GATE_JOB_STATUS=success DRIFTED_PAIRS=0 \
 
 ### Spec 22: `pr-verifier.yml` pr-verifier-summary job (the event-triggered caller family's last watch-listed member with no structured record)
 
-**Not yet landed** (the script half is on `master`; the workflow half
-below needs a workflows-capable lane, label `hive/workflows-lane`).
-Tracked as
-[#4466](https://github.com/kubestellar/console-kb/issues/4466).
+**Landed** (both halves: the script half by PR #4467, the workflow
+half applied from this spec by a workflows-capable lane; tracked as
+[#4466](https://github.com/kubestellar/console-kb/issues/4466)).
+The YAML below is the applied wiring, kept as the record of what
+runs, the same shape spec 19 keeps.
 
-The gap this spec closes: `pr-verifier.yml` ("PR Verifier") is on the
+The gap this spec closed: `pr-verifier.yml` ("PR Verifier") is on the
 alert's `workflow_run` watch list (its `startup_failure` arm) and in
 this runbook's event-triggered caller section, but on a healthy run
 its own green conclusion leaves nothing machine-readable behind - no
@@ -3093,7 +3094,7 @@ the same check (`scripts/verify_pr_title.sh`, its
 `VERIFY_PR_TITLE_SUMMARY` record) and this repository's spec-19
 landing closed for the alert dispatch layer.
 
-The tested script half exists on `master`:
+The tested script half is on `master` (PR #4467):
 `scripts/pr-verifier-summary.mjs` with its pure helpers in
 `scripts/lib/pr-verifier-summary.mjs`, emitting the bounded
 `pr-verifier-summary` record (status `pass`/`skip`/`fail`/`unknown`,
@@ -3120,7 +3121,7 @@ the alert-issue-summary record draws for its gate-skipped majority;
 `fail` covers failure/cancelled job outcomes alike (both leave the
 PR's verify duty unperformed); `unknown` must never read as a pass.
 
-The workflow half's exact replacement. The `verify` job's check step
+The applied workflow half. The `verify` job's check step
 publishes its measured outcome to `$GITHUB_OUTPUT` before its exit
 paths (the write-ahead `#4269` shape, so a `set -e` exit can no
 longer lose the write), the job lifts it to a job-level output, and
@@ -3212,7 +3213,7 @@ PR_VERIFIER_JOB_STATUS=success PR_VERIFIER_CHECKED=both \
   REPOSITORY=kubestellar/console-kb node scripts/pr-verifier-summary.mjs
 ```
 
-- When this lands, the recorded-broken-state constant
+- Landed-with-this-change: the recorded-broken-state constant
   (`SUMMARY_STEP_INVOKE`) in the wiring doc-drift suite added with
   this spec flips to `true` in the same change, the "Not yet landed"
   wording above is replaced by the landed-note shape specs 19, 20 and

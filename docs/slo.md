@@ -1699,9 +1699,9 @@ gate that drifted so far it never admits anything. This is the class
 the homebrew-tap sibling closed for the same check
 (`scripts/verify_pr_title.sh`, its `VERIFY_PR_TITLE_SUMMARY` record)
 and this repository's alert-issue-summary record (the eleventh gap)
-closed for the alert dispatch layer. **The tested script half has
-landed**: `scripts/pr-verifier-summary.mjs` with its pure helpers in
-`scripts/lib/pr-verifier-summary.mjs` emit the bounded
+closed for the alert dispatch layer. **Both halves have landed**: the
+script half is `scripts/pr-verifier-summary.mjs` with its pure helpers in
+`scripts/lib/pr-verifier-summary.mjs`, emitting the bounded
 `pr-verifier-summary` record (status
 (`pass`/`skip`/`fail`/`unknown`), job, checked
 (`both`/`fail`/`none`/`unknown`), repository), keyed on the verify
@@ -1724,17 +1724,16 @@ the CLI entry coverage floor, whose table carries the script's
 entry), and the
 `scripts/__tests__/pr-verifier-summary-wiring-doc-drift.test.mjs`
 suite holds the wiring state in both
-directions. No workflow step invokes the
-script yet (`scripts/pr-verifier-summary.mjs`): the workflow half is
-Prevention spec 22 in the
-[scheduled-workflow-failure runbook](../runbooks/incident-response-scheduled-workflow-failure/prevention-specs.md),
-one `if: always()` summary JOB that `needs` the gated `verify` job
-and reads `needs.verify.result` (never a step inside the gated job:
-a step-level `if: always()` cannot override the job-level `if:` gate,
+directions. The workflow half is wired:
+`.github/workflows/pr-verifier.yml`'s `summary` job (the
+Prevention spec 22 shape, applied) is one `if: always()` summary JOB
+that `needs` the gated `verify` job and reads
+`needs.verify.result` (never a step inside the gated job: a
+step-level `if: always()` cannot override the job-level `if:` gate,
 so the record would never land on the fork-PR skip - issue #4336,
-the homebrew-tap #1124 class), plus the check step's write-ahead
-`checked=` output publication, which needs a workflows-capable lane
-to land. The by-hand form works from any checkout between runs:
+the homebrew-tap #1124 class), and the verify job's check step
+carries the write-ahead `checked=` output publication lifted through
+the job's `pr_checked` output. The by-hand form works from any checkout between runs:
 `PR_VERIFIER_JOB_STATUS=success PR_VERIFIER_CHECKED=both
 REPOSITORY=kubestellar/console-kb node
 scripts/pr-verifier-summary.mjs`.

@@ -88,7 +88,7 @@ const SCRIPT = join(REPO_ROOT, 'scripts', 'pr-verifier-summary.mjs')
  * lands the job flips this constant to `true` AND drops the not-yet
  * wording; either half landing alone fails this suite.
  */
-export const SUMMARY_STEP_INVOKE = false
+export const SUMMARY_STEP_INVOKE = true
 
 /**
  * The fourteenth-gap entry's own slice of docs/slo.md: from the
