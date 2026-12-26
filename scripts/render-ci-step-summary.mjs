@@ -106,6 +106,7 @@ import { SCHEDULED_STALENESS_ROWS } from './lib/scheduled-set-staleness.mjs'
 import { LINT_SUMMARY_ROWS } from './lib/lint-summary.mjs'
 import { SCAN_SUMMARY_ROWS } from './lib/scan-summary.mjs'
 import { ALERT_ISSUE_SUMMARY_ROWS } from './lib/alert-issue-summary.mjs'
+import { PR_VERIFIER_SUMMARY_ROWS } from './lib/pr-verifier-summary.mjs'
 import { SLO_PROSE_REFRESH_ROWS } from './lib/slo-prose-refresh.mjs'
 import { SEARCH_STATE_MERGE_ROWS } from './lib/search-state-merge.mjs'
 import { INLINE_DRIFT_SUMMARY_ROWS } from './lib/inline-drift-summary.mjs'
@@ -412,6 +413,30 @@ export const KNOWN_EVENTS = {
     // covers failure/cancelled alike because both leave the alert's
     // filing duty unperformed by that run, and `unknown` (the
     // caller's absent-value default) must never read as a pass.
+    result: s =>
+      (s.status === 'pass' ? '✅ pass'
+        : s.status === 'skip' ? '⏭️ skip'
+        : s.status === 'fail' ? '❌ fail'
+        : '❓ unknown'),
+  },
+  'pr-verifier-summary': {
+    // The (record key, table label) pairs live in
+    // lib/pr-verifier-summary.mjs next to the record builder, so the
+    // table this renderer posts from a tee'd log and the table
+    // scripts/pr-verifier-summary.mjs appends in-process cannot drift
+    // apart (the ALERT_ISSUE_SUMMARY_ROWS / SCAN_SUMMARY_ROWS
+    // convention).
+    fields: PR_VERIFIER_SUMMARY_ROWS,
+    // `status` keys on the verify JOB's own outcome, never on the
+    // job's log (the log is exactly what the gap leaves empty on a
+    // green run): `skip` is the job's correct, by-design state for a
+    // fork PR (the job-level `if:` gate correctly rejected it - the
+    // record exists to name that state, not to fail it, the same
+    // polarity the alert-issue-summary record carries for its
+    // gate-skipped majority), `fail` covers failure/cancelled alike
+    // because both leave the PR's verify duty unperformed by that
+    // run, and `unknown` (the caller's absent-value default) must
+    // never read as a pass.
     result: s =>
       (s.status === 'pass' ? '✅ pass'
         : s.status === 'skip' ? '⏭️ skip'

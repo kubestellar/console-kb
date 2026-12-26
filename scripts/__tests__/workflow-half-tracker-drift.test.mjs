@@ -230,6 +230,16 @@ const SPLIT_HALVES = [
     // the spec's step invokes.
     scriptNeedle: 'runCli',
   },
+  {
+    name: 'pr-verifier observability-summary job',
+    modeString: 'node scripts/pr-verifier-summary.mjs',
+    specHeading:
+      '### Spec 22: `pr-verifier.yml` pr-verifier-summary job (the event-triggered caller family\'s last watch-listed member with no structured record)',
+    script: 'scripts/pr-verifier-summary.mjs',
+    // The invocation names the script's own file, so the load-bearing
+    // part the script must keep defining is the record it emits.
+    scriptNeedle: 'pr-verifier-summary',
+  },
 ]
 
 describe('workflow-half tracker drift guards', () => {

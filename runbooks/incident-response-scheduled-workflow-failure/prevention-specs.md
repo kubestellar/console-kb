@@ -3062,3 +3062,164 @@ GATE_JOB_STATUS=success DRIFTED_PAIRS=0 \
   this spec's entry from the moment this section exists (the suite
   derives its list from the runbook's own spec headings, so the
   enumeration test needs no separate refresh).
+
+### Spec 22: `pr-verifier.yml` pr-verifier-summary job (the event-triggered caller family's last watch-listed member with no structured record)
+
+**Not yet landed** (the script half is on `master`; the workflow half
+below needs a workflows-capable lane, label `hive/workflows-lane`).
+Tracked as
+[#4466](https://github.com/kubestellar/console-kb/issues/4466).
+
+The gap this spec closes: `pr-verifier.yml` ("PR Verifier") is on the
+alert's `workflow_run` watch list (its `startup_failure` arm) and in
+this runbook's event-triggered caller section, but on a healthy run
+its own green conclusion leaves nothing machine-readable behind - no
+`{"event":"...-summary"}` record line, no `$GITHUB_STEP_SUMMARY`
+entry beyond one free-text sentence, no counts. Verified live on run
+51784591630 (the newest `PR Verifier` run on master, 2026-12-25):
+zero structured record matches in the downloaded job log, the only
+step-summary write being `echo "PR title and body are present." >>
+"$GITHUB_STEP_SUMMARY"`. Every repo-local check that runs a repo
+script already emits one; this workflow runs none, so the record has
+to come from a caller-side job keyed on the verify job's own outcome
+expression. The skipped minority is the worst case: a `skipped` run
+(the job-level `if:` gate rejecting a fork PR, 3 of the newest 100
+runs, each producing a job with zero steps) reads identically to a
+gate that drifted so far it never admits anything - the exact
+polarity the alert-issue-summary record (spec 19) was built for, and
+the reason a summary JOB (not a step inside the gated job) is the
+shape below. This is the class the homebrew-tap sibling closed for
+the same check (`scripts/verify_pr_title.sh`, its
+`VERIFY_PR_TITLE_SUMMARY` record) and this repository's spec-19
+landing closed for the alert dispatch layer.
+
+The tested script half exists on `master`:
+`scripts/pr-verifier-summary.mjs` with its pure helpers in
+`scripts/lib/pr-verifier-summary.mjs`, emitting the bounded
+`pr-verifier-summary` record (status `pass`/`skip`/`fail`/`unknown`,
+job, checked `both`/`fail`/`none`/`unknown`, repository) through
+`lib/logger.mjs`'s `summary()` helper plus the
+`$GITHUB_STEP_SUMMARY` table via the shared
+`lib/step-summary-table.mjs`, keyed on the verify job's own outcome
+through `PR_VERIFIER_JOB_STATUS` - never on the job's log, because
+the log is exactly what the gap leaves empty - with the `checked`
+leg reading the check step's write-ahead output with the
+literal-`unknown` absent-measurement default (never a coerced
+`none`, so a gated-out run and a measured no-check stay
+distinguishable), and a status/checked coherence guard that refuses
+the pairs a wired run can never produce (a `skip` never reached its
+check step; a `pass` never measured a failing check). Pinned by
+`scripts/__tests__/pr-verifier-summary.test.mjs` (in-process, per
+the CLI entry coverage floor, whose table carries the script's
+entry), registered in `render-ci-step-summary.mjs`'s `KNOWN_EVENTS`
+(its rows in `PR_VERIFIER_SUMMARY_ROWS`), and rendered by the render
+suite (`render-ci-step-summary-untested-events.test.mjs`). The
+event's result arm keeps the gate's polarity: `skip` is the fork-PR
+gate working as designed - info level, exit 0, the same distinction
+the alert-issue-summary record draws for its gate-skipped majority;
+`fail` covers failure/cancelled job outcomes alike (both leave the
+PR's verify duty unperformed); `unknown` must never read as a pass.
+
+The workflow half's exact replacement. The `verify` job's check step
+publishes its measured outcome to `$GITHUB_OUTPUT` before its exit
+paths (the write-ahead `#4269` shape, so a `set -e` exit can no
+longer lose the write), the job lifts it to a job-level output, and
+one `if: always()` summary JOB that `needs` the gated `verify` job
+emits the record reading `needs.verify.result` (never the summary
+job's own `job.status`, which reads success on every healthy run).
+
+The check step's `run:` block, whole (the two exit paths each gain
+their write-ahead line; nothing else changes):
+
+```yaml
+        run: |
+          set -euo pipefail
+          if [ -z "${PR_TITLE// /}" ]; then
+            echo "checked=fail" >> "$GITHUB_OUTPUT"
+            echo "::error::PR title must not be empty."
+            exit 1
+          fi
+          if [ -z "${PR_BODY// /}" ]; then
+            echo "checked=fail" >> "$GITHUB_OUTPUT"
+            echo "::error::PR description must not be empty. Please describe the change and, if applicable, link the issue it fixes."
+            exit 1
+          fi
+          echo "checked=both" >> "$GITHUB_OUTPUT"
+          echo "PR title and body are present." >> "$GITHUB_STEP_SUMMARY"
+```
+
+The `verify` job's `outputs:` block (added beside its `steps:`, the
+spec 19 output-lift shape, so the summary job can read the check
+step's write-ahead publication):
+
+```yaml
+    outputs:
+      pr_checked: ${{ steps.check.outputs.checked || 'unknown' }}
+```
+
+(The check step needs `id: check` added for that binding to read.)
+
+The summary job, whole (appended after the `verify` job, the spec 19
+shape one landing later):
+
+```yaml
+  summary:
+    name: Emit CI-observability summary
+    needs: verify
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Emit CI-observability summary
+        env:
+          PR_VERIFIER_JOB_STATUS: ${{ needs.verify.result }}
+          PR_VERIFIER_CHECKED: ${{ needs.verify.outputs.pr_checked || 'unknown' }}
+          REPOSITORY: ${{ github.repository }}
+        run: node scripts/pr-verifier-summary.mjs
+```
+
+Operational notes:
+
+- The summary is a JOB, never a step inside the gated `verify` job:
+  a step-level `if: always()` cannot override the job-level `if:`
+  gate, so the record would never land on the fork-PR skip majority
+  (issue #4336, the homebrew-tap #1124 class - the same reason the
+  spec 19 summary job sits outside the gated `open-issue` job).
+- `PR_VERIFIER_JOB_STATUS` reads `needs.verify.result`, never the
+  summary job's own `job.status` (which reports success on every
+  healthy run); `skipped` maps to `skip` at info level and exit 0 -
+  the gate correctly rejecting a fork PR - while `failure` and
+  `cancelled` stay `fail` and exit 1 after emitting
+  (emit-before-exit), so a failed verify run reddens the workflow
+  conclusion through this job without ever washing one green.
+- The job needs no `npm ci`: `scripts/pr-verifier-summary.mjs`'s
+  import chain (`lib/logger.mjs`, `lib/step-summary-table.mjs`,
+  `lib/pr-verifier-summary.mjs`) is node-builtin-only, the same
+  property the spec 19 summary job relies on.
+- The write-ahead `checked=` publication sits BEFORE each exit path
+  (the `#4269` shape): under `set -euo pipefail` the step's exit
+  would otherwise lose the measurement the record exists to carry.
+- The by-hand form works from any checkout between runs:
+
+```sh
+PR_VERIFIER_JOB_STATUS=success PR_VERIFIER_CHECKED=both \
+  REPOSITORY=kubestellar/console-kb node scripts/pr-verifier-summary.mjs
+```
+
+- When this lands, the recorded-broken-state constant
+  (`SUMMARY_STEP_INVOKE`) in the wiring doc-drift suite added with
+  this spec flips to `true` in the same change, the "Not yet landed"
+  wording above is replaced by the landed-note shape specs 19, 20 and
+  21 carry, and the runbook index's spec-count row moves to 1-22 in
+  the same change (the `runbook-spec-count-drift.test.mjs` suite
+  enforces the bump); the `SPLIT_HALVES` enumeration in
+  `scripts/__tests__/workflow-half-tracker-drift.test.mjs` carries
+  this spec's entry from the moment this section exists (the suite
+  derives its list from the runbook's own spec headings, so the
+  enumeration test needs no separate refresh).

@@ -1677,6 +1677,68 @@ from any checkout between runs:
 REPOSITORY=kubestellar/console-kb node
 scripts/inline-drift-summary.mjs`.
 
+A fourteenth gap of the same family exists on the event-triggered
+caller family's last watch-listed member: `pr-verifier.yml` ("PR
+Verifier") is on the alert's `workflow_run` watch list (its
+`startup_failure` arm) and in the scheduled-workflow-failure
+runbook's event-triggered caller section, but on a healthy run its
+own green conclusion leaves nothing machine-readable behind - no
+`{"event":"...-summary"}` record line, no `$GITHUB_STEP_SUMMARY`
+entry beyond one free-text sentence, no counts. Verified live on run
+[51784591630](https://github.com/kubestellar/console-kb/actions/runs/51784591630)
+(the newest `PR Verifier` run on master, 2026-12-25): zero
+structured record matches in the downloaded job log, the only
+step-summary write being `echo "PR title and body are present." >>
+"$GITHUB_STEP_SUMMARY"`. Every repo-local check that runs a repo
+script already emits one; this workflow runs none, so the record has
+to come from a caller-side job keyed on the verify job's own outcome
+expression. The skipped minority is the worst case: a `skipped` run
+(the job-level `if:` gate rejecting a fork PR, 3 of the newest 100
+runs, each producing a job with zero steps) reads identically to a
+gate that drifted so far it never admits anything. This is the class
+the homebrew-tap sibling closed for the same check
+(`scripts/verify_pr_title.sh`, its `VERIFY_PR_TITLE_SUMMARY` record)
+and this repository's alert-issue-summary record (the eleventh gap)
+closed for the alert dispatch layer. **The tested script half has
+landed**: `scripts/pr-verifier-summary.mjs` with its pure helpers in
+`scripts/lib/pr-verifier-summary.mjs` emit the bounded
+`pr-verifier-summary` record (status
+(`pass`/`skip`/`fail`/`unknown`), job, checked
+(`both`/`fail`/`none`/`unknown`), repository), keyed on the verify
+job's own outcome through `PR_VERIFIER_JOB_STATUS` - never on the
+job's log, because the log is exactly what the gap leaves empty -
+with the `checked` leg reading the check step's write-ahead output
+with the literal-`unknown` absent-measurement default (never a
+coerced `none`, so a gated-out run and a measured no-check stay
+distinguishable), and a status/checked coherence guard that refuses
+the pairs a wired run can never produce (a `skip` never reached its
+check step; a `pass` never measured a failing check). `skip` is the
+fork-PR gate working as designed - info level, exit 0, the same
+polarity the alert-issue-summary record carries for its gate-skipped
+majority; `fail` covers failure/cancelled job outcomes alike (both
+leave the PR's verify duty unperformed); `unknown` must never read as
+a pass. The event is registered in `render-ci-step-summary.mjs`'s
+`KNOWN_EVENTS` (its rows in `PR_VERIFIER_SUMMARY_ROWS`), coverage is
+in-process in `scripts/__tests__/pr-verifier-summary.test.mjs` (per
+the CLI entry coverage floor, whose table carries the script's
+entry), and the
+`scripts/__tests__/pr-verifier-summary-wiring-doc-drift.test.mjs`
+suite holds the wiring state in both
+directions. No workflow step invokes the
+script yet (`scripts/pr-verifier-summary.mjs`): the workflow half is
+Prevention spec 22 in the
+[scheduled-workflow-failure runbook](../runbooks/incident-response-scheduled-workflow-failure/prevention-specs.md),
+one `if: always()` summary JOB that `needs` the gated `verify` job
+and reads `needs.verify.result` (never a step inside the gated job:
+a step-level `if: always()` cannot override the job-level `if:` gate,
+so the record would never land on the fork-PR skip - issue #4336,
+the homebrew-tap #1124 class), plus the check step's write-ahead
+`checked=` output publication, which needs a workflows-capable lane
+to land. The by-hand form works from any checkout between runs:
+`PR_VERIFIER_JOB_STATUS=success PR_VERIFIER_CHECKED=both
+REPOSITORY=kubestellar/console-kb node
+scripts/pr-verifier-summary.mjs`.
+
 ## References
 
 

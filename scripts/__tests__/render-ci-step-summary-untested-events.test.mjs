@@ -612,3 +612,74 @@ describe('render-ci-step-summary.mjs renderSummary - previously unrendered event
     expect(renderSummary(guardTripped)).not.toContain('| Result | ✅')
   })
 })
+
+describe('render-ci-step-summary.mjs renderSummary - pr-verifier-summary (the PR Verifier check record)', () => {
+  it('renders the pr-verifier-summary status split: pass, skip, fail, and unknown', () => {
+    // Shape scripts/pr-verifier-summary.mjs's runCli sends through
+    // log.summary(): buildPrVerifierSummaryRecord's keys, all bounded
+    // primitives (a status vocabulary word, the job key, the checked
+    // vocabulary, the repository name). `pass` is a green verify job
+    // that measured both title and body present; `skip` is the
+    // job-level `if:` gate correctly rejecting a fork PR (the
+    // by-design outcome, info level, never a fail - the same polarity
+    // the alert-issue-summary record carries for its gate-skipped
+    // majority); `fail` is a failed or cancelled job; `unknown` is
+    // the caller's absent-value default.
+    const pass = JSON.stringify({
+      event: 'pr-verifier-summary',
+      level: 'info',
+      status: 'pass',
+      job: 'verify',
+      checked: 'both',
+      repository: 'kubestellar/console-kb',
+    })
+    expect(renderSummary(pass)).toContain('| Status | pass |')
+    expect(renderSummary(pass)).toContain('| Job | verify |')
+    expect(renderSummary(pass)).toContain('| Check outcome | both |')
+    expect(renderSummary(pass)).toContain('| Repository | kubestellar/console-kb |')
+    expect(renderSummary(pass)).toContain('| Result | \u2705 pass |')
+
+    // `skip` is the fork-PR gate working as designed: a named state,
+    // not a failure, and never a green-read either.
+    const skip = JSON.stringify({
+      event: 'pr-verifier-summary',
+      level: 'info',
+      status: 'skip',
+      job: 'verify',
+      checked: 'unknown',
+      repository: 'kubestellar/console-kb',
+    })
+    expect(renderSummary(skip)).toContain('| Status | skip |')
+    expect(renderSummary(skip)).toContain('| Check outcome | unknown |')
+    expect(renderSummary(skip)).toContain('| Result | \u23ed\ufe0f skip |')
+    expect(renderSummary(skip)).not.toContain('| Result | \u2705 pass |')
+
+    // `fail` is a failed or cancelled job: the PR's verify duty
+    // unperformed by that run, whatever the checked leg carries.
+    const fail = JSON.stringify({
+      event: 'pr-verifier-summary',
+      level: 'error',
+      status: 'fail',
+      job: 'verify',
+      checked: 'fail',
+      repository: 'kubestellar/console-kb',
+    })
+    expect(renderSummary(fail)).toContain('| Status | fail |')
+    expect(renderSummary(fail)).toContain('| Check outcome | fail |')
+    expect(renderSummary(fail)).toContain('| Result | \u274c fail |')
+
+    // `unknown` (the caller's absent-value default) must never read
+    // as a pass.
+    const unknown = JSON.stringify({
+      event: 'pr-verifier-summary',
+      level: 'error',
+      status: 'unknown',
+      job: 'verify',
+      checked: 'unknown',
+      repository: 'kubestellar/console-kb',
+    })
+    expect(renderSummary(unknown)).toContain('| Status | unknown |')
+    expect(renderSummary(unknown)).toContain('| Result | \u2753 unknown |')
+    expect(renderSummary(unknown)).not.toContain('| Result | \u2705')
+  })
+})
