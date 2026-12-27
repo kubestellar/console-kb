@@ -4,6 +4,40 @@
  * with all graduated, incubating, and sandbox projects.
  *
  * Usage: node scripts/fetch-cncf-landscape.mjs
+ *
+ * The whole main() pipeline (fetch -> parse -> filter -> render ->
+ * write) sits behind `runCli`, exported for in-process testing (the
+ * #3398 runCli convention every sibling CLI entry point carries): v8
+ * does not attribute a spawned child process's execution back to the
+ * parent module, so a suite that only spawns this script measures the
+ * file as uncovered and the per-file `CLI_ENTRY_FLOORS` gate in
+ * scripts/lib/ci-test-summary.mjs (#4149 option B) cannot see the
+ * wiring it exists to hold. Every side effect is injectable - the
+ * fetch, the output path, the write, stdout/stderr and the logger -
+ * so the in-process suite drives the real pipeline deterministically
+ * with no network and no writes outside a tmpdir.
+ *
+ * runCli converts only fetch failures to exit codes; every other
+ * pipeline error (a thrown body read, parse, render or write - an
+ * EACCES on the catalog is the most likely by-hand failure) rejects
+ * to the script-invocation guard, whose catch handler reports it
+ * through reportFatalLandscapeError() - the structured
+ * landscape_fetch_failed record plus the flattened stderr line, the
+ * exact handler the pre-seam main() guard carried - before exiting 1,
+ * so no pipeline error can exit as an unhandled rejection that emits
+ * neither.
+ *
+ * Regeneration wipes curated enrichment: the tracked
+ * scripts/catalogs/cncf-projects.mjs carries hand-maintained
+ * `sources:` blocks and `parentProject:` fields on ~40 entries (the
+ * knowledge-source targeting sources/stackoverflow.mjs and
+ * sources/reddit.mjs consume, and the catalog invariants suites pin),
+ * none of which renderCncfProjectsModule emits. runCli's default
+ * write target is therefore unchanged only in shape: a caller who
+ * runs the CLI against the real catalog must re-apply the curation
+ * the catalogs/README.md "do not hand-edit" line forbids by hand.
+ * The in-process suite documents this by writing to a tmpdir, never
+ * the real catalog.
  */
 import { writeFileSync } from 'fs'
 import { join, dirname } from 'path'
@@ -141,36 +175,122 @@ export function renderCncfProjectsModule(unique, generatedAt) {
   return out.join('\n')
 }
 
-async function main() {
-  console.log(`Fetching CNCF landscape from ${LANDSCAPE_URL}...`)
-  const resp = await fetch(LANDSCAPE_URL)
+/**
+ * The main() pipeline, behind the #3398 runCli seam. Returns the
+ * POSIX exit code instead of calling process.exit: 0 on a successful
+ * fetch + write, 1 on a failed fetch (a dead fetch must never read
+ * as a clean run). Every other failure mode - a thrown body read,
+ * parse, render or write - is NOT converted here: the rejection
+ * propagates to the caller, and the script-invocation guard's catch
+ * handler reports it via reportFatalLandscapeError() and exits 1
+ * (the handler the pre-seam main() guard carried, unchanged).
+ *
+ * `fetchImpl` replaces global fetch, `outputPath` redirects the write
+ * (tests point it at a tmpdir), `writeFile` replaces the fs call, and
+ * `stdout`/`stderr`/`logger` capture the human and structured output,
+ * so the in-process suite drives the wiring the spawn suite's v8
+ * attribution cannot measure. `now` injects the `generatedAt` clock
+ * the render helper takes.
+ */
+export async function runCli({
+  url = LANDSCAPE_URL,
+  outputPath = OUTPUT_PATH,
+  fetchImpl = fetch,
+  writeFile = writeFileSync,
+  stdout = console.log,
+  stderr = console.error,
+  logger = log,
+  now = () => new Date(),
+} = {}) {
+  stdout(`Fetching CNCF landscape from ${url}...`)
+  let resp
+  try {
+    resp = await fetchImpl(url)
+  } catch (err) {
+    // Same reporter the guard's catch handler uses, so the two
+    // fatal-error emission sites cannot drift apart.
+    reportFatalLandscapeError(err, { stderr, logger })
+    return 1
+  }
   if (!resp.ok) {
-    log.error('landscape fetch returned non-ok response', { error_kind: 'landscape_fetch_failed', http_status: resp.status })
-    throw new Error(`HTTP ${resp.status}: ${resp.statusText}`)
+    logger.error('landscape fetch returned non-ok response', { error_kind: 'landscape_fetch_failed', http_status: resp.status })
+    stderr(new Error(`HTTP ${resp.status}: ${resp.statusText}`))
+    return 1
   }
   const text = await resp.text()
 
   const items = parseLandscapeItems(text)
   const unique = toCncfProjects(items)
-  const rendered = renderCncfProjectsModule(unique, new Date().toISOString())
+  const rendered = renderCncfProjectsModule(unique, now().toISOString())
 
-  writeFileSync(OUTPUT_PATH, rendered)
-  console.log(`Written ${unique.length} projects to ${OUTPUT_PATH}`)
+  writeFile(outputPath, rendered)
+  stdout(`Written ${unique.length} projects to ${outputPath}`)
   const graduated = unique.filter(p => p.maturity === 'graduated').length
   const incubating = unique.filter(p => p.maturity === 'incubating').length
   const sandbox = unique.filter(p => p.maturity === 'sandbox').length
-  console.log(`  Graduated: ${graduated}`)
-  console.log(`  Incubating: ${incubating}`)
-  console.log(`  Sandbox: ${sandbox}`)
-  log.info('landscape fetch summary', { total: unique.length, graduated, incubating, sandbox })
+  stdout(`  Graduated: ${graduated}`)
+  stdout(`  Incubating: ${incubating}`)
+  stdout(`  Sandbox: ${sandbox}`)
+  logger.info('landscape fetch summary', { total: unique.length, graduated, incubating, sandbox })
+  return 0
+}
+
+/**
+ * The fatal-error reporter the script-invocation guard's catch arm and
+ * runCli's fetch-throw arm share: emits the flattened human stderr
+ * line then the structured landscape_fetch_failed record (the line a
+ * by-hand caller greps for), the order the pre-seam main() guard's
+ * catch handler carried. Injected sinks, the same seam shape runCli
+ * carries, so the in-process suite drives the emission the
+ * un-instrumentable argv[1] guard block cannot reach.
+ *
+ * Accepts unknown shapes (`err instanceof Error` is not assumed):
+ * a non-Error throw still reports a stringified message rather than
+ * crashing the handler itself.
+ */
+export function reportFatalLandscapeError(err, { stderr = console.error, logger = log } = {}) {
+  const message = err instanceof Error ? err.message : String(err)
+  stderr(err)
+  logger.error('unhandled fatal error fetching cncf landscape', { error_kind: 'landscape_fetch_failed', error_message: message })
+}
+
+/**
+ * The script-invocation guard's handler, behind the same injectable
+ * seam shape runCli carries. The guard block itself is the one part
+ * of the file v8 cannot attribute to an import (the argv[1] guard
+ * line every sibling CLI's floor records as un-instrumentable), so
+ * its wiring lives here where the in-process suite can drive it.
+ *
+ * Awaits the pipeline: a resolved non-zero code maps to exit(code) -
+ * the new return-code contract - and a rejection is reported through
+ * reportFatalLandscapeError (the flattened stderr line plus the
+ * structured landscape_fetch_failed record, the handler the pre-seam
+ * main() guard carried) and exits 1, so no pipeline error can exit
+ * as an unhandled rejection that emits neither. runCli converts only
+ * fetch failures to exit codes; everything else - a thrown body read,
+ * parse, render or write (an EACCES on the catalog is the most
+ * likely by-hand failure) - rejects to here.
+ *
+ * `run` replaces the pipeline, `exit` replaces process.exit and
+ * `report` replaces the reporter, all so tests drive the handler
+ * without exiting the test process.
+ */
+export async function runScriptGuard({
+  run = runCli,
+  exit = (code) => process.exit(code),
+  report = reportFatalLandscapeError,
+} = {}) {
+  try {
+    const code = await run()
+    if (code !== 0) exit(code)
+  } catch (err) {
+    report(err)
+    exit(1)
+  }
 }
 
 // Only auto-run when invoked as a script, not when imported for unit tests.
 const isMainModule = import.meta.url === `file://${process.argv[1]}`
 if (isMainModule) {
-  main().catch(err => {
-    console.error(err)
-    log.error('unhandled fatal error fetching cncf landscape', { error_kind: 'landscape_fetch_failed', error_message: err.message })
-    process.exit(1)
-  })
+  runScriptGuard()
 }
