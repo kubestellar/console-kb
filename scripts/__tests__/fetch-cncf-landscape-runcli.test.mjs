@@ -38,13 +38,39 @@
  *   3. a thrown fetch (network unreachable) takes the same exit-1
  *      path with the fatal-error record the by-hand caller greps for;
  *   4. the empty-landscape edge still writes a valid module and
- *      tallies zero across all three maturities.
+ *      tallies zero across all three maturities;
+ *   5. a thrown pipeline error (a dead write is the repro shape -
+ *      an EACCES on the catalog is the most likely by-hand failure)
+ *      REJECTS to the caller rather than converting to an exit code:
+ *      runCli converts only fetch failures, and runScriptGuard - the
+ *      script-invocation guard's handler - owns the rest (the
+ *      review-fix contract for PR #4491: the docstring must not claim
+ *      an exit-1 conversion the code does not perform);
+ *   6. runScriptGuard maps a resolved non-zero code to exit(code),
+ *      and reports a rejection through reportFatalLandscapeError then
+ *      exits 1 - the restored pre-seam catch handler, so no pipeline
+ *      error can exit as an unhandled rejection that emits neither
+ *      the flattened stderr line nor the structured
+ *      landscape_fetch_failed record (the PR #4491 review finding
+ *      was exactly this handler dropped from the seam extraction);
+ *   7. reportFatalLandscapeError - the reporter the guard's catch arm
+ *      and runCli's fetch-throw arm share - emits the flattened
+ *      stderr line then the structured record for Error and non-Error
+ *      throws alike, the order the pre-seam main() guard carried;
+ *   8. the guard source still wires runScriptGuard behind the
+ *      argv[1] isMainModule check (pinned as text: the guard block is
+ *      the one part of the file v8 cannot attribute, the same
+ *      un-instrumentable shape every sibling CLI's floor records).
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { runCli } from '../fetch-cncf-landscape.mjs'
+import { join, dirname } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { runCli, reportFatalLandscapeError, runScriptGuard } from '../fetch-cncf-landscape.mjs'
+
+const __dirname = dirname(fileURLToPath(import.meta.url))
+const SCRIPT_SOURCE_PATH = join(__dirname, '..', 'fetch-cncf-landscape.mjs')
 
 /** Minimal landscape yaml shaped like the real file's item blocks. */
 const LANDSCAPE_YAML = [
@@ -274,5 +300,164 @@ describe('fetch-cncf-landscape runCli (in-process)', () => {
     expect(mod.CNCF_PROJECTS).toHaveLength(3)
     expect(mod.CNCF_PROJECTS.map(p => p.name)).toEqual(['envoy', 'kubernetes', 'kubestellar'])
     expect(mod.CATEGORY_TO_DIR['orchestration']).toBe('troubleshooting')
+  })
+
+  it('a thrown pipeline error rejects to the caller (runCli converts only fetch failures - the exit-1 conversion is the guard handler\'s, not runCli\'s)', async () => {
+    // The PR #4491 review repro: a mid-pipeline throw (a dead write
+    // stands in for the EACCES the by-hand catalog run would hit)
+    // must reject, not resolve to 1. The pre-fix docstring claimed an
+    // exit-1 conversion the code never performed; this pins the real
+    // contract so the docstring cannot claim it again.
+    const sinks = makeSinks()
+    const writeError = new Error('EACCES: permission denied, open \'scripts/catalogs/cncf-projects.mjs\'')
+    await expect(
+      runCli({
+        outputPath,
+        fetchImpl: makeFetch(),
+        writeFile: () => { throw writeError },
+        stdout: sinks.stdout,
+        stderr: sinks.stderr,
+        logger: sinks.logger,
+        now: () => FIXED_NOW,
+      }),
+    ).rejects.toThrow('EACCES')
+
+    // The rejection is raw: runCli emitted neither the structured
+    // record nor the human stderr line on this path (the guard
+    // handler owns that emission - pinned below).
+    expect(writes).toHaveLength(0)
+    expect(sinks.records).toHaveLength(0)
+    expect(sinks.err).toHaveLength(0)
+  })
+
+  it('runScriptGuard maps a resolved non-zero code to exit(code) and a zero code to no exit at all', async () => {
+    // The return-code contract half: runCli resolves 0 or 1 and the
+    // guard maps only the non-zero to a process exit, so a dead fetch
+    // (the exit-1 arm) still reaches process.exit while a clean run
+    // leaves the process to end naturally.
+    const exits = []
+    await runScriptGuard({ run: async () => 1, exit: code => exits.push(code) })
+    expect(exits).toEqual([1])
+
+    exits.length = 0
+    await runScriptGuard({ run: async () => 0, exit: code => exits.push(code) })
+    expect(exits).toEqual([])
+  })
+
+  it('runScriptGuard reports a pipeline rejection through the shared reporter and exits 1 (the restored pre-seam catch handler)', async () => {
+    // The PR #4491 review finding: the seam extraction dropped the
+    // guard's .catch, so a mid-pipeline throw (a dead write standing
+    // in for the EACCES the by-hand catalog run would hit) exited 1
+    // as an unhandled rejection with neither the flattened stderr
+    // line nor the structured landscape_fetch_failed record emitted.
+    // This drives the restored handler with the real reporter and a
+    // recording exit.
+    const sinks = makeSinks()
+    const exits = []
+    const writeError = new Error('EACCES: permission denied, open catalog')
+
+    await runScriptGuard({
+      run: () => runCli({
+        outputPath,
+        fetchImpl: makeFetch(),
+        writeFile: () => { throw writeError },
+        stdout: sinks.stdout,
+        stderr: sinks.stderr,
+        logger: sinks.logger,
+        now: () => FIXED_NOW,
+      }),
+      exit: code => exits.push(code),
+      // The real reporter with recording sinks (the production default
+      // binds it to the module logger/stderr, which the spawn
+      // end-to-end below and the source pin cover).
+      report: err => reportFatalLandscapeError(err, { stderr: sinks.stderr, logger: sinks.logger }),
+    })
+
+    // Exit 1 - the failure never reads as a clean run.
+    expect(exits).toEqual([1])
+    // The structured landscape_fetch_failed record, the line the
+    // by-hand caller greps for, with the error's message.
+    expect(sinks.records).toHaveLength(1)
+    expect(sinks.records[0].level).toBe('error')
+    expect(sinks.records[0].fields).toEqual({
+      error_kind: 'landscape_fetch_failed',
+      error_message: 'EACCES: permission denied, open catalog',
+    })
+    // The flattened human line carries the same message.
+    expect(sinks.err.some(l => l.includes('EACCES: permission denied'))).toBe(true)
+  })
+
+  it('runScriptGuard reports a non-Error rejection without crashing (String(err), not err.message)', async () => {
+    // The guard receives whatever the pipeline threw; a non-Error
+    // rejection must still be reported and exit 1, not throw a
+    // TypeError inside the handler itself.
+    const sinks = makeSinks()
+    const exits = []
+    const reported = []
+    await runScriptGuard({
+      run: async () => { throw 'ENOSPC: no space left on device' },
+      exit: code => exits.push(code),
+      report: err => { reported.push(err); reportFatalLandscapeError(err, { stderr: sinks.stderr, logger: sinks.logger }) },
+    })
+    expect(exits).toEqual([1])
+    expect(reported).toEqual(['ENOSPC: no space left on device'])
+    expect(sinks.records[0].fields).toEqual({
+      error_kind: 'landscape_fetch_failed',
+      error_message: 'ENOSPC: no space left on device',
+    })
+    expect(sinks.err.some(l => l.includes('ENOSPC'))).toBe(true)
+  })
+
+  it('reportFatalLandscapeError emits the flattened stderr line then the structured record, the pre-seam order', () => {
+    // The two emission sites (guard catch arm, runCli fetch-throw
+    // arm) share this reporter; the order is pinned because the
+    // pre-seam main() guard's catch printed the error before logging
+    // the record, and both must survive any future refactor of
+    // either arm.
+    const sinks = makeSinks()
+    const order = []
+    const stderr = (...a) => { order.push('stderr'); sinks.stderr(...a) }
+    const logger = {
+      info: () => {},
+      warn: () => {},
+      error: (message, fields) => { order.push('record'); sinks.logger.error(message, fields) },
+    }
+
+    reportFatalLandscapeError(new Error('EACCES: permission denied'), { stderr, logger })
+
+    expect(order).toEqual(['stderr', 'record'])
+    expect(sinks.records[0].message).toBe('unhandled fatal error fetching cncf landscape')
+    expect(sinks.records[0].fields).toEqual({
+      error_kind: 'landscape_fetch_failed',
+      error_message: 'EACCES: permission denied',
+    })
+    expect(sinks.err.some(l => l.includes('EACCES: permission denied'))).toBe(true)
+  })
+
+  it('the script-invocation guard still wires runScriptGuard behind the isMainModule check (the handler cannot be dropped from the wiring again)', () => {
+    // The guard block is the one part of the file v8 cannot attribute
+    // to an import (the argv[1] guard line every sibling CLI's floor
+    // records as un-instrumentable), so its wiring is pinned as
+    // source text - the same doc-drift shape the wiring suites use.
+    // The PR #4491 review finding was exactly this wiring losing its
+    // catch arm in the seam extraction.
+    const source = readFileSync(SCRIPT_SOURCE_PATH, 'utf8')
+    const guardIndex = source.indexOf('const isMainModule =')
+    expect(guardIndex).toBeGreaterThan(-1)
+    // The guard block, comments stripped and whitespace collapsed, so
+    // the pin reads the wiring and not the formatting.
+    const guardBlock = source
+      .slice(guardIndex)
+      .replace(/\/\*[\s\S]*?\*\//g, ' ')
+      .replace(/^\s*\/\/.*$/gm, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+    // The guard declares the argv[1] check, gates on it, and hands
+    // the whole pipeline (success codes and rejections both) to
+    // runScriptGuard - never to a bare runCli().then() that would
+    // drop the fatal-error record on a mid-pipeline throw.
+    expect(guardBlock).toContain("const isMainModule = import.meta.url === `file://${process.argv[1]}`")
+    expect(guardBlock).toContain('if (isMainModule) { runScriptGuard() }')
+    expect(guardBlock).not.toContain('runCli().then(')
   })
 })
