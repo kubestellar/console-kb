@@ -131,8 +131,18 @@ describe('issue-labels gate wiring spec home (runbook spec 7) drift guards', () 
     }
     // Wired: spec 7 must have been marked landed in the same change
     // (the banner shape specs 1, 5, and 6 carry), and at least one
-    // workflow file must carry the invocation.
-    const spec7 = runbook.slice(runbook.indexOf(SPEC7_HEADING))
+    // workflow file must carry the invocation. The slice is bounded
+    // at the next "### Spec" heading: an EOF slice let spec 8's own
+    // Landed banner answer for spec 7's, so a landing that wired the
+    // job but missed this section's banner flip passed CI (the
+    // one-word-boundary drift found with the spec7-pin suite's
+    // simulated-landing probe, issue #4487).
+    const spec7Start = runbook.indexOf(SPEC7_HEADING)
+    const nextHeading = runbook.indexOf('\n### Spec ', spec7Start + 1)
+    const spec7 = runbook.slice(
+      spec7Start,
+      nextHeading === -1 ? undefined : nextHeading,
+    )
     expect(spec7).toContain('**Landed')
   })
 })

@@ -775,7 +775,7 @@ needs nothing beyond the runtime pin:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
       - name: Issue-label allowlist check (port of kubestellar/console#25368)
@@ -789,6 +789,17 @@ Operational notes:
   `exec-sites-ledger` job does; the gate itself has no dependencies,
   so a future simplification that drops the step is safe as long as
   the invocation line stays byte-identical.
+- The pin above tracks the ref the target file's own jobs run
+  (issue #4487): dependabot's sweeps read `.github/workflows/*.yml`
+  only, so when PR #4222 bumped every job in `scripts-tests.yml`
+  from v7.1.0 to v7.2.0 this block silently kept the old ref, and a
+  verbatim application would have landed a stale pin. While the job
+  is unwired, `scripts/__tests__/spec7-pin-drift.test.mjs` holds this
+  block's `setup-node` ref equal to the one the file's jobs run, so
+  the spec cannot age past the file it will land in; once the job
+  lands, the applied workflow is dependabot's to sweep and the
+  suite's equality arm flips off with the spec-home suite's own
+  landed arms.
 - `--strict` is load-bearing: it is the mode the exec-sites ledger's
   own job uses, and the one the behavior suite's failure classes
   assume (class L is hard only under `--strict`).
