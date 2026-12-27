@@ -362,7 +362,7 @@ const CONFIG_HOOK_TIMEOUT = /hookTimeout/
 const SET_CONFIG = /vi\.setConfig\s*\([^)]*testTimeout/
 const OPTIONS_TIMEOUT = /\{\s*timeout\s*:\s*\d/
 // The trailing-number form's digit run must accept the numeric
-// separator (issue #4502): HOOK_TRAILING_TIMEOUT above already reads
+// separator (the #4457 folded finding): HOOK_TRAILING_TIMEOUT above already reads
 // 30_000 correctly (\d[\d_]{3,5}), but this file-scoped regex was
 // left on the plain digit run (\d{4,6}), so a file protected ONLY as
 // it('x', fn, 30_000) read unprotected - the hook arm and the it arm

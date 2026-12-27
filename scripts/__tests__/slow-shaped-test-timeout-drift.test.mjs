@@ -263,7 +263,7 @@ describe('slow-shaped test timeout gate (#4328, accepted Option A)', () => {
     expect(
       classifyTestFile(`it('spawns', async () => { await import('../x.mjs'); vi.resetModules() }, 15000)`)
     ).toMatchObject({ protected: true })
-    // legacy trailing-number form with the numeric separator (#4502):
+    // legacy trailing-number form with the numeric separator (#4457 folded finding):
     // the SAME spelling the landed convention writes everywhere else
     // ({ timeout: 30_000 }, the hook's beforeAll(fn, 30_000) in this
     // file's own #4498 pin) - TRAILING_TIMEOUT read only the plain
