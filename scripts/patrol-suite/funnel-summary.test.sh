@@ -87,10 +87,10 @@ assert_contains "funnel-summary default action" '"action":"unknown"' "$output"
 # --- the checked_count leg's absent-measurement arm (issue #1529,
 # the scope-blind clean window): an absent FUNNEL_CHECKED_COUNT
 # records the literal unknown, never "0" - the workflow half that
-# exports the binding has not landed yet, so every run records the
-# honest absent-measurement word (the same state STUCK_ACTION shipped
-# in ahead of its wiring, issue #1335), and a run whose check step
-# died records the same through the fallback. A clean zero it did not
+# exports the binding landed with issue #1538, so absent now means
+# only a dead check step (which exits before its export) or a
+# by-hand run that binds nothing (the same fallback reading
+# STUCK_ACTION carries, issue #1335). A clean zero it did not
 # measure is exactly the all-clear-it-never-measured shape the leg
 # exists to prevent.
 assert_contains "funnel-summary absent checked_count is unknown" '"checked_count":"unknown"' "$output"

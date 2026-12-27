@@ -31,9 +31,10 @@
 # the scope leg names the difference. Absent means the literal
 # "unknown", never "0" (the absent-measurement rule every
 # measurement leg carries): the workflow half that exports the
-# binding has not landed yet, so every run records unknown until
-# it does - the same state STUCK_ACTION shipped in ahead of its
-# wiring (issue #1335).
+# binding landed with issue #1538, so absent now means only a
+# dead check step (which exits before its export) or a by-hand
+# run that binds nothing - the same fallback reading
+# STUCK_ACTION carries (issue #1335).
 # shellcheck shell=bash
 # shellcheck disable=SC2154  # now/lookback_hours/REPOSITORY and the helper
 # functions come from scripts/patrol-modes/patrol_lib.sh, sourced by the
@@ -54,13 +55,12 @@ esac
 # workflow's check step exports (the exact mechanism the step
 # already uses for FUNNEL_ACTION, proven to reach this if: always()
 # step on every exit path). Absent means the literal "unknown",
-# never "0": the workflow half that exports the binding has not
-# landed yet, so every run records the honest absent-measurement
-# word until it does (the same state STUCK_ACTION shipped in ahead
-# of its wiring, issue #1335), and a workflow run whose check step
-# died records the same through the fallback - the record can
-# never read a clean zero it did not measure. A by-hand
-# funnel-summary run that binds nothing records unknown too.
+# never "0": the workflow half that exports the binding landed
+# with issue #1538, so a live run records the measured count and
+# the absent word reaches the record only through the fallback - a
+# check step that died before its export, or a by-hand
+# funnel-summary run that binds nothing - so the record can
+# never read a clean zero it did not measure.
 checked_count="${FUNNEL_CHECKED_COUNT:-unknown}"
 # The action leg's vocabulary guard (the fold on #1375, the kb
 # #4238 class port): the funnel job's filing steps write
