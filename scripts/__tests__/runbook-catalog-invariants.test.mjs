@@ -482,11 +482,20 @@ describe('orphan-index race discriminator', () => {
   // for the merge-commit race's orphan. classifyOrphans() itself handles
   // the cwd dance; this helper only needs the path string.
   let raceFile
+  // The per-hook trailing timeout is the only recognized form that covers a
+  // hook: vitest's describe-level { timeout } option applies to it() bodies
+  // only, not to beforeAll, so this hook would otherwise run under the 10s
+  // default hook ceiling while the slow-shaped gate reads the file protected
+  // through a sibling describe's { timeout: 30_000 } (issue #4498). The hook
+  // body is the full catalog walk (computeIndex() over ~1,750 files plus a
+  // fresh module graph): 7.2-7.6s measured on a quiet box this session, 14.9s
+  // on a loaded one (issue #4340's measurement of this same hook). Same form
+  // as mission-executor-execute-mission.test.mjs's beforeAll.
   beforeAll(async () => {
     const { freshPaths } = await classifyOrphans([])
     expect(freshPaths.size).toBeGreaterThan(0)
     raceFile = [...freshPaths][0]
-  })
+  }, 30_000)
 
   it('classifies a fresh-build-indexed path as the race, not staleness', async () => {
     // Any file the current tree indexes: on a consistent tree this is
