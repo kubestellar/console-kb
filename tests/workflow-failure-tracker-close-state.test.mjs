@@ -98,6 +98,20 @@ test('scheduled-scan runbook names the issue-state guard beside the citation rul
     /workflow-failure-tracker-close-state\.test\.mjs/.test(section),
     'the Verifying Recovery section no longer names the issue-state guard suite that audits the standing closed set',
   );
+  // The close-job frequency fact (measured 2026-12-27, the #1516 close
+  // day): the close-on-recovery job's success branches into a real close
+  // and a nothing-to-close exit, and its majority class is the latter
+  // (fifteen close-branch successes that day, one real close). The
+  // recovery bullet must state both branches so a triager reading the
+  // Actions tab does not read a green close-on-recovery job as a close.
+  assert.ok(
+    /nothing to close/.test(section),
+    'the Verifying Recovery close bullet no longer states the close-on-recovery job\'s nothing-to-close success branch; restore it with the monitor-ci-summary-gap.md conflation record so a green close job does not read as a close',
+  );
+  assert.ok(
+    /monitor-ci-summary-gap\.md/.test(section),
+    'the Verifying Recovery close bullet must keep pointing at monitor-ci-summary-gap.md\'s action-leg conflation record',
+  );
 });
 
 test('closed auto-filed trackers match their close condition: the watched workflow was green on main at close time', { timeout: 60000 }, async () => {

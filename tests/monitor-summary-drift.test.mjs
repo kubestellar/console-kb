@@ -512,3 +512,104 @@ test('the runbook records the incident window\'s logs as surviving on every firi
     'the runbook must state that every firing run\'s log survives (verified live: the exit-2 line is grep-able on all 21 runs of the 2026-12-19 window)',
   );
 });
+
+// ── The action leg's close conflation (measured 2026-12-27; the #1516
+// close-day audit) ──
+//
+// The workflow's --action chain maps the close-on-recovery job's success
+// to `close`, but the job has two success branches: it closes the
+// matching open tracker, or it finds none and prints "No open issue
+// titled: ... - nothing to close". Measured on 2026-12-27: fifteen
+// monitor runs emitted action: close and exactly one of them (run
+// 52072661713) closed an issue (#1516, on the green 07:04:21Z Console
+// Registry Drift run); since the wiring's 2026-12-18 landing the job has
+// closed five trackers total (#1449, #1452, #1470, #1521, #1516). A
+// reader auditing closes from the records alone would count the word
+// `close` and be off by an order of magnitude. These arms hold the
+// runbook's record of that conflation so it cannot silently disappear
+// while the records still carry the conflated word, and so the
+// nothing-to-close class stays a documented measurement rather than an
+// undocumented surprise.
+
+test('the runbook records the close word\'s conflation with the nothing-to-close success', () => {
+  // The measured shape: the paragraph must exist, name the majority
+  // class with its own log line, and state the split (one real close in
+  // fifteen close-branch successes on the measurement day).
+  const flattened = runbook.replace(/\s+/g, ' ');
+  assert.match(
+    flattened,
+    /action leg's known conflation/i,
+    'the runbook no longer records that the action word `close` conflates a real close with the nothing-to-close success branch (measured 2026-12-27: one real close in fifteen `close` records); restore the record before a reader audits closes from the records alone',
+  );
+  assert.match(
+    flattened,
+    /No open issue titled/,
+    'the conflation record must name the close job\'s own nothing-to-close log line, the evidence a reader greps to tell the branches apart',
+  );
+  assert.match(
+    flattened,
+    /does NOT mean an issue was closed/i,
+    'the conflation record must state the reading rule outright: `close` on a monitor record does not mean an issue was closed',
+  );
+});
+
+test('the conflation record names the split mechanism and its workflow-file dependency', () => {
+  // The fix half: the paragraph must name what splitting the two
+  // branches takes (the close job publishing which branch ran), so the
+  // conflation is recorded as a pending workflow-file change, not as an
+  // unknowable property.
+  const flattened = runbook.replace(/\s+/g, ' ');
+  assert.match(
+    flattened,
+    /close job to publish which branch ran/i,
+    'the conflation record no longer names the split mechanism (the close job publishing a which-branch output the summary job reads): keep it so the fix is a named change, not a mystery',
+  );
+  assert.match(
+    flattened,
+    /workflow-file change/i,
+    'the conflation record must state that splitting the branches needs a workflow-file change (this lane\'s own token cannot push it); a reader must not expect a docs-only fix',
+  );
+});
+
+test('the conflation record cites the close evidence that does hold: the closing comment and the closed-set audit', () => {
+  // The reader-facing half: while the word conflates, the paragraph must
+  // point at the evidence that does distinguish a real close (the
+  // tracker's closing comment naming the green run) and name the suite
+  // that audits the closed set - the same shape the #1516 close-day
+  // record established.
+  const flattened = runbook.replace(/\s+/g, ' ');
+  assert.match(
+    flattened,
+    /closing comment/i,
+    'the conflation record must point readers at the tracker\'s closing comment as the real-close evidence while the action word conflates the branches',
+  );
+  assert.match(
+    flattened,
+    /workflow-failure-tracker-close-state\.test\.mjs/,
+    'the conflation record must name tests/workflow-failure-tracker-close-state.test.mjs as the closed-set audit that reads the closing evidence',
+  );
+  assert.match(
+    flattened,
+    /52072661713/,
+    'the conflation record must cite run 52072661713, the measured day\'s one real close (issue #1516), so the measurement stays reproducible',
+  );
+});
+
+test('SLO 29 carries the conflation in its evidence cell', () => {
+  // The row is the cross-index a reader hits before the runbook: it must
+  // state that the close word conflates the branches (with the measured
+  // split) and point at the runbook paragraph that carries the record,
+  // the same both-surfaces shape every other SLO 29 claim keeps.
+  const row = slo.split('\n').find((line) => line.startsWith('| 29 |'));
+  assert.ok(row, 'runbooks/SLO.md lost its row 29 for the monitor-summary record');
+  assert.match(
+    row,
+    /conflates a real close with the nothing-to-close success branch/,
+    'SLO 29\'s evidence cell no longer states the action leg\'s close conflation; the row must carry it beside the runbook pointer so the cross-index does not read the close word as a close count',
+  );
+  assert.match(
+    row,
+    /monitor-ci-summary-gap\.md/,
+    'SLO 29\'s conflation note must still point at the runbook that carries the full record',
+  );
+});

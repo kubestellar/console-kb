@@ -140,8 +140,35 @@ runbook's own subject.)
 > the watcher's filing re-triggering the monitor). Both are repaired, and
 > `tests/monitor-summary-drift.test.mjs` pins the corrected shapes (the
 > three-state `--status` chain and the watch job's checkout with its
-> `contents: read` grant) so neither can silently return. The record can
-> still be run by hand:
+> `contents: read` grant) so neither can silently return.
+>
+> **The action leg's known conflation (measured 2026-12-27): the word
+> `close` on a monitor record does NOT mean an issue was closed.** The
+> workflow's `--action` chain maps the close-on-recovery job's *success*
+> to `close`, but that job has two success branches: it closes the
+> matching open tracker, or it finds none and prints
+> "No open issue titled: ... - nothing to close." Measured on 2026-12-27
+> alone: fifteen
+> monitor runs emitted `action: close`, and exactly one of them (run
+> [52072661713](https://github.com/kubestellar/console-marketplace/actions/runs/52072661713),
+> 07:04:41Z) closed an issue - #1516, on the green 07:04:21Z
+> Console Registry Drift run; the other fourteen (11:19:35Z back through
+> 00:07:36Z, e.g. run
+> [52079437639](https://github.com/kubestellar/console-marketplace/actions/runs/52079437639))
+> were nothing-to-close successes reading `close`. Since the wiring's
+> 2026-12-18 landing the job has closed five trackers total (#1449,
+> #1452, #1470, #1521, #1516; six including the pre-record 2026-12-14
+> close of #1369). The `none` word (a measured did-nothing) is the right
+> vocabulary for the nothing-to-close class, and splitting the two
+> branches needs the close job to publish which branch ran (a
+> `closed`/`nothing-to-close` output the summary job reads), a
+> workflow-file change. Until that lands, a reader auditing closes from
+> the records alone must not count `action: close` lines: the close
+> evidence is the tracker's own closing comment (which names the green
+> run), with `tests/workflow-failure-tracker-close-state.test.mjs` as the
+> closed-set audit that reads it.
+>
+> The record can still be run by hand:
 >
 > ```bash
 > python3 scripts/monitor_summary.py --job monitor --status pass --action none

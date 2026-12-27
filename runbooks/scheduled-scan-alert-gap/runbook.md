@@ -210,7 +210,13 @@ Actions tab as a fallback if you suspect the alert workflow itself failed to run
   [#1222](https://github.com/kubestellar/console-marketplace/issues/1222), the
   workflow-file remainder of the #1210 lifecycle-gap finding) closes the matching
   open issue within one `workflow_run` event of the green run, with a comment
-  naming that run. If the issue is still open one `workflow_run` event after the
+  naming that run - and if no matching open tracker exists, it prints
+  "No open issue titled: ... - nothing to close" and succeeds anyway (its
+  majority class: fifteen `close`-branch successes on 2026-12-27, one real
+  close among them; see
+  [`monitor-ci-summary-gap.md`](../monitor-ci-summary-gap.md)'s action-leg
+  conflation record before counting `action: close` lines). If the issue is
+  still open one `workflow_run` event after the
   run above went green, close it by hand with a comment naming the green run —
   [`main-push-ci-failure-gap.md`](../main-push-ci-failure-gap.md)'s "Closing the
   Auto-Filed Issue After Recovery" section has the full procedure and the measured

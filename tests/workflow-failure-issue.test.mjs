@@ -96,6 +96,23 @@ test('SLO 13 and SLO 14 track the daily cross-repo workflows and state their met
     slo.includes('[issue #1086](https://github.com/kubestellar/console-marketplace/issues/1086)'),
     'SLO 13/14 rows or status note no longer point at issue #1086, the watch-list gap record',
   );
+  // The close-day record (2026-12-27): the first firing's tracker closed
+  // through its own close condition on the day the row previously called
+  // a "candidate" run. The row must record the observed close, not the
+  // anticipation of it - the same doc-truth rule the first-firing pins
+  // above enforce on the firing itself.
+  assert.ok(
+    slo.includes('The 2026-12-27 07:05 UTC scheduled run is the first post-fix green-run candidate') === false,
+    'SLO 14 row still calls the 2026-12-27 run a green-run candidate: that run executed (52072627471, green 07:04:38Z) and close-on-recovery closed #1516 at 07:04:53Z - record the observed close, not the anticipation',
+  );
+  assert.ok(
+    /07:04:53Z/.test(slo),
+    'SLO 14 row no longer records the 07:04:53Z close time of #1516 by the close-on-recovery job on the green 07:04:21Z run',
+  );
+  assert.ok(
+    /52072627471/.test(slo),
+    'SLO 14 row no longer cites run 52072627471, the 2026-12-27 07:04:21Z green run the close fired on',
+  );
 });
 
 // The first-firing record (issue #1172): the patrol's first scheduled run fired
