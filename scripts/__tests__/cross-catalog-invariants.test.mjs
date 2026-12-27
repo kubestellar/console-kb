@@ -13,15 +13,18 @@
  * This suite adds the *remaining* cross-catalog invariants that the
  * mission generators quietly depend on:
  *
- *   generate-cncf-missions.mjs:1441
- *       ALL_PROJECTS = [...CNCF_PROJECTS, ...OTHER_PROJECTS.map(...)]
- *   generate-platform-missions.mjs:508
- *       platforms = [...K8S_PLATFORMS, ...OTHER_PROJECTS]
+ *   generate-cncf-missions.mjs — the `ALL_PROJECTS` merge
+ *       ([...CNCF_PROJECTS, ...OTHER_PROJECTS.map(...)])
+ *   generate-platform-missions.mjs — the `platformList` default
+ *       ([...K8S_PLATFORMS, ...OTHER_PROJECTS])
  *
  * Both merge by .name and downstream write one mission file per name.
- * Both compute `CATEGORY_TO_DIR[category]` to pick a fixes/ subdirectory
- * (undefined key = broken path). A silent regression to any of those
- * invariants would corrupt generated output without failing CI.
+ * Neither generator consumes `CATEGORY_TO_DIR` anymore (the cncf one's
+ * last consumer went away in cdce12a1; the platform one never had it),
+ * so the map's remaining role is the catalog's category vocabulary:
+ * this suite keeps OTHER_PROJECTS categories inside it. A silent
+ * regression to any of those invariants would corrupt generated output
+ * or orphan a category without failing CI.
  *
  * Each of the current-state violations found on master when this suite
  * was authored is captured in a NAMED KNOWN_*_DEBT allowlist so:
