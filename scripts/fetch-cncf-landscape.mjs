@@ -4,6 +4,30 @@
  * with all graduated, incubating, and sandbox projects.
  *
  * Usage: node scripts/fetch-cncf-landscape.mjs
+ *
+ * The whole main() pipeline (fetch -> parse -> filter -> render ->
+ * write) sits behind `runCli`, exported for in-process testing (the
+ * #3398 runCli convention every sibling CLI entry point carries): v8
+ * does not attribute a spawned child process's execution back to the
+ * parent module, so a suite that only spawns this script measures the
+ * file as uncovered and the per-file `CLI_ENTRY_FLOORS` gate in
+ * scripts/lib/ci-test-summary.mjs (#4149 option B) cannot see the
+ * wiring it exists to hold. Every side effect is injectable - the
+ * fetch, the output path, the write, stdout/stderr and the logger -
+ * so the in-process suite drives the real pipeline deterministically
+ * with no network and no writes outside a tmpdir.
+ *
+ * Regeneration wipes curated enrichment: the tracked
+ * scripts/catalogs/cncf-projects.mjs carries hand-maintained
+ * `sources:` blocks and `parentProject:` fields on ~40 entries (the
+ * knowledge-source targeting sources/stackoverflow.mjs and
+ * sources/reddit.mjs consume, and the catalog invariants suites pin),
+ * none of which renderCncfProjectsModule emits. runCli's default
+ * write target is therefore unchanged only in shape: a caller who
+ * runs the CLI against the real catalog must re-apply the curation
+ * the catalogs/README.md "do not hand-edit" line forbids by hand.
+ * The in-process suite documents this by writing to a tmpdir, never
+ * the real catalog.
  */
 import { writeFileSync } from 'fs'
 import { join, dirname } from 'path'
@@ -141,36 +165,65 @@ export function renderCncfProjectsModule(unique, generatedAt) {
   return out.join('\n')
 }
 
-async function main() {
-  console.log(`Fetching CNCF landscape from ${LANDSCAPE_URL}...`)
-  const resp = await fetch(LANDSCAPE_URL)
+/**
+ * The main() pipeline, behind the #3398 runCli seam. Returns the
+ * POSIX exit code instead of calling process.exit: 0 on a successful
+ * fetch + write, 1 on a failed fetch or a thrown pipeline error
+ * (after logging both - a dead fetch must never read as a clean run).
+ *
+ * `fetchImpl` replaces global fetch, `outputPath` redirects the write
+ * (tests point it at a tmpdir), `writeFile` replaces the fs call, and
+ * `stdout`/`stderr`/`logger` capture the human and structured output,
+ * so the in-process suite drives the wiring the spawn suite's v8
+ * attribution cannot measure. `now` injects the `generatedAt` clock
+ * the render helper takes.
+ */
+export async function runCli({
+  url = LANDSCAPE_URL,
+  outputPath = OUTPUT_PATH,
+  fetchImpl = fetch,
+  writeFile = writeFileSync,
+  stdout = console.log,
+  stderr = console.error,
+  logger = log,
+  now = () => new Date(),
+} = {}) {
+  stdout(`Fetching CNCF landscape from ${url}...`)
+  let resp
+  try {
+    resp = await fetchImpl(url)
+  } catch (err) {
+    logger.error('unhandled fatal error fetching cncf landscape', { error_kind: 'landscape_fetch_failed', error_message: err.message })
+    stderr(err)
+    return 1
+  }
   if (!resp.ok) {
-    log.error('landscape fetch returned non-ok response', { error_kind: 'landscape_fetch_failed', http_status: resp.status })
-    throw new Error(`HTTP ${resp.status}: ${resp.statusText}`)
+    logger.error('landscape fetch returned non-ok response', { error_kind: 'landscape_fetch_failed', http_status: resp.status })
+    stderr(new Error(`HTTP ${resp.status}: ${resp.statusText}`))
+    return 1
   }
   const text = await resp.text()
 
   const items = parseLandscapeItems(text)
   const unique = toCncfProjects(items)
-  const rendered = renderCncfProjectsModule(unique, new Date().toISOString())
+  const rendered = renderCncfProjectsModule(unique, now().toISOString())
 
-  writeFileSync(OUTPUT_PATH, rendered)
-  console.log(`Written ${unique.length} projects to ${OUTPUT_PATH}`)
+  writeFile(outputPath, rendered)
+  stdout(`Written ${unique.length} projects to ${outputPath}`)
   const graduated = unique.filter(p => p.maturity === 'graduated').length
   const incubating = unique.filter(p => p.maturity === 'incubating').length
   const sandbox = unique.filter(p => p.maturity === 'sandbox').length
-  console.log(`  Graduated: ${graduated}`)
-  console.log(`  Incubating: ${incubating}`)
-  console.log(`  Sandbox: ${sandbox}`)
-  log.info('landscape fetch summary', { total: unique.length, graduated, incubating, sandbox })
+  stdout(`  Graduated: ${graduated}`)
+  stdout(`  Incubating: ${incubating}`)
+  stdout(`  Sandbox: ${sandbox}`)
+  logger.info('landscape fetch summary', { total: unique.length, graduated, incubating, sandbox })
+  return 0
 }
 
 // Only auto-run when invoked as a script, not when imported for unit tests.
 const isMainModule = import.meta.url === `file://${process.argv[1]}`
 if (isMainModule) {
-  main().catch(err => {
-    console.error(err)
-    log.error('unhandled fatal error fetching cncf landscape', { error_kind: 'landscape_fetch_failed', error_message: err.message })
-    process.exit(1)
+  runCli().then(code => {
+    if (code !== 0) process.exit(code)
   })
 }
