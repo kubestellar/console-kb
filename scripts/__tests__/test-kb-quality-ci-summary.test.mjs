@@ -50,7 +50,7 @@ function parseSummary(stdout) {
   return JSON.parse(line)
 }
 
-describe('test-kb-quality-ci.mjs structured summary', () => {
+describe('test-kb-quality-ci.mjs structured summary', { timeout: 30_000 }, () => {
   it('emits a bounded summary line with total=0 when no files are provided', () => {
     const result = runCli([])
     expect(result.status).toBe(0)

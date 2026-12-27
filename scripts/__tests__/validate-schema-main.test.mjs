@@ -55,7 +55,7 @@ function findSummary(stdout) {
     .find(parsed => parsed && parsed.event === 'schema-validation-summary')
 }
 
-describe('validate-schema.mjs CLI main() untested arms', () => {
+describe('validate-schema.mjs CLI main() untested arms', { timeout: 30_000 }, () => {
   let dir
 
   beforeEach(() => {

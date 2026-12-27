@@ -35,7 +35,7 @@ function runScript(mode, env) {
   })
 }
 
-describe('workflow-failure-notify.mjs CLI', () => {
+describe('workflow-failure-notify.mjs CLI', { timeout: 30_000 }, () => {
   it('comment-body: writes the rendered comment to stdout', () => {
     const result = runScript('comment-body', {
       WORKFLOW_NAME: 'Stale Issues',

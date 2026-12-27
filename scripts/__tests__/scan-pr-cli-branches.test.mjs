@@ -71,7 +71,7 @@ function withTempDir(fn) {
   }
 }
 
-describe('scan-pr.mjs malicious-content branch', () => {
+describe('scan-pr.mjs malicious-content branch', { timeout: 30_000 }, () => {
   it('non-full-scan (PR mode) with malicious content exits 1', () => {
     withTempDir(dir => {
       writeFileSync(join(dir, 'bad.json'), JSON.stringify(MISSION_WITH_XSS))
@@ -101,7 +101,7 @@ describe('scan-pr.mjs malicious-content branch', () => {
   })
 })
 
-describe('scan-pr.mjs --all extension handling', () => {
+describe('scan-pr.mjs --all extension handling', { timeout: 30_000 }, () => {
   it('discovers .yml files (not only .yaml)', () => {
     withTempDir(dir => {
       const fixes = join(dir, 'fixes')

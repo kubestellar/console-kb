@@ -34,7 +34,7 @@ function stepsOf (doc) {
   return Array.isArray(doc.mission?.steps) ? doc.mission.steps : []
 }
 
-describe('runbooks/ step commands', () => {
+describe('runbooks/ step commands', { timeout: 30_000 }, () => {
   const files = listRunbookFiles()
 
   it('every step has a commands array with at least one entry', () => {
@@ -69,7 +69,7 @@ describe('runbooks/ step commands', () => {
   })
 })
 
-describe('runbooks/ step validation', () => {
+describe('runbooks/ step validation', { timeout: 30_000 }, () => {
   const files = listRunbookFiles()
 
   it('every step has a non-empty validation string', () => {
@@ -86,7 +86,7 @@ describe('runbooks/ step validation', () => {
   })
 })
 
-describe('runbooks/ step failureHandling', () => {
+describe('runbooks/ step failureHandling', { timeout: 30_000 }, () => {
   const files = listRunbookFiles()
 
   it('every step has a non-empty failureHandling string', () => {
@@ -103,7 +103,7 @@ describe('runbooks/ step failureHandling', () => {
   })
 })
 
-describe('runbooks/ mission estimatedMinutes', () => {
+describe('runbooks/ mission estimatedMinutes', { timeout: 30_000 }, () => {
   const files = listRunbookFiles()
 
   it('every mission.estimatedMinutes is a positive integer', () => {
@@ -123,7 +123,7 @@ describe('runbooks/ mission estimatedMinutes', () => {
   })
 })
 
-describe('runbooks/ step numeric ordering', () => {
+describe('runbooks/ step numeric ordering', { timeout: 30_000 }, () => {
   const files = listRunbookFiles()
 
   it("every runbook's first step has numeric prefix 1", () => {

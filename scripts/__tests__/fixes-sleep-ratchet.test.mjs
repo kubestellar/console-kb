@@ -119,7 +119,7 @@ function missionFiles() {
   return files
 }
 
-describe('fixes/ sleep ratchet (#4306)', () => {
+describe('fixes/ sleep ratchet (#4306)', { timeout: 30_000 }, () => {
   it('no mission gains a sleep site beyond the grandfathered baseline', () => {
     const offenders = []
     for (const file of missionFiles()) {

@@ -67,7 +67,7 @@ const GREEN_REPORT = {
   startTime: Date.now(),
 };
 
-describe('perFileFloorBreaches — the #4149 detector', () => {
+describe('perFileFloorBreaches — the #4149 detector', { timeout: 30_000 }, () => {
   it('returns empty lists when every enumerated file is at or above its floor', () => {
     const measured = {
       'workflow-failure-notify.mjs': 81.13,
@@ -153,7 +153,7 @@ describe('perFileFloorBreaches — the #4149 detector', () => {
   });
 });
 
-describe('CLI_ENTRY_FLOORS vs the tree — the enumeration half (issue #4149)', () => {
+describe('CLI_ENTRY_FLOORS vs the tree — the enumeration half (issue #4149)', { timeout: 30_000 }, () => {
   it('names exactly the top-level CLI entry points the tree carries', () => {
     // listCliEntryPoints derives the set from scripts/ (source-driven,
     // the ruling shape the readme-runbook-table drift test follows):
@@ -185,7 +185,7 @@ describe('CLI_ENTRY_FLOORS vs the tree — the enumeration half (issue #4149)', 
   });
 });
 
-describe('readMeasuredStatements — the json-summary reader', () => {
+describe('readMeasuredStatements — the json-summary reader', { timeout: 30_000 }, () => {
   it('strips the absolute prefix so keys match the floor table', () => {
     // The reporter keys files absolutely (the runner's work dir); the
     // floors key them scripts/-relative. readMeasuredStatements must
@@ -236,7 +236,7 @@ describe('readMeasuredStatements — the json-summary reader', () => {
   });
 });
 
-describe('listCliEntryPoints — the tree reader', () => {
+describe('listCliEntryPoints — the tree reader', { timeout: 30_000 }, () => {
   it('excludes config files the coverage include excludes', () => {
     // vitest.config.mjs is a top-level .mjs file but the coverage
     // include's .config. exclusion keeps it out of the measurement,
@@ -255,7 +255,7 @@ describe('listCliEntryPoints — the tree reader', () => {
   });
 });
 
-describe('the per-file breach record fields and step-summary marker (issue #4149)', () => {
+describe('the per-file breach record fields and step-summary marker (issue #4149)', { timeout: 30_000 }, () => {
   // The record line's logger sanitization drops arrays (the same
   // reason coverage_below's array never reaches the JSON line), so
   // the wrapper folds the names into one capped joined string plus

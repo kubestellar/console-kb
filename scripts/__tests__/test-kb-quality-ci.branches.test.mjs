@@ -56,7 +56,7 @@ function parseSummary(stdout) {
   return JSON.parse(line)
 }
 
-describe('test-kb-quality-ci.mjs additional branches', () => {
+describe('test-kb-quality-ci.mjs additional branches', { timeout: 30_000 }, () => {
   it('reports failure and exits 1 when the input path does not exist (ENOENT)', () => {
     withTempDir(dir => {
       const missing = join(dir, 'does-not-exist.json')

@@ -42,7 +42,7 @@ function withTempDir(fn) {
   }
 }
 
-describe('mission-safety-scan.mjs CLI', () => {
+describe('mission-safety-scan.mjs CLI', { timeout: 30_000 }, () => {
   it('exits 0 with "Safety scan passed" when no files are provided', () => {
     withTempDir(dir => {
       const result = runScan(dir, [''])

@@ -82,7 +82,7 @@ function parseSummary(stdout) {
     .find(parsed => parsed && parsed.event === 'schema-validation-summary')
 }
 
-describe('validate-schema.mjs --all discovery', () => {
+describe('validate-schema.mjs --all discovery', { timeout: 30_000 }, () => {
   it('reports "No files to validate." when fixes/ is empty and exits 0', () => {
     withTempDir(dir => {
       mkdirSync(join(dir, 'fixes'), { recursive: true })

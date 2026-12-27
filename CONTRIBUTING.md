@@ -136,7 +136,12 @@ module-graph re-import (`vi.resetModules()` + dynamic import, wherever in the
 file the call sits), or an enumeration of the real `fixes`/`runbooks/` catalog
 or repository tree - including one performed inside a driven CLI's `main()`
 (issue #4340 widened the detector after two shapes escaped the it()-body-only
-reading). Such a
+reading) and including one defined in a helper BEFORE the file's first `it()`
+token, which no it()-to-it() block span can cover (issue #4492 widened the
+detector again after both of one session's 5000ms flakes sat in files the
+per-block walk read as unshaped; the helper region is walked file-level, and a
+`readdirSync` over an identifier resolves through its const initializer so an
+indirect catalog walk counts too). Such a
 test ships green on a quiet runner and red on a loaded one (seven prior
 instances: #3156/#3851/#3903, #3387, #4191, #4316, #4326), so the gate asks
 every flagged file to carry a recognized timeout: `vi.setConfig({ testTimeout

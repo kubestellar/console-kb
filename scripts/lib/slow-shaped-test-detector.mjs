@@ -43,11 +43,20 @@
 /**
  * Splits a test-file source into the bodies of its it()/test() calls,
  * best-effort: each block runs from one it( token to the next (or the
- * end of a 15KB window for the last one). Helper definitions between
- * tests attach to the following block, which is conservative in the
- * right direction for this gate: a helper that spawns on behalf of a
- * test makes that test spawn-shaped, so counting it is correct, while
- * a helper never called from a test is rare in __tests__ files.
+ * end of a 15KB window for the last one). Helper definitions BETWEEN
+ * two it() tokens attach to the preceding block's span, which is
+ * conservative in the right direction for this gate: a helper that
+ * spawns on behalf of a test makes that test spawn-shaped, so counting
+ * it is correct, while a helper never called from a test is rare in
+ * __tests__ files.
+ *
+ * One span the block walk can never cover (issue #4492): a helper
+ * defined BEFORE the first it( token - or between a describe( and that
+ * describe's first it() - sits outside every [it_i, it_i+1) block, so
+ * it lands in NO block at all (the doc comment's old "attach to the
+ * following block" claim was wrong there: there is no earlier block to
+ * attach to and the following block starts at its own it( token).
+ * uncoveredRegions() below walks exactly that remainder file-level.
  *
  * @param {string} src - the full test-file source
  * @returns {string[]} the per-test source blocks
@@ -65,6 +74,40 @@ export function testBlocks (src) {
   return blocks
 }
 
+/**
+ * The regions of a test-file source no it()/test() block covers: the
+ * preamble before the first it( token, plus any tail after the last
+ * block (a 15KB cap on the last block can leave one, and a file whose
+ * only slow shape sits in a trailing helper has one too). A helper
+ * defined here - before the first it(, the mission-safety-catalog-
+ * scan-cli runScan() shape (#4492) - is invisible to the per-block
+ * walk, so the file-level heuristics must see this region.
+ *
+ * @param {string} src - the full test-file source
+ * @returns {string[]} the uncovered source regions
+ */
+export function uncoveredRegions (src) {
+  const re = /\b(?:it|test)\s*\(/g
+  const first = re.exec(src)
+  if (!first) return [src]
+  const regions = [src.slice(0, first.index)]
+  // Replay the walk to find where the last block ends: the same cap and
+  // same next-token rule testBlocks uses, so the tail computed here is
+  // exactly the text testBlocks never returned.
+  re.lastIndex = 0
+  let m
+  let lastStart = first.index
+  while ((m = re.exec(src))) {
+    lastStart = m.index
+    const next = src.slice(m.index + 1).search(/\b(?:it|test)\s*\(/)
+    if (next !== -1) re.lastIndex = m.index + 1 + next
+  }
+  const next = src.slice(lastStart + 1).search(/\b(?:it|test)\s*\(/)
+  const lastEnd = next === -1 ? Math.min(lastStart + 15000, src.length) : lastStart + 1 + next
+  if (lastEnd < src.length) regions.push(src.slice(lastEnd))
+  return regions
+}
+
 /** A subprocess call that runs a script or CLI, not a constant-argv helper. */
 const SPAWN_CALL = /\b(?:spawnSync|execFileSync|execSync|spawn)\s*\(/
 const SCRIPT_TARGET =
@@ -73,6 +116,75 @@ const SCRIPT_TARGET =
 /** Enumeration of the mission catalog or repo tree (not .github/workflows). */
 const CATALOG_ENUMERATE =
   /(?:walkJsonFiles|listCatalogFiles|computeIndex)\s*\(|readdirSync\s*\([^)]*(?:fixes|runbooks|REPO_ROOT)/
+
+/**
+ * The indirect catalog-walk shape (#4492): a readdirSync whose argument
+ * is an identifier (walk(FIXES_DIR) passes the const, not the literal),
+ * so the literal-only CATALOG_ENUMERATE misses it. The cost is the walk,
+ * not the literal, so the argument must resolve to a catalog root:
+ *
+ *   - a const whose initializer names the fixes/ or runbooks/ catalog
+ *     (`const RUNBOOKS_DIR = join(__dirname, '..', '..', 'runbooks')`),
+ *     including a REPO_ROOT-derived whole-tree root - but NOT the
+ *     .github/workflows dir the gate deliberately ignores, whose consts
+ *     are also REPO_ROOT-derived (`join(REPO_ROOT, '.github',
+ *     'workflows')`), so the workflows path must be excluded by name;
+ *   - or a self-recursive walk helper (readdirSync over its own
+ *     parameter, the helper calling itself on each sub-path) whose root
+ *     call passes a catalog const - the fixes-sleep-ratchet
+ *     missionFiles() shape.
+ *
+ * A bare readdirSync(identifier) whose region merely MENTIONS a catalog
+ * root elsewhere must not fire: every doc-drift suite readdirSyncs
+ * WORKFLOWS_DIR while defining REPO_ROOT and a runbooks-derived path
+ * const beside it, and none of those walks the catalog.
+ */
+function indirectCatalogWalk (region) {
+  // Resolve an identifier to its single-line const initializer, or null.
+  const constInit = (name) => {
+    const m = region.match(new RegExp(`(?:const|let|var)\\s+${name}\\s*=\\s*([^\\n;]+)`))
+    return m ? m[1] : null
+  }
+  const idReaddir = /readdirSync\s*\(\s*([A-Za-z_$][\w$]*)\s*\)/g
+  let m
+  while ((m = idReaddir.exec(region))) {
+    const name = m[1]
+    // REPO_ROOT itself is the whole-tree walk CATALOG_ENUMERATE already
+    // catches inside the call parens; anything else resolves through
+    // its const initializer.
+    if (name === 'REPO_ROOT') continue
+    const init = constInit(name)
+    if (!init) continue
+    if (/['"](?:fixes|runbooks)['"]/.test(init)) return true
+    if (/REPO_ROOT/.test(init) && !/\.github|workflows/.test(init)) return true
+  }
+  // The self-recursive walk helper: `function walk(dir)` or
+  // `const walk = (dir) =>` whose body readdirSyncs its own parameter
+  // and calls itself on a sub-path, with a root call passing a const
+  // that resolves to a catalog dir. A readdirSync over any OTHER
+  // identifier (WORKFLOWS_DIR at a helper's top level) does not match
+  // the parameter, so the doc-drift suites stay unflagged.
+  const fnRe =
+    /(?:function\s+([A-Za-z_$][\w$]*)\s*\(\s*([A-Za-z_$][\w$]*)\s*\)|const\s+([A-Za-z_$][\w$]*)\s*=\s*\(\s*([A-Za-z_$][\w$]*)\s*\)\s*=>)/g
+  let f
+  while ((f = fnRe.exec(region))) {
+    const fnName = f[1] || f[3]
+    const param = f[2] || f[4]
+    const body = region.slice(f.index, f.index + 800)
+    if (!new RegExp(`readdirSync\\s*\\(\\s*${param}\\s*\\)`).test(body)) continue
+    if (!new RegExp(`\\b${fnName}\\s*\\(`).test(body)) continue
+    // The helper recurses; its root call's argument must resolve to a
+    // catalog dir for the walk to be catalog-shaped.
+    const calls = region.match(new RegExp(`\\b${fnName}\\s*\\(\\s*[A-Za-z_$][\\w$]*\\s*\\)`, 'g')) || []
+    for (const call of calls) {
+      const arg = call.match(/\(\s*([A-Za-z_$][\w$]*)\s*\)/)[1]
+      if (arg === param) continue
+      const init = constInit(arg)
+      if (init && /['"](?:fixes|runbooks)['"]/.test(init)) return true
+    }
+  }
+  return false
+}
 
 /** A module-graph re-evaluation inside the test's reach. */
 const REIMPORT = /vi\.resetModules\s*\(\s*\)/
@@ -141,6 +253,27 @@ export function classifyTestFile (src) {
   }
   if (CLI_DRIVER_IMPORT.test(src)) {
     heuristics.add('catalog-walk')
+  }
+  // The uncovered regions (issue #4492): a helper defined before the
+  // first it( token - the runScan() spawn shape and the missionFiles()
+  // recursive walk, both of which timed out at 5000ms in the same
+  // full-suite run while the detector read the files unshaped - sits in
+  // NO block, so the per-block walk above cannot see it. Run the same
+  // spawn/catalog heuristics over the preamble and any post-block tail;
+  // the indirect-walk arm (a readdirSync over an identifier inside a
+  // helper that also references a catalog-derived const) needs the
+  // region's whole text, since the const reference and the call rarely
+  // sit on the same line.
+  for (const region of uncoveredRegions(src)) {
+    if (SPAWN_CALL.test(region) && SCRIPT_TARGET.test(region)) {
+      heuristics.add('spawn-script')
+    }
+    if (CATALOG_ENUMERATE.test(region)) {
+      heuristics.add('catalog-walk')
+    }
+    if (indirectCatalogWalk(region)) {
+      heuristics.add('catalog-walk')
+    }
   }
   const protectedForm =
     SET_CONFIG.test(src) || OPTIONS_TIMEOUT.test(src) || TRAILING_TIMEOUT.test(src)
