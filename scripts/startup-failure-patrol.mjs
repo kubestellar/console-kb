@@ -30,14 +30,26 @@
  *     close the issue - ending an incident stays a human act.
  *   node scripts/startup-failure-patrol.mjs patrol-summary
  *     Emits the single-line structured outcome record
- *     `startup-failure-patrol-summary` (status, run_count,
- *     lookback_hours, action) via lib/logger.mjs's summary() helper,
- *     plus the $GITHUB_STEP_SUMMARY table when that variable is set.
+ *     `startup-failure-patrol-summary` (level, status, run_count,
+ *     stuck_status, stuck_run_count, stuck_action, unvalidated_status,
+ *     unvalidated_run_count, unvalidated_action, event_caller_status,
+ *     event_caller_run_count, event_caller_action, lookback_hours,
+ *     action) via lib/logger.mjs's summary() helper - level being
+ *     the derived error/info severity the logger computes from the
+ *     four windows' query_error states - plus the
+ *     $GITHUB_STEP_SUMMARY table when that variable is set.
  *     Meant for the workflow's final `if: always()` step so the
  *     record appears on every exit path: the patrol is the only
  *     detector for its class, so its own outcome record is the one
  *     place a silently skipped or failing patrol would otherwise
- *     leave nothing grep-able behind.
+ *     leave nothing grep-able behind. One patrol-summary record
+ *     measures four detector windows - the burst window (the
+ *     list step's PATROL_STATUS/RUN_COUNT pair), the stuck-queued
+ *     window (the stuck legs, issue #4188/#4197), the
+ *     merged-without-validation window (the unvalidated legs, the
+ *     docs #7929 port) and the event-caller window (the
+ *     event-caller legs, issue #4311) - each carrying its status,
+ *     run count and arm action beside the run-wide action leg.
  *   node scripts/startup-failure-patrol.mjs stuck-queued-count
  *     The stuck-run observer (the run-that-never-starts class, the
  *     port of kubestellar-mcp's stuck-queued-count #1552; console
@@ -248,6 +260,46 @@
  *                     UNVALIDATED_ACTION binding - is specced for a
  *                     workflows-capable lane; until it lands every
  *                     record carries the honest "unknown".
+ *   EVENT_CALLER_STATUS - patrol-summary only: the event-caller
+ *                     window's verdict from the patrol's "Check for
+ *                     event-caller startup failures" step (issue
+ *                     #4311): "clean" / "detected" / "query_error".
+ *                     Optional - an unbound or empty value reads as
+ *                     the literal "unknown", never "clean", so an
+ *                     absent measurement cannot read as a measured
+ *                     clean window. A bound value outside the
+ *                     vocabulary exits 1 before any emission; the
+ *                     unknown status pairs only with the unknown
+ *                     count (a half-bound leg set is a broken
+ *                     binding, the same contract STUCK_STATUS
+ *                     carries).
+ *   EVENT_CALLER_RUN_COUNT - patrol-summary only: the event-caller
+ *                     window's run_count output, cross-checked
+ *                     against EVENT_CALLER_STATUS (clean pairs with
+ *                     0, detected with a digit-only positive
+ *                     integer, query_error with the literal
+ *                     "unknown"); a disagreeing pair exits 1,
+ *                     including an unknown status riding a numeric
+ *                     count - a pair the event-caller step itself
+ *                     can never produce, since a successful query
+ *                     prints clean|detected and a dead query exits
+ *                     before any output (the same contract
+ *                     STUCK_RUN_COUNT carries). Defaults to
+ *                     "unknown"
+ *   EVENT_CALLER_ACTION - patrol-summary only: what the
+ *                     event-caller arm's alarm branch did about the
+ *                     window the event-caller legs measured ("none"
+ *                     a MEASURED clean window, "issue"/"comment"
+ *                     the alarm branch's filing, "cancel_clean"
+ *                     reserved - the class has no sweep, but the
+ *                     word stays in the vocabulary so the shared
+ *                     arm-leg shape is identical, "unknown" no
+ *                     event-caller action bound - never "none" - in
+ *                     this run's wiring; issue #4311, the #4197
+ *                     STUCK_ACTION shape applied to the fourth
+ *                     window). A set value outside the vocabulary
+ *                     exits 1 before any emission, the same
+ *                     fail-fast contract STUCK_ACTION carries.
  *   UNVALIDATED_WINDOW_HOURS - merged-fork-unvalidated-count only:
  *                     the lookback window over the PR-run history
  *                     (default 26, one daily patrol slot plus
