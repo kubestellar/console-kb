@@ -224,7 +224,9 @@ describe('CATEGORY_TO_DIR', () => {
     expect(CATEGORY_TO_DIR.networking).toBe('networking')
     expect(CATEGORY_TO_DIR.security).toBe('security')
     expect(CATEGORY_TO_DIR.storage).toBe('troubleshooting')
-    expect(CATEGORY_TO_DIR.runtime).toBe('runtime')
+    // runtime remapped to workloads (#4504): no fixes/runtime/ directory
+    // exists or is documented; containerd/cri-o are workload-runtimes.
+    expect(CATEGORY_TO_DIR.runtime).toBe('workloads')
     expect(CATEGORY_TO_DIR['app-definition']).toBe('workloads')
   })
 

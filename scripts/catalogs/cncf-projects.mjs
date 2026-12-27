@@ -243,7 +243,7 @@ export const CATEGORY_TO_DIR = {
   'networking': 'networking',
   'security': 'security',
   'storage': 'troubleshooting',
-  'runtime': 'runtime',
+  'runtime': 'workloads',
   'app-definition': 'workloads',
   // OTHER_PROJECTS categories (kubestellar/console-kb#3277) — mapped onto
   // the same small set of fixes/ subdirectories used above rather than
