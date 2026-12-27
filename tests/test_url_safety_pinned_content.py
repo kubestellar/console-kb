@@ -439,3 +439,110 @@ class TestCheckPinnedContentEdgePaths:
             raise OSError("dns down")
         monkeypatch.setattr("socket.getaddrinfo", _raise)
         assert _lib._network_available() is False
+
+
+class TestTransientRetry:
+    """_open_with_retry rides out transient 5xx/429/408 answers (issue #1534).
+
+    The 2026-12-27 nightly saw raw.githubusercontent.com answer 503 to every
+    URL in one ~40s window while the same URLs answered 200 from every
+    other network. A retry with backoff on exactly the retryable codes
+    keeps the nightly gate from filing findings for URLs that are fine.
+    """
+
+    def test_retryable_code_is_retried_then_succeeds(self):
+        import urllib.error
+        from unittest import mock as _mock
+        resp = _mock.MagicMock()
+        resp.status = 200
+        calls = []
+
+        def flaky_open(req, timeout=None):
+            calls.append(timeout)
+            if len(calls) < 3:
+                raise urllib.error.HTTPError(
+                    "https://releases.example.com/x.json", 503,
+                    "Service Unavailable", {}, None)
+            return resp
+
+        with _resolved_public(None), \
+                _mock.patch.object(_lib._no_redirect_opener, "open",
+                                   side_effect=flaky_open), \
+                _mock.patch.object(_lib.time, "sleep") as sleep:
+            out = _lib._open_with_retry(
+                _mock.MagicMock(), timeout=15)
+        assert out is resp
+        assert len(calls) == 3
+        assert sleep.call_count == 2
+
+    def test_persistent_retryable_code_still_raises(self):
+        import urllib.error
+        from unittest import mock as _mock
+        boom = urllib.error.HTTPError(
+            "https://releases.example.com/x.json", 503,
+            "Service Unavailable", {}, None)
+        with _resolved_public(None), \
+                _mock.patch.object(_lib._no_redirect_opener, "open",
+                                   side_effect=boom), \
+                _mock.patch.object(_lib.time, "sleep"):
+            try:
+                _lib._open_with_retry(_mock.MagicMock(), timeout=15)
+                raise AssertionError("expected HTTPError 503")
+            except urllib.error.HTTPError as e:
+                assert e.code == 503
+
+    def test_hard_4xx_is_not_retried(self):
+        import urllib.error
+        from unittest import mock as _mock
+        gone = urllib.error.HTTPError(
+            "https://releases.example.com/x.json", 404,
+            "Not Found", {}, None)
+        calls = []
+
+        def open_404(req, timeout=None):
+            calls.append(1)
+            raise gone
+
+        with _resolved_public(None), \
+                _mock.patch.object(_lib._no_redirect_opener, "open",
+                                   side_effect=open_404), \
+                _mock.patch.object(_lib.time, "sleep") as sleep:
+            try:
+                _lib._open_with_retry(_mock.MagicMock(), timeout=15)
+                raise AssertionError("expected HTTPError 404")
+            except urllib.error.HTTPError as e:
+                assert e.code == 404
+        assert len(calls) == 1
+        sleep.assert_not_called()
+
+    def test_fetch_pinned_bytes_recovers_after_transient_503(self):
+        import urllib.error
+        from unittest import mock as _mock
+        resp = _mock.MagicMock()
+        resp.status = 200
+        resp.read = _mock.MagicMock(return_value=b'{"ok": true}')
+        resp.__enter__ = _mock.MagicMock(return_value=resp)
+        resp.__exit__ = _mock.MagicMock(return_value=False)
+        calls = []
+
+        def flaky_open(req, timeout=None):
+            calls.append(1)
+            if len(calls) < 2:
+                raise urllib.error.HTTPError(
+                    "https://releases.example.com/x.json", 503,
+                    "Service Unavailable", {}, None)
+            return resp
+
+        with _resolved_public(None), \
+                _mock.patch.object(_lib._no_redirect_opener, "open",
+                                   side_effect=flaky_open), \
+                _mock.patch.object(_lib.time, "sleep"):
+            data, reason = _lib._fetch_pinned_bytes(
+                "https://releases.example.com/x.json")
+        assert data == b'{"ok": true}' and reason is None
+
+    def test_retryable_status_set_excludes_hard_verdicts(self):
+        # 403/404/422 and every SSRF/DNS failure must stay one-shot hard
+        # verdicts: retrying cannot fix them and must never mask a real
+        # finding (the same boundary the pre-existing tests pin).
+        assert _lib.RETRYABLE_STATUS_CODES == frozenset({408, 429, 500, 502, 503, 504})

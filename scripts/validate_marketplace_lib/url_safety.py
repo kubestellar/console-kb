@@ -18,6 +18,51 @@ from .checks_schema import get_registry_entries
 from .ts_parsing import load_json
 
 
+# HTTP status codes a single transient origin/CDN hiccup can answer with
+# even when the pinned bytes exist and the URL is correct (issue #1534:
+# the 2026-12-27 nightly saw raw.githubusercontent.com answer 503 to 29
+# HEADs + 57 GETs in one ~40s window, while the same URLs answered 200
+# from every other network before and after). A retry with backoff on
+# exactly these codes keeps the nightly gate from filing "broken
+# downloadUrl" errors — and the cross-checks from filing their
+# "could not fetch" visible-skip warnings — for URLs that are fine.
+# 408/429 are request-side; 500/502/503/504 are origin/CDN-side. Anything
+# else (403/404/422, DNS failures, SSRF rejections) stays a hard verdict:
+# retrying cannot fix it, and the retry must never mask a real finding.
+RETRYABLE_STATUS_CODES = frozenset({408, 429, 500, 502, 503, 504})
+
+# Retry budget: 2 retries (3 attempts total) with a short linear backoff.
+# Enough to ride out a sub-second blip without turning the nightly scan's
+# ~80-URL walk into a minutes-long stall when the origin is genuinely down
+# (the codes above then still produce the pre-existing verdict).
+RETRY_ATTEMPTS = 2
+RETRY_BACKOFF_SECONDS = 1.0
+
+
+def _open_with_retry(req, timeout):
+    """Open ``req`` through the SSRF-hardened opener, retrying transient codes.
+
+    A 408/429/5xx answer is retried up to :data:`RETRY_ATTEMPTS` times
+    (linear backoff) before its :class:`urllib.error.HTTPError` propagates;
+    every other outcome propagates immediately, so SSRF rejections, dead
+    DNS and hard 4xx verdicts are unaffected. Returns the response on
+    success exactly as ``_no_redirect_opener.open`` does.
+    """
+    last_error = urllib.error.HTTPError(
+        "unreachable", 503, "retry loop exhausted without an HTTP attempt",
+        {}, None)
+    for attempt in range(1 + RETRY_ATTEMPTS):
+        if attempt:
+            time.sleep(RETRY_BACKOFF_SECONDS * attempt)
+        try:
+            return _no_redirect_opener.open(req, timeout=timeout)
+        except urllib.error.HTTPError as e:
+            if e.code not in RETRYABLE_STATUS_CODES:
+                raise
+            last_error = e
+    raise last_error
+
+
 def _is_safe_download_url(url):
     """Return (ok, reason) — reject non-HTTPS and private/loopback targets (SSRF guard).
 
@@ -262,7 +307,7 @@ def _fetch_pinned_bytes(url):
 
     try:
         req = urllib.request.Request(url, method="GET")
-        resp = _no_redirect_opener.open(req, timeout=15)
+        resp = _open_with_retry(req, timeout=15)
         with resp:
             if resp.status != 200:
                 return None, f"HTTP {resp.status}"
@@ -591,7 +636,7 @@ def check_download_urls(base, results):
 
         try:
             req = urllib.request.Request(url, method="HEAD")
-            resp = _no_redirect_opener.open(req, timeout=10)
+            resp = _open_with_retry(req, timeout=10)
             if resp.status == 200:
                 results.ok("download-url", f"'{item_id}' URL OK (200)")
             else:
