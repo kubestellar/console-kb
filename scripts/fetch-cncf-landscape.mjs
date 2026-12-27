@@ -168,7 +168,12 @@ export function renderCncfProjectsModule(unique, generatedAt) {
   out.push("  'networking': 'networking',")
   out.push("  'security': 'security',")
   out.push("  'storage': 'troubleshooting',")
-  out.push("  'runtime': 'runtime',")
+  // runtime maps to workloads: no fixes/runtime/ directory exists (and none
+  // is documented in README/CONTRIBUTING's category tables), while its
+  // projects (containerd, cri-o, wasmcloud) are workload-runtime for the
+  // same audience app-definition lands in. A self-named target would write
+  // missions into an undocumented directory (#4504).
+  out.push("  'runtime': 'workloads',")
   out.push("  'app-definition': 'workloads',")
   out.push('}')
   out.push('')
