@@ -28,6 +28,12 @@
  *     (the doc-cited-paths gate's git ls-files, sub-100ms)
  *   - beforeAll/afterAll hook timeouts (they do not protect it()s)
  *
+ * Hook shapes (issue #4498) are classified separately: a slow-shaped
+ * beforeAll/beforeEach runs under vitest's 10s default hookTimeout,
+ * which no describe-level { timeout } raises, so hookProtected demands
+ * the hook's own form (per-hook trailing number or config hookTimeout)
+ * rather than accepting the file's it()-level protection.
+ *
  * The heuristic can over-ask (an honestly sub-second flagged file adds
  * one options object or one ledger line); the failure mode it prevents
  * is a nondeterministic red required check. The exemption ledger is
@@ -202,6 +208,156 @@ const REIMPORT = /vi\.resetModules\s*\(\s*\)/
 const CLI_DRIVER_IMPORT =
   /import\s*\(\s*['"]\.\.\/(?:mission-safety-catalog-scan|build-index|validate-schema|scan-pr)\.mjs['"]\s*\)/
 
+/**
+ * The hook shape (issue #4498). A beforeAll/beforeEach hook whose body
+ * performs a slow shape runs under vitest's DEFAULT hookTimeout (10s),
+ * a ceiling the describe-level `{ timeout }` option does NOT raise:
+ * verified empirically on vitest 5.1.2, a describe carrying
+ * `{ timeout: 50 }` whose beforeAll sleeps 250ms passes under the
+ * default, while `beforeAll(fn, 50)` throws HookTimeoutError at 50ms.
+ * The per-block and file-level walks above already mark such a FILE
+ * slow-shaped, but the file then reads `protected` through ANY
+ * recognized timeout form anywhere in it - including a sibling
+ * describe's `{ timeout: 30_000 }`, which protects nothing about the
+ * hook. runbook-catalog-invariants' race-discriminator beforeAll held
+ * the whole computeIndex() walk (7.2-7.6s quiet, 14.9s loaded - the
+ * #4340 measurement of this same hook) behind its sibling describe's
+ * 30s option and timed out at the 10s hookTimeout in a full-suite run
+ * while the gate read the file protected. Only the per-hook trailing
+ * number (beforeAll(fn, 30000), the form mission-executor-execute-
+ * mission.test.mjs already carries) or a config-level hookTimeout
+ * covers a hook.
+ *
+ * Deliberately NOT slow-hook shaped:
+ *   - a bare `vi.resetModules()` in a hook (lib-platform-llm-config,
+ *     score-and-merge-mission-prs-main-inprocess): it clears the
+ *     module registry synchronously; the expensive re-import lands in
+ *     the it() body's `await import(...)`, which the per-block walk
+ *     already flags;
+ *   - awaited fixture I/O (mkdir/writeFile/rm in the build-index
+ *     suites): sub-100ms tmpdir writes, the exact fixture class the
+ *     issue's own audit names as staying outside this gate;
+ *   - an awaited import of a NON-driver module (the mocked-module
+ *     pattern): the module graph is already warm from the static
+ *     import at file top, so the await is a registry lookup.
+ *
+ * Index of the character closing the bracket that opens at openIdx
+ * (parens by default), or the last index scanned when the cap or the
+ * end of source is hit first - a fixture string with unbalanced
+ * brackets (build-index's `'not: valid: json: {{{}}}'`) must not let
+ * the walk swallow the code that follows it. Shared by the hook and
+ * helper body walks below.
+ */
+function balancedClose (src, openIdx, cap = 4000, open = '(', close = ')') {
+  let depth = 0
+  let i = openIdx
+  for (; i < src.length && i < openIdx + cap; i++) {
+    if (src[i] === open) depth++
+    else if (src[i] === close) {
+      depth--
+      if (depth === 0) return i
+    }
+  }
+  return i - 1
+}
+
+/**
+ * Slices each beforeAll/beforeEach call's body out of the source with
+ * a balanced-paren scan capped at 4000 chars (a fixture string with
+ * unbalanced parens - build-index's `'not: valid: json: {{{}}}'` -
+ * would otherwise swallow the it() bodies that FOLLOW the hook and
+ * flag their shapes as the hook's).
+ *
+ * @param {string} src - the full test-file source
+ * @returns {string[]} the sliced hook-call texts
+ */
+export function hookBodies (src) {
+  const bodies = []
+  const re = /\b(?:beforeAll|beforeEach)\s*\(/g
+  let m
+  while ((m = re.exec(src))) {
+    const end = balancedClose(src, m.index + m[0].length - 1)
+    bodies.push(src.slice(m.index, end + 1))
+  }
+  return bodies
+}
+
+/**
+ * True when a beforeAll/beforeEach hook performs a slow shape itself
+ * or awaits a module-scope helper that does. Direct shapes: a catalog
+ * enumeration, a script spawn, or an awaited import of one of the
+ * CLI_DRIVER_IMPORT drivers inside the hook body. Helper shapes: the
+ * hook awaits an async helper whose body pairs vi.resetModules() with
+ * a dynamic import, enumerates the catalog, spawns a script, or
+ * awaits a driver import - runbook-catalog-invariants' classifyOrphans
+ * shape, where the hook reads as two cheap awaits while the helper it
+ * calls holds the resetModules + computeIndex() walk. A helper body is
+ * sliced with the paren/brace walk in helperBodies() below, never a
+ * fixed window: a window would swallow the it() bodies after the
+ * helper and flag their shapes as the helper's.
+ */
+function slowShapedHook (src) {
+  const helpers = helperBodies(src)
+  const awaited = (body) =>
+    [...body.matchAll(/\bawait\s+([A-Za-z_$][\w$]*)\s*\(/g)].map((m) => m[1])
+  for (const body of hookBodies(src)) {
+    if (CATALOG_ENUMERATE.test(body)) return true
+    if (SPAWN_CALL.test(body) && SCRIPT_TARGET.test(body)) return true
+    if (CLI_DRIVER_IMPORT.test(body)) return true
+    for (const name of awaited(body)) {
+      const helper = helpers.get(name)
+      if (!helper) continue
+      if (REIMPORT.test(helper) && DYNAMIC_IMPORT.test(helper)) return true
+      if (CATALOG_ENUMERATE.test(helper)) return true
+      if (SPAWN_CALL.test(helper) && SCRIPT_TARGET.test(helper)) return true
+      if (CLI_DRIVER_IMPORT.test(helper)) return true
+    }
+  }
+  return false
+}
+
+/**
+ * The module-scope async helper definitions of a test file, sliced to
+ * their full bodies: `async function name(...) {...}` (parens balanced
+ * to the declaration's close, then braces balanced to the body's
+ * close) and `const name = async (...) => {...}`. The brace walk is
+ * capped at 20KB so a pathological fixture string cannot run away; a
+ * helper larger than that is slow-shaped for every other reason.
+ *
+ * @param {string} src - the full test-file source
+ * @returns {Map<string, string>} helper name to helper body text
+ */
+function helperBodies (src) {
+  const helpers = new Map()
+  const declRe =
+    /(?:async\s+function\s+([A-Za-z_$][\w$]*)|const\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?\()/g
+  let m
+  while ((m = declRe.exec(src))) {
+    const name = m[1] || m[2]
+    if (helpers.has(name)) continue
+    const declEnd = balancedClose(src, m.index + m[0].length - 1)
+    const bodyStart = src.indexOf('{', declEnd)
+    if (bodyStart === -1) continue
+    const bodyEnd = balancedClose(src, bodyStart, 20000, '{', '}')
+    helpers.set(name, src.slice(m.index, bodyEnd + 1))
+  }
+  return helpers
+}
+
+/** Any dynamic import() call, for pairing with REIMPORT in helpers. */
+const DYNAMIC_IMPORT = /import\s*\(\s*['"]/
+
+/**
+ * The hook's own protection forms (issue #4498): the per-hook trailing
+ * number (beforeAll(fn, 30000)) or a config-level hookTimeout - the
+ * only forms that raise a hook's 10s default ceiling. A describe-level
+ * `{ timeout }` option does not apply to hooks (see hookBodies), so it
+ * never counts here.
+ */
+const HOOK_TRAILING_TIMEOUT =
+  /(?:beforeAll|beforeEach)\s*\([\s\S]{0,4000}?\}\s*,\s*\d[\d_]{3,5}\s*\)/
+const CONFIG_HOOK_TIMEOUT = /hookTimeout/
+
 /** The protection forms the landed convention uses (plus the legacy one). */
 const SET_CONFIG = /vi\.setConfig\s*\([^)]*testTimeout/
 const OPTIONS_TIMEOUT = /\{\s*timeout\s*:\s*\d/
@@ -211,10 +367,15 @@ const TRAILING_TIMEOUT = /\},?\s*\d{4,6}\s*\)/
  * Classifies one test-file source.
  *
  * @param {string} src - the full test-file source
- * @returns {{riskyTests: number, heuristics: string[], protected: boolean}}
+ * @returns {{riskyTests: number, heuristics: string[], protected: boolean,
+ *   hookProtected: boolean}}
  *   riskyTests counts the it()/test() blocks carrying a slow shape;
  *   heuristics names the shapes seen; protected is true when the file
- *   declares any recognized timeout form.
+ *   declares any recognized timeout form; hookProtected (issue #4498)
+ *   is true when a slow-shaped beforeAll/beforeEach hook carries its
+ *   own protection (per-hook trailing timeout or config hookTimeout)
+ *   - a form the file-wide `protected` cannot substitute for, because
+ *   a describe-level `{ timeout }` never applies to hooks.
  */
 export function classifyTestFile (src) {
   const blocks = testBlocks(src)
@@ -277,5 +438,22 @@ export function classifyTestFile (src) {
   }
   const protectedForm =
     SET_CONFIG.test(src) || OPTIONS_TIMEOUT.test(src) || TRAILING_TIMEOUT.test(src)
-  return { riskyTests, heuristics: [...heuristics].sort(), protected: protectedForm }
+  // The hook shape (issue #4498): a slow-shaped beforeAll/beforeEach
+  // needs its OWN protection, because no it()-level or describe-level
+  // form raises the 10s hookTimeout it runs under. hookProtected is
+  // true when no hook carries a slow shape, or when the file declares
+  // a per-hook trailing timeout or a config-level hookTimeout.
+  const hookShaped = slowShapedHook(src)
+  const hookProtected = !hookShaped ||
+    HOOK_TRAILING_TIMEOUT.test(src) ||
+    CONFIG_HOOK_TIMEOUT.test(src)
+  if (hookShaped) {
+    heuristics.add('slow-hook')
+  }
+  return {
+    riskyTests,
+    heuristics: [...heuristics].sort(),
+    protected: protectedForm,
+    hookProtected,
+  }
 }

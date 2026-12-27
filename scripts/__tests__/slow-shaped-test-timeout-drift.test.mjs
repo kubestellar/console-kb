@@ -62,7 +62,7 @@ function collectBreaches () {
   const breaches = []
   for (const file of listTestFiles()) {
     const src = readFileSync(join(TESTS_DIR, file), 'utf8')
-    const { riskyTests, heuristics, protected: isProtected } = classifyTestFile(src)
+    const { riskyTests, heuristics, protected: isProtected, hookProtected } = classifyTestFile(src)
     // A shape counts whether it sits inside an it() body (riskyTests)
     // or at file level (issue #4340's widened heuristics): the gate
     // asks for a timeout or a ledger entry either way. The first
@@ -74,6 +74,20 @@ function collectBreaches () {
     // was filed to stop. The pinned headline test below fails on
     // that reading.
     if ((riskyTests === 0 && heuristics.length === 0) || isProtected) continue
+    // A slow-shaped beforeAll/beforeEach hook needs its OWN protection
+    // (issue #4498): vitest's describe-level { timeout } never applies
+    // to hooks, so a file can be protected for its it() bodies while
+    // its hook still runs under the 10s default hook ceiling. Only the
+    // per-hook trailing timeout or a config-level hookTimeout counts.
+    // This check rides BEFORE the exemption lookup on purpose: the
+    // ledger exempts a file's it() shapes, and a hook that can red a
+    // run at the 10s ceiling is not a "reviewed as sub-second" shape.
+    if (!hookProtected) {
+      breaches.push(
+        `${file} (slow-shaped beforeAll/beforeEach hook with no per-hook trailing timeout or config hookTimeout entry: ${heuristics.join(', ')})`,
+      )
+      continue
+    }
     if (exempted.has(file)) continue
     breaches.push(`${file} (${riskyTests} slow-shaped test(s): ${heuristics.join(', ')})`)
   }
@@ -137,6 +151,44 @@ describe('slow-shaped test timeout gate (#4328, accepted Option A)', () => {
       const { riskyTests, heuristics, protected: isProtected } = classifyTestFile(mutated)
       if ((riskyTests === 0 && heuristics.length === 0) || isProtected) continue
       if (exempted.has(f)) continue
+      breaches.push(f)
+    }
+    expect(breaches).toEqual([file])
+  })
+
+  it('the gate reddens when a slow-shaped hook hides behind a sibling describe timeout (issue #4498 headline, red-first)', () => {
+    // runbook-catalog-invariants' race-discriminator beforeAll awaits
+    // classifyOrphans(), whose body pairs vi.resetModules() with the
+    // build-index.mjs import and the whole computeIndex() walk (7.2s
+    // quiet, 14.9s loaded). The file's `fixes/index.json integrity`
+    // describe carries { timeout: 30_000 }, which made the file read
+    // protected - but vitest's describe-level option never applies to
+    // hooks, so the hook ran under the 10s default ceiling and
+    // timed out in a full-suite run. This pin is that exact shape:
+    // strip ONLY the hook's own trailing 30_000 (leaving the sibling
+    // describe's option intact) and the breach walk must flag the
+    // file for the hook, not for its it() shapes.
+    const file = 'runbook-catalog-invariants.test.mjs'
+    const raw = readFileSync(join(TESTS_DIR, file), 'utf8')
+    const stripped = raw.replace(/\},\s*30_000\s*\)/, '})')
+    // sanity: the mutation leaves the file protected (the sibling
+    // describe's { timeout } survives) while the hook loses its own
+    // form - the exact blind spot.
+    const strippedClass = classifyTestFile(stripped)
+    expect(strippedClass.protected).toBe(true)
+    expect(strippedClass.hookProtected).toBe(false)
+    expect(strippedClass.heuristics).toContain('slow-hook')
+    // the real file (with the trailing 30_000) reads hook-protected.
+    const realClass = classifyTestFile(raw)
+    expect(realClass.hookProtected).toBe(true)
+    // the gate walk over a tree where only this file is mutated must
+    // produce exactly one breach, naming it for the hook shape.
+    const breaches = []
+    for (const f of listTestFiles()) {
+      const src = readFileSync(join(TESTS_DIR, f), 'utf8')
+      const mutated = f === file ? stripped : src
+      const { hookProtected: hp } = classifyTestFile(mutated)
+      if (hp) continue
       breaches.push(f)
     }
     expect(breaches).toEqual([file])
