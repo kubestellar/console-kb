@@ -740,31 +740,30 @@ Notes for the applier:
 
 ### Spec 7: `scripts-tests.yml` pre-filled label-gate job (from #4055, via #4081)
 
-Not yet landed. The tested script half is on `master` (PR #4056):
+**Landed 2026-12-27** (the `issue-labels` job in
+`.github/workflows/scripts-tests.yml`, beside `exec-sites-ledger`
+exactly as the YAML block below carries it): the job runs
+`node check-issue-labels.mjs --strict` on every pull request and
+push, so the pre-filled label gate is now enforced by its own
+dedicated CI job rather than only the real-tree arm under `npm
+test`.
+
+The tested script half is on `master` (PR #4056):
 `scripts/check-issue-labels.mjs` (PR #4056, issue #4055), the offline
 pre-filled-label gate ported from kubestellar/console#25368, with its
 allowlist (`.github/issue-labels-allowlist.txt`) and behavior suite
 (`scripts/__tests__/check-issue-labels.test.mjs`, including the real-tree
 arm that fails when any label site in the repository is unregistered).
-No executed line of any workflow invokes the gate yet; the interim
-enforcement is the real-tree arm running under `npm test` in the
-`scripts-tests.yml` test job, the same interim the exec-sites ledger
-used before its dedicated `exec-sites-ledger` job landed in that file.
-This spec is the durable in-repo home for the job YAML: it was first
-carried inside issue #4055, which was closed by its script-half PR
-#4056 (the #4065 closing-keyword drift class - the gate was the fourth
-split, landing one day before the convention that would have kept the
-tracker open), and a closed issue is not a durable home for a spec.
-This section is the recovery the convention demands, the same one
-#4067 performed for specs 1 and 5 and the tier-body filing step's
-spec 6. Tracked as #4081.
+This section was the durable in-repo home for the job YAML while no
+workflows-capable lane could land it: the spec was first carried
+inside issue #4055, which was closed by its script-half PR #4056
+(the #4065 closing-keyword drift class), and a closed issue is not
+a durable home for a spec - the recovery #4067 performed for specs
+1 and 5 and the tier-body filing step's spec 6. Tracked as #4081,
+its remaining workflow half closed by the landing this banner
+records.
 
-Add one job to `.github/workflows/scripts-tests.yml`, beside the
-`exec-sites-ledger` job (the same file, the same trigger, the same
-zero-permission shape). The gate is fully offline - a filesystem scan
-plus a local `git remote get-url origin` read; no `GH_TOKEN`, no
-network, no `npm ci` dependency (plain Node fs/exec) - so the job
-needs nothing beyond the runtime pin:
+The applied job, the record of what runs:
 
 ```yaml
   issue-labels:
@@ -789,26 +788,16 @@ Operational notes:
   `exec-sites-ledger` job does; the gate itself has no dependencies,
   so a future simplification that drops the step is safe as long as
   the invocation line stays byte-identical.
-- The pin above tracks the ref the target file's own jobs run
-  (issue #4487): dependabot's sweeps read `.github/workflows/*.yml`
-  only, so when PR #4222 bumped every job in `scripts-tests.yml`
-  from v7.1.0 to v7.2.0 this block silently kept the old ref, and a
-  verbatim application would have landed a stale pin. While the job
-  is unwired, `scripts/__tests__/spec7-pin-drift.test.mjs` holds this
-  block's `setup-node` ref equal to the one the file's jobs run, so
-  the spec cannot age past the file it will land in; once the job
-  lands, the applied workflow is dependabot's to sweep and the
-  suite's equality arm flips off with the spec-home suite's own
-  landed arms.
+- The applied workflow file is dependabot's to sweep (issue #4487's
+  pin-staleness finding held the spec block equal to the file while
+  the job was unwired, so a verbatim application could never land a
+  stale pin; with the job landed,
+  `scripts/__tests__/spec7-pin-drift.test.mjs`'s equality arm is off
+  and the YAML block above is the record, swept with the file it
+  sits in).
 - `--strict` is load-bearing: it is the mode the exec-sites ledger's
   own job uses, and the one the behavior suite's failure classes
   assume (class L is hard only under `--strict`).
-- When this lands, the spec-home drift suite added with this spec
-  flips in the same change: its wiring assertion detects the
-  `check-issue-labels.mjs` invocation in any workflow file and
-  requires the not-yet-wired wording here to be replaced by the
-  landed-note shape specs 1, 5, and 6 carry
-  (`scripts/__tests__/issue-labels-spec-home-drift.test.mjs`).
 
 ### Spec 8: `startup-failure-patrol.yml` clean-window and patrol-summary steps (the patrol's two silent modes)
 
