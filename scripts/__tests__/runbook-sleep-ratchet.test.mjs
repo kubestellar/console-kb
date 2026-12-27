@@ -88,7 +88,7 @@ function runbookFiles() {
     .sort()
 }
 
-describe('runbooks/ sleep ratchet (#4298)', () => {
+describe('runbooks/ sleep ratchet (#4298)', { timeout: 30_000 }, () => {
   it('no runbook gains a sleep site beyond the grandfathered baseline', () => {
     const offenders = []
     for (const file of runbookFiles()) {

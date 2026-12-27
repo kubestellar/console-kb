@@ -245,6 +245,28 @@ describe('slow-shaped test timeout gate (#4328, accepted Option A)', () => {
     expect(
       classifyTestFile(`it('passes at the committed baseline', async () => { const { main } = await import('../mission-safety-catalog-scan.mjs'); main() })`)
     ).toMatchObject({ heuristics: expect.arrayContaining(['catalog-walk']) })
+    // spawn-script BEFORE the first it() (#4492 blind shape 1): the
+    // runScan() helper sits in the preamble, so it lands in no block -
+    // exactly mission-safety-catalog-scan-cli.test.mjs' shape, which
+    // timed out at 5000ms while the detector read the file unshaped.
+    expect(
+      classifyTestFile(`function runScan(cwd, args = []) { return spawnSync(process.execPath, [SCRIPT, ...args], { encoding: 'utf8' }) }\ndescribe('CLI', () => { it('exits 1', () => { withTempRepo(dir => { const r = runScan(dir) }) }) })`)
+    ).toMatchObject({ heuristics: expect.arrayContaining(['spawn-script']) })
+    // catalog-walk via a readdirSync(identifier) resolved through its
+    // const initializer (#4492): the runbooks-dir enumeration sits in a
+    // preamble helper, so neither the per-block walk (no it() carries
+    // it) nor the literal-only CATALOG_ENUMERATE (no literal inside the
+    // call parens) can see it.
+    expect(
+      classifyTestFile(`const RUNBOOKS_DIR = join(__dirname, '..', '..', 'runbooks')\nfunction shippedRunbooks () { return readdirSync(RUNBOOKS_DIR).filter(f => f.endsWith('.json')) }\ndescribe('ratchet', () => { it('walks', () => { for (const f of shippedRunbooks()) {} }) })`)
+    ).toMatchObject({ heuristics: expect.arrayContaining(['catalog-walk']) })
+    // catalog-walk via a self-recursive walk helper rooted at a catalog
+    // const (#4492 blind shape 2): readdirSync(dir) over the recursion
+    // parameter - the fixes-sleep-ratchet missionFiles() shape that
+    // timed out at 5000ms while the detector read the file unshaped.
+    expect(
+      classifyTestFile(`const FIXES_DIR = join(__dirname, '..', '..', 'fixes')\nfunction missionFiles () { const files = []; const walk = (dir) => { for (const entry of readdirSync(dir).sort()) { const path = join(dir, entry); if (statSync(path).isDirectory()) { walk(path) } else { files.push(path) } } }; walk(FIXES_DIR); return files }\ndescribe('ratchet', () => { it('walks', () => { for (const f of missionFiles()) {} }) })`)
+    ).toMatchObject({ heuristics: expect.arrayContaining(['catalog-walk']) })
     // NOT slow shapes: a doc-drift readFileSync pin, a workflows-dir
     // readdir, a git ls-files helper spawn (constant argv, no script).
     expect(
@@ -256,6 +278,13 @@ describe('slow-shaped test timeout gate (#4328, accepted Option A)', () => {
     expect(
       classifyTestFile(`it('lists tracked files', () => { const out = execFileSync('git', ['ls-files'], { cwd: REPO_ROOT }) })`)
     ).toMatchObject({ riskyTests: 0, protected: false })
+    // NOT a catalog walk (#4492's false-positive guard): a doc-drift
+    // suite readdirSyncs WORKFLOWS_DIR (the dir this gate deliberately
+    // ignores) while defining REPO_ROOT and a runbooks path const in
+    // the same preamble - the mention alone must not fire.
+    expect(
+      classifyTestFile(`const REPO_ROOT = join(__dirname, '..', '..')\nconst WORKFLOWS_DIR = join(REPO_ROOT, '.github', 'workflows')\nconst RUNBOOK_DIR = join(REPO_ROOT, 'runbooks', 'incident-response-scheduled-workflow-failure')\nfunction workflowFiles () { return readdirSync(WORKFLOWS_DIR).filter(f => f.endsWith('.yml')) }\ndescribe('drift', () => { it('walks', () => { for (const f of workflowFiles()) {} }) })`)
+    ).toMatchObject({ riskyTests: 0, heuristics: [], protected: false })
   })
 
   it('records the #4316 trade-off: a per-test timeout in a file leaves its unprotected twin outside this gate', () => {

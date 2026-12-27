@@ -59,7 +59,7 @@ function listCatalogMembers() {
     .sort()
 }
 
-describe('README "Operational Runbooks" table vs runbooks/ catalog (drift guard)', () => {
+describe('README "Operational Runbooks" table vs runbooks/ catalog (drift guard)', { timeout: 30_000 }, () => {
   it('README has an "## Operational Runbooks" section to guard', () => {
     expect(readRunbookSection()).not.toBeNull()
   })

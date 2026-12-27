@@ -48,7 +48,7 @@ function loadRunbooks() {
 
 const RUNBOOKS = loadRunbooks()
 
-describe('runbooks/ further catalog invariants', () => {
+describe('runbooks/ further catalog invariants', { timeout: 30_000 }, () => {
   it('mission.title is unique across the runbook catalog', () => {
     expect(RUNBOOKS.length).toBeGreaterThan(0)
     const seen = new Map()

@@ -59,7 +59,7 @@ async function pickProjectsWithMissions() {
   return withMission
 }
 
-describe('generate-cncf-outreach-issues.mjs CLI', () => {
+describe('generate-cncf-outreach-issues.mjs CLI', { timeout: 30_000 }, () => {
   let projectsWithMissions
   let sampleProject
 

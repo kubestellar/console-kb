@@ -64,7 +64,7 @@ function withTempRepo(fn) {
   }
 }
 
-describe('mission-safety-catalog-scan.mjs CLI', () => {
+describe('mission-safety-catalog-scan.mjs CLI', { timeout: 30_000 }, () => {
   it('exits 1 and names the growth when findings exceed the baseline', () => {
     withTempRepo(dir => {
       mkdirSync(join(dir, 'fixes'), { recursive: true })
