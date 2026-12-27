@@ -12,11 +12,15 @@
     "steps": [
       {
         "title": "Ensure llm-d stack is deployed",
-        "description": "You must have a deployed llm-d inference stack from one of the well-lit path guides:\n- [Inference Scheduling](https://github.com/llm-d/llm-d/tree/main/guides/inference-scheduling)\n- [P/D Disaggregation](https://github.com/llm-d/llm-d/tree/main/guides/pd-disaggregation)\n- [Wide EP with LWS](https://github.com/llm-d/llm-d/tree/main/guides/wide-ep-lws)\n- [Precise Prefix Cache](https://github.com/llm-d/llm-d/tree/main/guides/precise-prefix-cache-aware)"
+        "description": "You must have a deployed llm-d inference stack from one of the well-lit path guides:\n- [Inference Scheduling](https://github.com/llm-d/llm-d/tree/main/guides/optimized-baseline)\n- [P/D Disaggregation](https://github.com/llm-d/llm-d/tree/main/guides/pd-disaggregation)\n- [Wide EP with LWS](https://github.com/llm-d/llm-d/tree/main/guides/wide-ep)\n- [Precise Prefix Cache](https://github.com/llm-d/llm-d/tree/main/guides/precise-prefix-cache-routing)"
       },
       {
         "title": "Install prerequisites",
-        "description": "Install required tools:\n- `yq` (v4+)\n- `timeout` utility (macOS: `brew install coreutils`)\n\nDownload the benchmark runner script:\n```bash\ncurl -L -O https://raw.githubusercontent.com/llm-d/llm-d-benchmark/main/existing_stack/run_only.sh\nchmod u+x run_only.sh\n```"
+        "description": "Install the llm-d-benchmark tooling on your workstation:\n\n```bash\ngit clone https://github.com/llm-d/llm-d-benchmark.git\ncd llm-d-benchmark\n./install.sh              # or: --uv / --no-uv\nsource .venv/bin/activate\nllmdbenchmark --version\n```\n\nRequires Python 3.14+, kubectl, and helm (see https://github.com/llm-d/llm-d-benchmark for the full prerequisites list and the one-liner alternative).",
+        "commands": [
+          "git clone https://github.com/llm-d/llm-d-benchmark.git",
+          "cd llm-d-benchmark && ./install.sh && source .venv/bin/activate && llmdbenchmark --version"
+        ]
       },
       {
         "title": "Create a PVC for benchmark results",
@@ -24,23 +28,32 @@
       },
       {
         "title": "Select and configure benchmark template",
-        "description": "Download the appropriate benchmark template for your deployment:\n```bash\n# For inference-scheduling:\ncurl -LJO https://raw.githubusercontent.com/llm-d/llm-d/main/guides/benchmark/inference_scheduling_guide_template.yaml\n\n# For P/D disaggregation:\ncurl -LJO https://raw.githubusercontent.com/llm-d/llm-d/main/guides/benchmark/pd_template.yaml\n\n# For precise prefix cache:\ncurl -LJO https://raw.githubusercontent.com/llm-d/llm-d/main/guides/benchmark/precise_template.yaml\n```\n\nConfigure the template:\n```bash\nexport NAMESPACE=<your-namespace>\nexport BENCHMARK_PVC=workload-pvc\nexport GATEWAY_SVC=<your-gateway-service-name>\nenvsubst < <template>.yaml > config.yaml\n```"
+        "description": "Pick a workload profile matching your deployed llm-d guide. Per-guide profiles live in the llm-d-benchmark repository under `workload/profiles/inference-perf/` (for example `guide_optimized-baseline_1.yaml.in` for the optimized-baseline guide, `guide_pd-disaggregation_1.yaml.in` for P/D disaggregation, `guide_precise-prefix-cache-routing_1.yaml.in` for precise prefix cache):\n\n```bash\nls workload/profiles/inference-perf/ | grep guide_\n```\n\nOr write your own profile: save a YAML specification with the `.yaml.in` suffix in the same directory. Unless you know exactly what you are doing, edit only the `load` and `data` sections (see https://github.com/llm-d/llm-d-benchmark/blob/main/docs/tutorials/run/run_against_existing_example.md).",
+        "commands": [
+          "ls workload/profiles/inference-perf/ | grep guide_"
+        ]
       },
       {
         "title": "Run the benchmark",
-        "description": "Execute the benchmark:\n```bash\n./run_only.sh -c config.yaml\n```\n\nThe script launches a `llmdbench-harness-launcher` pod that runs inference-perf with multiple stages at different request rates. Progress is displayed in the terminal."
+        "description": "Run the benchmark against your already-deployed llm-d stack with the `llmdbenchmark` CLI:\n\n```bash\nllmdbenchmark \\\n    --spec           guides/NAME-OF-GUIDE \\\n    run \\\n    --endpoint-url   \"${ENDPOINT_URL}\" \\\n    --gateway-class  \"${GATEWAY_CLASS}\" \\\n    --model          \"NAME-OF-MODEL\" \\\n    --namespace      \"${NAMESPACE}\" \\\n    --harness        inference-perf \\\n    --workload       sanity_random.yaml\n```\n\nThe guide README tells you how to set `ENDPOINT_URL`, `GATEWAY_CLASS`, the spec name (for example `guides/optimized-baseline`), and which workload profile to start with. `--workload` takes the profile file name without the `.yaml.in` suffix. The run deploys a harness launcher pod that drives inference-perf; the last line of output shows the workspace path where rendered configs and results are stored.\n\nSee https://github.com/llm-d/llm-d/blob/main/docs/operations/validation/benchmark.md for the full reference (resolving the endpoint, available profiles, supported harnesses, result layout).",
+        "commands": [
+          "llmdbenchmark --spec guides/optimized-baseline run --harness inference-perf --workload sanity_random.yaml"
+        ]
       },
       {
         "title": "Review benchmark results",
-        "description": "Results are stored on the PVC under `/requests/inference-perf_<experiment_ID>_<workload>_<model>/`. Key output files include:\n- `summary_lifecycle_metrics.json` — overall metrics summary\n- Per-stage YAML reports with latency percentiles (TTFT, TPOT, ITL)\n- Throughput metrics (requests/sec, tokens/sec)\n\nAccess results via the launcher pod:\n```bash\nkubectl exec -it llmdbench-harness-launcher -n ${NAMESPACE} -- ls /requests/\n```"
+        "description": "Results are stored under the workspace path the run printed: the results directory holds the numeric results and logs (one sub-directory per experiment), and the analysis directory holds the analysis output. Key output files include:\n- `summary_lifecycle_metrics.json` - overall metrics summary\n- Per-stage YAML reports with latency percentiles (TTFT, TPOT, ITL)\n- Throughput metrics (requests/sec, tokens/sec)\n\nThe results are not lost if the local command times out or the connection drops: the run creates an access pod attached to the results PVC. List and inspect results with:\n```bash\nkubectl get pods -l app=llm-d-benchmark-harness -o name\nkubectl exec -it <access-pod-name> -- ls -lrt /requests | tail -3\n```\nUse kubectl cp to fetch the results directory to your workstation.",
+        "commands": [
+          "kubectl get pods -l app=llm-d-benchmark-harness -o name",
+          "kubectl exec -it <access-pod-name> -- ls -lrt /requests | tail -3"
+        ]
       }
     ],
     "resolution": {
       "summary": "A successful benchmark run completes all stages and produces result files on the PVC including latency metrics, throughput numbers, and standardized benchmark reports in YAML format.",
       "codeSnippets": [
-        "curl -L -O https://raw.githubusercontent.com/llm-d/llm-d-benchmark/main/existing_stack/run_only.sh\nchmod u+x run_only.sh",
-        "envsubst < inference_scheduling_guide_template.yaml > config.yaml",
-        "./run_only.sh -c config.yaml"
+        "llmdbenchmark --spec guides/optimized-baseline run --harness inference-perf --workload sanity_random.yaml",
+        "kubectl get pods -l app=llm-d-benchmark-harness -o name"
       ]
     },
     "uninstall": [
@@ -50,13 +63,13 @@
       },
       {
         "title": "Clean up local files",
-        "description": "Remove downloaded scripts and configs:\n```bash\nrm -f run_only.sh config.yaml *_template.yaml\n```"
+        "description": "Remove the local clone and its virtualenv:\n```bash\ndeactivate 2>/dev/null || true\ncd ..\nrm -rf llm-d-benchmark\n```"
       }
     ],
     "upgrade": [
       {
         "title": "Update benchmark tooling",
-        "description": "Download the latest version of the benchmark runner:\n```bash\ncurl -L -O https://raw.githubusercontent.com/llm-d/llm-d-benchmark/main/existing_stack/run_only.sh\nchmod u+x run_only.sh\n```\n\nDownload updated benchmark templates from the latest llm-d release."
+        "description": "Update the llm-d-benchmark tooling to the latest version:\n```bash\ncd llm-d-benchmark\ngit pull\n./install.sh\nsource .venv/bin/activate\nllmdbenchmark --version\n```\n\nUpdated workload profiles arrive with the same pull (they live in the repository under `workload/profiles/`)."
       }
     ],
     "troubleshooting": [
@@ -106,7 +119,7 @@
     ],
     "maturity": "incubating",
     "sourceUrls": {
-      "docs": "https://github.com/llm-d/llm-d/tree/main/guides/benchmark",
+      "docs": "https://github.com/llm-d/llm-d/blob/main/docs/operations/validation/benchmark.md",
       "repo": "https://github.com/llm-d/llm-d-benchmark"
     }
   },
