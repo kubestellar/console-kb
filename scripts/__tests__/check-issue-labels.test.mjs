@@ -494,9 +494,10 @@ describe('the committed tree and allowlist', () => {
     const sites = findLabelSites([join(REPO_ROOT, 'scripts'), join(REPO_ROOT, '.github', 'workflows')], REPO_ROOT, undefined, REPO)
     const where = new Set(sites.map(s => s.where))
     expect(where.has('scripts/lib/outreach-helpers.mjs:34')).toBe(true)
-    // Line 258 since #4450's import block (the generation-run-summary
-    // rows/table) landed above it; was 254.
-    expect(where.has('scripts/generate-cncf-missions.mjs:258')).toBe(true)
+    // Line 266 since the import-hygiene PR (docs#7792 kb instance)
+    // dropped two dead imports and documented the surviving one; was 258
+    // since #4450's import block landed above it (254 before that).
+    expect(where.has('scripts/generate-cncf-missions.mjs:266')).toBe(true)
     expect(where.has('.github/workflows/scheduled-workflow-failure-issue.yml:199')).toBe(true)
   })
 })
