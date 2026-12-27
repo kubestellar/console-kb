@@ -361,7 +361,13 @@ const CONFIG_HOOK_TIMEOUT = /hookTimeout/
 /** The protection forms the landed convention uses (plus the legacy one). */
 const SET_CONFIG = /vi\.setConfig\s*\([^)]*testTimeout/
 const OPTIONS_TIMEOUT = /\{\s*timeout\s*:\s*\d/
-const TRAILING_TIMEOUT = /\},?\s*\d{4,6}\s*\)/
+// The trailing-number form's digit run must accept the numeric
+// separator (the #4457 folded finding): HOOK_TRAILING_TIMEOUT above already reads
+// 30_000 correctly (\d[\d_]{3,5}), but this file-scoped regex was
+// left on the plain digit run (\d{4,6}), so a file protected ONLY as
+// it('x', fn, 30_000) read unprotected - the hook arm and the it arm
+// disagreed about the same spelling of the same form.
+const TRAILING_TIMEOUT = /\},?\s*\d[\d_]{3,5}\s*\)/
 
 /**
  * Classifies one test-file source.
