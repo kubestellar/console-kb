@@ -690,8 +690,10 @@
 #                       means the literal "unknown", never "0" (the
 #                       absent-measurement rule every measurement leg
 #                       carries: the workflow half that exports it
-#                       has not landed yet, so every run records
-#                       unknown until it does)
+#                       landed with issue #1538, so absent now means
+#                       only a dead check step - which exits before
+#                       its export - or a by-hand run that binds
+#                       nothing)
 #   FUNNEL_ACTION     - funnel-summary only: what the workflow did
 #                       about the window ("none", "issue", "comment");
 #                       defaults to "unknown". A value outside

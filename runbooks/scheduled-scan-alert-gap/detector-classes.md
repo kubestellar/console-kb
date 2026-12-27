@@ -184,7 +184,7 @@ FUNNEL_SUMMARY: {"level":"info","status":"stale","stale_count":"5","checked_coun
 | `level` | `info` on pass/stale, `error` on query_error |
 | `status` | `pass` (clean window), `stale` (one or more help-wanted entries point at closed trackers - the detected state, not a job failure), `query_error` (the check step's query failed) |
 | `stale_count` | the check step's `stale_count` output, or the literal `unknown` after a failed query so the record can never be read as a clean zero |
-| `checked_count` | the check step's `checked_count` output (the number of help-wanted entries the window actually queried - the selection's own size), or the literal `unknown` when the binding is absent. The scope leg issue [#1529](https://github.com/kubestellar/console-marketplace/issues/1529) added: since 2026-12-13 the registry has held zero `help-wanted` entries, so the record's `stale_count:"0"` pass was byte-identical to a measured-clean window over live trackers and to a silently-broken selection (the check mode's exact-match selection would read an empty-but-valid selection as `pass` forever). The absent word is `unknown`, never `0`, until the workflow half that exports the binding lands (see the wiring-state note below) |
+| `checked_count` | the check step's `checked_count` output (the number of help-wanted entries the window actually queried - the selection's own size), or the literal `unknown` when the binding is absent. The scope leg issue [#1529](https://github.com/kubestellar/console-marketplace/issues/1529) added: since 2026-12-13 the registry has held zero `help-wanted` entries, so the record's `stale_count:"0"` pass was byte-identical to a measured-clean window over live trackers and to a silently-broken selection (the check mode's exact-match selection would read an empty-but-valid selection as `pass` forever). The workflow half that exports the binding landed (issue [#1538](https://github.com/kubestellar/console-marketplace/issues/1538), the #1484-class successor tracker after #1531's closing keyword shut #1529 with the half unlanded), so a live run records the measured count and the absent word `unknown` appears only when the check step itself died before its export - never as a clean zero (see the wiring-state note below) |
 | `action` | what the workflow did (`none`/`issue`/`comment`); `unknown` when unset. Vocabulary-guarded and status-cohered since the fold on [#1375](https://github.com/kubestellar/console-marketplace/issues/1375) (the kb [#4238](https://github.com/kubestellar/console-kb/issues/4238) class port): a bound value outside `FUNNEL_ACTION_VOCABULARY` reads `query_error` at error level and exits 1 after the record is emitted; a `stale` window refuses `none` (the arm that measured a stale window always files); a `query_error` window refuses a measured action (the dead query cannot have filed); an `unknown` action keeps every status. |
 
 The mode exits 0 on pass and stale, 1 on query_error and any unexpected
@@ -225,19 +225,15 @@ branches carry), so every measured window records what the job did on
 that leg. `tests/outcome-record-action-legs-drift.test.mjs` holds this
 paragraph and the workflow's real state together in both directions.
 
-**The `checked_count` leg's workflow half (pending, issue
-[#1529](https://github.com/kubestellar/console-marketplace/issues/1529)).**
-The scope leg's script half (the `checked_count=<n>` output line in
-`check-issue-urls`, the `FUNNEL_CHECKED_COUNT` read in
-`funnel-summary`, the record leg and table row) landed with that issue;
-the two-line workflow half - the check step's export and the summary
-step's binding - lives in `startup-failure-patrol.yml` and needs a
-workflows-permission lane, so until it lands every run records
-`checked_count:"unknown"` (the absent-measurement word, the same state
-`STUCK_ACTION` shipped in ahead of its wiring, issue #1335), and the
-by-hand `check-issue-urls` run already prints its own
-`checked_count=<n>` line. The exact two lines a workflows-capable lane
-applies:
+**The `checked_count` leg's workflow half (landed, issue
+[#1538](https://github.com/kubestellar/console-marketplace/issues/1538),
+the successor tracker for the half #1529 lost to #1531's closing
+keyword).** The scope leg's script half (the `checked_count=<n>` output
+line in `check-issue-urls`, the `FUNNEL_CHECKED_COUNT` read in
+`funnel-summary`, the record leg and table row) landed with #1529; the
+two-line workflow half - the check step's export and the summary step's
+binding - now lives in `startup-failure-patrol.yml` as landed code (the
+exact two lines the pending paragraph carried):
 
 ```yaml
         # inside the "Check help-wanted tracker liveness" step's run
@@ -250,9 +246,14 @@ applies:
           FUNNEL_CHECKED_COUNT: ${{ env.FUNNEL_CHECKED_COUNT || 'unknown' }}
 ```
 
-The same both-directions rule the action legs hold: when the workflow
-half lands, this paragraph and the key-table row's pending note flip to
-the wired state in the same change.
+A live run now records the measured count (an empty-but-valid
+selection reads `checked_count:"0"` - the measured zero that
+distinguishes healthy-and-quiet from empty-and-blind), and the absent
+word `unknown` appears only when the check step itself died before its
+export - a dead check exits 1 before the export line, so the summary
+step's `|| 'unknown'` fallback is what carries it, never a clean zero
+the run did not measure. The by-hand `check-issue-urls` run still
+prints its own `checked_count=<n>` line, unchanged.
 
 ## Scheduled workflow liveness (never-started class)
 

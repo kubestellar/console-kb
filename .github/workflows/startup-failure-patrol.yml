@@ -838,6 +838,14 @@ jobs:
           OUTPUT="$(scripts/startup_failure_patrol.sh check-issue-urls)"
           STALE_COUNT="$(printf '%s\n' "$OUTPUT" | grep -c '^- registry entry' || true)"
           printf 'stale_count=%s\n' "$STALE_COUNT" >> "$GITHUB_OUTPUT"
+          # The scope leg's export (issue #1529's workflow half, the
+          # successor tracker for it being issue #1538): the check
+          # mode prints its own checked_count=<n> line on every
+          # successful walk, so the summary step's binding reads the
+          # measured count from the environment - the absent word
+          # stays "unknown" only on a dead check, which exits before
+          # this line, never on a live one.
+          printf 'FUNNEL_CHECKED_COUNT=%s\n' "$(printf '%s\n' "$OUTPUT" | sed -n 's/^checked_count=//p')" >> "$GITHUB_ENV"
           if [ "$STALE_COUNT" -gt 0 ]; then
             printf 'stale=true\n' >> "$GITHUB_OUTPUT"
             printf '%s\n' "$OUTPUT"
@@ -910,5 +918,6 @@ jobs:
           REPOSITORY: ${{ github.repository }}
           FUNNEL_STATUS: ${{ steps.funnel.outcome == 'success' && (steps.funnel.outputs.stale == 'true' && 'stale' || 'pass') || 'query_error' }}
           STALE_COUNT: ${{ steps.funnel.outputs.stale_count || 'unknown' }}
+          FUNNEL_CHECKED_COUNT: ${{ env.FUNNEL_CHECKED_COUNT || 'unknown' }}
           FUNNEL_ACTION: ${{ env.FUNNEL_ACTION || 'unknown' }}
         run: scripts/startup_failure_patrol.sh funnel-summary
