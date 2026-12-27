@@ -13,9 +13,17 @@ import { writeFileSync, readFileSync, mkdirSync, existsSync, readdirSync } from 
 import { join, dirname } from 'path'
 import { fileURLToPath } from 'url'
 import { parse as parseYaml } from 'yaml'
-import { CNCF_PROJECTS, CATEGORY_TO_DIR } from './catalogs/cncf-projects.mjs'
+// CATEGORY_TO_DIR is deliberately NOT imported: the map's last production
+// consumer was removed in cdce12a1 (the kc-mission-v1 template alignment,
+// which moved generated missions to per-project fixes/cncf-generated/<name>/
+// directories and dropped the per-category publish category), so it has had
+// zero consumers in this module since 2026-03-02. The map stays exported by
+// scripts/catalogs/cncf-projects.mjs for the invariant suites that pin it
+// (catalog-helpers, catalog-invariants, cross-catalog-invariants) and the
+// landscape regenerator that writes it.
+import { CNCF_PROJECTS } from './catalogs/cncf-projects.mjs'
 import { OTHER_PROJECTS } from './catalogs/other-projects.mjs'
-import { loadSearchState, saveSearchState, getSourceState, updateSourceState, isProcessed } from './sources/search-state.mjs'
+import { loadSearchState, saveSearchState, getSourceState, updateSourceState } from './sources/search-state.mjs'
 import { RedditSource } from './sources/reddit.mjs'
 import { StackOverflowSource } from './sources/stackoverflow.mjs'
 import { GitHubDiscussionsSource } from './sources/github-discussions.mjs'
