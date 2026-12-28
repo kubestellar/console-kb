@@ -25,7 +25,8 @@ and filed a legitimate `[Auto-QA]` finding, use `registry-incident-response.md` 
 5. [Triage](#triage)
 6. [Recovery](#recovery)
 7. [Verifying Recovery](#verifying-recovery)
-8. [The category maps and the raw-slug fallback](#the-category-maps-and-the-raw-slug-fallback)
+8. [The filing-arm record (AUTO_QA_FILING_SUMMARY)](#the-filing-arm-record-auto_qa_filing_summary)
+9. [The category maps and the raw-slug fallback](#the-category-maps-and-the-raw-slug-fallback)
 
 ---
 
@@ -148,6 +149,12 @@ the summary step, per
 patrol workflow's own four records: `STARTUP_FAILURE_PATROL_SUMMARY:`
 (the patrol job's outcome record, SLO 12),
 `BURST_TRACKER_CLOSE_AUDIT_SUMMARY:` (its audit step),
+`AUTO_QA_FILING_SUMMARY:` (this runbook's own filing-arm record, the
+script half of issue
+[#1542](https://github.com/kubestellar/console-marketplace/issues/1542);
+its workflow half is not yet wired - see the filing-arm record section
+below - so the script emits nothing on live runs until a
+workflows-capable lane lands the invoking step),
 `SCHEDULED_LIVENESS_SUMMARY:` (its liveness job, SLO 18) and
 `FUNNEL_SUMMARY:` (its funnel job, SLO 26), plus `BADGE_RATCHET_SUMMARY:`
 from its badge-ratchet step; `marketplace-auto-qa.yml` was
@@ -162,6 +169,134 @@ and the enumeration above is held to the tree's actual record inventory
 [#1439](https://github.com/kubestellar/console-marketplace/issues/1439),
 the #1419 omission class closed at the family level: a record that lands
 without a line here reddens the causing PR).
+
+## The filing-arm record (AUTO_QA_FILING_SUMMARY)
+
+The scan record above describes what the scan **found**. The filing arm's
+record describes what the scan's delivery step **did** - the actions that
+are SLO 1's detection leg landing ("time to a *filed* `[Auto-QA]`
+finding"): issues created, open duplicates updated, duplicates skipped,
+ruled-stub replays suppressed, findings dropped past `MAX_ISSUES_PER_RUN`,
+and Copilot assignments that failed. Before this record, every one of
+those actions was readable only from the filing step's free-text
+`core.info` / `core.warning` lines (verified live on green scheduled run
+[52067528815](https://github.com/kubestellar/console-marketplace/actions/runs/52067528815),
+2026-12-27: three issues created, one finding silently dropped past the
+per-run cap, three Copilot-assignment 403s - all prose, zero record
+lines; and on clean-scan run
+[51907846252](https://github.com/kubestellar/console-marketplace/actions/runs/51907846252)
+both filing steps were gated out with no evidence the arm was evaluated
+at all - the #1428 skipped-class shape). Tracked as issue
+[#1542](https://github.com/kubestellar/console-marketplace/issues/1542).
+
+### What the filing-arm record contains
+
+A single-line `AUTO_QA_FILING_SUMMARY: {...}` JSON record with fixed keys
+only, emitted by
+[`scripts/auto_qa_filing_summary.py`](../scripts/auto_qa_filing_summary.py):
+
+| Key | Meaning |
+|---|---|
+| `job` | `create-issues` - the filing step the record describes |
+| `status` | The filing step's outcome: `pass` / `fail` / `unknown` (from `--status` / `AUTO_QA_FILING_STATUS`; absent or typo'd values never map to `pass`) |
+| `action` | What the arm did: `file` (at least one issue created) / `update` (only open duplicates updated) / `none` (ran, nothing to do) / `unknown` (from `--action` / `AUTO_QA_FILING_ACTION`; the absent word is `unknown`, never `none` - a gated-out step is not a measured did-nothing, the #1428 skipped-class rule) |
+| `created_count` | Issues the arm created (from `--created` / `AUTO_QA_FILING_CREATED`; absent maps to `unknown`, never `0`) |
+| `updated_count` | Open duplicate issues the arm updated with fresh findings (`--updated` / `AUTO_QA_FILING_UPDATED`; same polarity) |
+| `duplicate_count` | Findings skipped as matching an open or recently-closed issue (`--duplicates` / `AUTO_QA_FILING_DUPLICATES`; same polarity) |
+| `ruled_stub_count` | Findings suppressed as ruled-stub replays (issue #1297's arm; `--ruled-stubs` / `AUTO_QA_FILING_RULED_STUBS`; same polarity) |
+| `cap_dropped_count` | Findings silently dropped past `MAX_ISSUES_PER_RUN` - the finding-loss event with no other observable (`--cap-dropped` / `AUTO_QA_FILING_CAP_DROPPED`; same polarity) |
+| `assign_failed_count` | Copilot assignments that failed (the standing 403 condition, issue #1109; `--assign-failed` / `AUTO_QA_FILING_ASSIGN_FAILED`; same polarity) |
+| `overall_status` | Mirrors `status`: the one-word verdict for log readers |
+
+Every count leg is an integer or the literal `unknown`, never a
+fabricated zero (the absent-measurement rule, issue #1529's checked_count
+class applied to every count at once). No per-issue numbers, no titles,
+no free-text findings: the counts name how many actions of each kind ran,
+never which issues (the issue numbers stay in the step log's free text
+for a reader who needs them). The record is emitted before the exit
+status carries the verdict (emit-before-exit), so a red or gated-out
+filing step still leaves the grep-able line. The script is unit-tested at
+100% line and branch coverage in
+[`tests/test_auto_qa_filing_summary.py`](../tests/test_auto_qa_filing_summary.py)
+(33 tests), and the contract is pinned in both directions by
+[`tests/auto-qa-filing-summary-drift.test.mjs`](../tests/auto-qa-filing-summary-drift.test.mjs).
+
+### The filing-arm record's workflow half (pending, issue #1542)
+
+The `Create issues for findings` step is an `actions/github-script` step
+that computes its counts inline, and the invoking summary step lives in
+`.github/workflows/marketplace-auto-qa.yml` - a file this repository's
+agent lanes cannot push without the workflows permission, so the script
+half lands first (nothing invokes it yet) and the workflow half waits
+for a workflows-capable lane. Until it lands, a live run emits no
+`AUTO_QA_FILING_SUMMARY` line; the run by hand from any checkout is:
+
+```bash
+python3 scripts/auto_qa_filing_summary.py --job create-issues \
+    --status pass --action file --created 3 --updated 0 \
+    --duplicates 0 --ruled-stubs 0 --cap-dropped 1 --assign-failed 3
+```
+
+**The exact replacement a workflows-permission lane applies**, after the
+`Create issues for findings` step (which gains `id: file-findings` and
+the counter outputs below):
+
+```yaml
+      - name: Auto-QA filing observability summary
+        if: always()
+        env:
+          AUTO_QA_FILING_STATUS: ${{ steps.file-findings.outcome == 'success' && 'pass' || steps.file-findings.outcome == 'skipped' && 'unknown' || 'fail' }}
+          AUTO_QA_FILING_ACTION: ${{ steps.file-findings.outputs.action || 'unknown' }}
+          AUTO_QA_FILING_CREATED: ${{ steps.file-findings.outputs.created_count }}
+          AUTO_QA_FILING_UPDATED: ${{ steps.file-findings.outputs.updated_count }}
+          AUTO_QA_FILING_DUPLICATES: ${{ steps.file-findings.outputs.duplicate_count }}
+          AUTO_QA_FILING_RULED_STUBS: ${{ steps.file-findings.outputs.ruled_stub_count }}
+          AUTO_QA_FILING_CAP_DROPPED: ${{ steps.file-findings.outputs.cap_dropped_count }}
+          AUTO_QA_FILING_ASSIGN_FAILED: ${{ steps.file-findings.outputs.assign_failed_count }}
+          JOB: create-issues
+        run: python3 scripts/auto_qa_filing_summary.py --job create-issues
+```
+
+with the counters added to the filing step's own script (each
+incremented in the branch that measures it, then written through
+`core.setOutput`):
+
+```javascript
+            let createdCount = 0, updatedCount = 0, duplicateCount = 0;
+            let ruledStubCount = 0, capDroppedCount = 0, assignFailedCount = 0;
+            // created++ -> createdCount++; the duplicate-continue ->
+            // duplicateCount++ (and its update branch -> updatedCount++);
+            // the ruled-stub continue -> ruledStubCount++; the assignment
+            // catch -> assignFailedCount++. The cap drops are the
+            // remainder the dispositions leave behind, evaluated at the
+            // cap break or after the loop (checks.length - createdCount
+            // alone would count duplicates and ruled stubs as drops):
+            // capDroppedCount = checks.length - createdCount
+            //   - duplicateCount - ruledStubCount; then:
+            core.setOutput('created_count', String(createdCount));
+            core.setOutput('updated_count', String(updatedCount));
+            core.setOutput('duplicate_count', String(duplicateCount));
+            core.setOutput('ruled_stub_count', String(ruledStubCount));
+            core.setOutput('cap_dropped_count', String(capDroppedCount));
+            core.setOutput('assign_failed_count', String(assignFailedCount));
+            core.setOutput('action',
+              createdCount > 0 ? 'file' : updatedCount > 0 ? 'update' : 'none');
+```
+
+The counters' `core.setOutput` block must also run on the arm's
+"ran, nothing to do" path: the filing script returns early at
+`if (checks.length === 0) { core.info('All checks passed. No issues to create.'); return; }`
+before the counters' natural home at the end of the script, so that
+early return must emit the same outputs (action `none`, every count a
+measured `0`) before returning - otherwise the "ran and did nothing"
+class records `unknown` on every leg, the exact conflation the record's
+polarity doctrine keeps apart (a gated-out step is `unknown`, a
+measured did-nothing is `none` with zeros).
+
+The `drift-pinned` surfaces flip in the same change the workflow half
+lands (the both-directions rule `tests/auto-qa-filing-summary-drift.test.mjs`
+side 3 enforces): this section's pending paragraph, the SLO 31 row's
+not-met state, and the README row's gap-open wording.
 
 ## The category maps and the raw-slug fallback
 
