@@ -35,6 +35,33 @@ export const MALICIOUS_ALLOWLIST = [
   // #3969/#4202/#4204) - the same shape the envoy entry covers.
   { file: 'fixes/platform-install/install-ollama.json',
     type: 'Suspicious curl pipe', value: /^curl -fsSL https:\/\/ollama\.com\/install\.sh \| sh$/ },
+  // Official NFS CSI driver remote-install command: the upstream repo's
+  // docs/install-csi-driver-v4.13.1.md prescribes exactly
+  // `curl -skSL https://raw.githubusercontent.com/kubernetes-csi/csi-driver-nfs/v4.13.1/deploy/install-driver.sh | bash -s v4.13.1 --`
+  // (Option#1, remote install). The cve-2026-3864 repair mission quotes
+  // that command verbatim in its upgrade step and troubleshooting entry
+  // (issue #4505's URL sweep re-touched the file, reddening the gate on
+  // this pre-existing baselined finding).
+  { file: 'fixes/security/cve-2026-3864-nfs-csi-path-traversal.json',
+    type: 'Suspicious curl pipe', value: /^curl -skSL https:\/\/raw\.githubusercontent\.com\/kubernetes-csi\/csi-driver-nfs\/v4\.13\.1\/deploy\/install-driver\.sh \| bash$/ },
+  // Upstream image-tag convention: gateway-api-inference-extension's own
+  // Makefile anchors build metadata to `git rev-parse` output, and the
+  // slo-prediction-experimental branch's EPP build flow derives the image
+  // tag from the checked-out commit. The predicted-latency mission quotes
+  // `export IMG="<your-registry>/epp:slo-prediction-$(git rev-parse --short HEAD)"`
+  // verbatim — a git subshell over a repository the user just cloned, not
+  // an injection vector (issue #4505's URL sweep re-touched the file).
+  { file: 'fixes/llm-d/install-llmd-predicted-latency.json',
+    type: 'Command injection: $() in string', value: /^\$\(git rev-parse --short HEAD\)$/ },
+  // Documented K3s-in-pod shape: the multi-tenancy mission's K3s server
+  // pod spec carries `privileged: true` because k3s server needs root
+  // (host namespaces, mounts) to run a nested control plane — the exact
+  // deployment the KubeCon talk this mission documents ships. Pinned
+  // finding type and exact YAML value so any other privileged payload in
+  // the file still reddens the gate (issue #4505's URL sweep re-touched
+  // the file).
+  { file: 'fixes/multi-cluster/multi-tenancy-setup.json',
+    type: 'Privileged container', value: /^privileged: true$/ },
 ];
 
 /**
