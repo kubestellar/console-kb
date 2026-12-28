@@ -81,7 +81,7 @@ test('the select-tracker mode carries the reduce-to-one selection', () => {
   );
 });
 
-test('the patrol workflow dedups through select-tracker at exactly eight sites', () => {
+test('the patrol workflow dedups through select-tracker at exactly nine sites', () => {
   // The third site is the clean-window resolution step (the #1238
   // folded finding, the console-kb spec 8 port): a clean window needs
   // the same single-select dedup to find the open tracker before
@@ -109,9 +109,13 @@ test('the patrol workflow dedups through select-tracker at exactly eight sites',
   // the `Comment clean event-caller window` step): a clean window
   // needs the same single-select dedup to find the open tracker before
   // posting this class's all-clear, the same shape the burst
-  // clean-window site holds.
+  // clean-window site holds. The ninth site is the stuck-inprogress
+  // leg's alarm step (issue #1544's workflow half): the
+  // finished-jobs residue class's tracker dedup rides the same
+  // single-select mode so a multi-week residue comments one issue
+  // instead of filing one per day.
   const count = invocationSegments(patrol).length;
-  assert.equal(count, 8, `startup-failure-patrol.yml invokes select-tracker at ${count} sites; expected 8 (burst + liveness + clean-window + funnel + stuck-queued + merged-fork-unvalidated + event-caller alarm + event-caller all-clear)`);
+  assert.equal(count, 9, `startup-failure-patrol.yml invokes select-tracker at ${count} sites; expected 9 (burst + liveness + clean-window + funnel + stuck-queued + merged-fork-unvalidated + event-caller alarm + event-caller all-clear + stuck-inprogress alarm)`);
 });
 
 test('the monitor workflow dedups through select-tracker at exactly two sites', () => {

@@ -76,7 +76,7 @@ const recordJobs = Object.keys(jobBlocks).filter((job) =>
 // (the step moved above the summary step in the same change), so the
 // static every-filing-job-binds rule covers it like every other arm.
 const MODE_ACTION_ENV = {
-  'patrol-summary': ['PATROL_ACTION', 'STUCK_ACTION', 'UNVALIDATED_ACTION', 'EVENT_CALLER_ACTION'],
+  'patrol-summary': ['PATROL_ACTION', 'STUCK_ACTION', 'UNVALIDATED_ACTION', 'EVENT_CALLER_ACTION', 'STUCK_INPROGRESS_ACTION'],
   'liveness-summary': ['LIVENESS_ACTION'],
   'funnel-summary': ['FUNNEL_ACTION'],
 };
@@ -224,8 +224,8 @@ test('the record carries the stuck action leg beside its measurement legs', () =
   // action shape after it, before lookback_hours.
   assert.match(
     script,
-    /"stuck_status":"%s","stuck_run_count":"%s","stuck_action":"%s","unvalidated_status":"%s","unvalidated_run_count":"%s","unvalidated_action":"%s","event_caller_status":"%s","event_caller_run_count":"%s","event_caller_action":"%s","lookback_hours":"%s","action":"%s"/,
-    'the patrol-summary record must keep its stuck, unvalidated and event-caller blocks in the status, count, action order with the burst action leg after lookback_hours',
+    /"stuck_status":"%s","stuck_run_count":"%s","stuck_action":"%s","unvalidated_status":"%s","unvalidated_run_count":"%s","unvalidated_action":"%s","event_caller_status":"%s","event_caller_run_count":"%s","event_caller_action":"%s","stuck_inprogress_status":"%s","stuck_inprogress_run_count":"%s","stuck_inprogress_action":"%s","lookback_hours":"%s","action":"%s"/,
+    'the patrol-summary record must keep its stuck, unvalidated, event-caller and stuck-inprogress blocks in the status, count, action order with the burst action leg after lookback_hours',
   );
 });
 

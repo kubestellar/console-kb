@@ -154,6 +154,48 @@ event_caller_action="$(validate_action_leg EVENT_CALLER_ACTION "$EVENT_CALLER_AC
 if [ "$event_caller_action" = "query_error" ]; then
   level='error'
 fi
+# The stuck-inprogress window's legs (issue #1544's workflow half, the
+# #1400 shape on the fifth window): the patrol job measures a FIFTH
+# window - the finished-jobs residue the stuck-inprogress alarm step
+# counts - and until these legs the record described only the first
+# four, so a detected stuck-inprogress window that filed left the
+# run-level record reading status pass while its own filing sat in
+# the raw step log. Absent means the literal "unknown", never
+# "clean"/"0": the workflow half that binds
+# STUCK_INPROGRESS_STATUS/STUCK_INPROGRESS_RUN_COUNT lands with this
+# change, and an absent binding means the step was skipped, not
+# measured - the same absent-measurement rule the stuck,
+# unvalidated and event-caller legs landed with. A bound value
+# outside the vocabulary is query_error, never pass - the same arm
+# the burst, stuck, unvalidated and event-caller statuses take above.
+# detected is the measured alarm state (info-level, exit 0: the
+# alarm exit belongs to the stuck-inprogress step), clean is the
+# measured quiet window, query_error is the dead-query state.
+stuck_inprogress_status="${STUCK_INPROGRESS_STATUS:-unknown}"
+case "$stuck_inprogress_status" in
+  clean|detected) ;;
+  query_error) level='error' ;;
+  unknown) ;;
+  *) stuck_inprogress_status='query_error'; level='error' ;;
+esac
+if [ "$stuck_inprogress_status" = "query_error" ]; then
+  level='error'
+fi
+stuck_inprogress_run_count="${STUCK_INPROGRESS_RUN_COUNT:-unknown}"
+# The stuck-inprogress arm's action leg (issue #1544's spec, the
+# #1335 shape on the fifth window): the burst arm's PATROL_ACTION
+# cannot speak for the stuck-inprogress arm either, so a run that
+# detected a stuck-inprogress window and filed or commented on its
+# tracker needs its own leg or its filing is invisible in the one
+# grep-able outcome line. Unset or empty means the literal
+# "unknown" - never "none" - and a bound value outside the
+# vocabulary is query_error, the same refusal arm every action leg
+# carries (routed through STUCK_INPROGRESS_ACTION_VOCABULARY, the
+# fold-on-#1375 contract).
+stuck_inprogress_action="$(validate_action_leg STUCK_INPROGRESS_ACTION "$STUCK_INPROGRESS_ACTION_VOCABULARY")"
+if [ "$stuck_inprogress_action" = "query_error" ]; then
+  level='error'
+fi
 # The status/action pair coherence (issue #1335's option-A gate,
 # the mcp #1595 shape): a measured stuck_status pins what its
 # arm's action leg may say, because the workflow writes
@@ -181,7 +223,7 @@ action="$(validate_action_leg PATROL_ACTION "$PATROL_ACTION_VOCABULARY")"
 if [ "$action" = "query_error" ]; then
   level='error'
 fi
-printf 'STARTUP_FAILURE_PATROL_SUMMARY: {"level":"%s","status":"%s","run_count":"%s","stuck_status":"%s","stuck_run_count":"%s","stuck_action":"%s","unvalidated_status":"%s","unvalidated_run_count":"%s","unvalidated_action":"%s","event_caller_status":"%s","event_caller_run_count":"%s","event_caller_action":"%s","lookback_hours":"%s","action":"%s","repository":"%s"}\n' \
+printf 'STARTUP_FAILURE_PATROL_SUMMARY: {"level":"%s","status":"%s","run_count":"%s","stuck_status":"%s","stuck_run_count":"%s","stuck_action":"%s","unvalidated_status":"%s","unvalidated_run_count":"%s","unvalidated_action":"%s","event_caller_status":"%s","event_caller_run_count":"%s","event_caller_action":"%s","stuck_inprogress_status":"%s","stuck_inprogress_run_count":"%s","stuck_inprogress_action":"%s","lookback_hours":"%s","action":"%s","repository":"%s"}\n' \
   "$level" "$status" "$(json_escape "$RUN_COUNT")" \
   "$(json_escape "$stuck_status")" "$(json_escape "$stuck_run_count")" \
   "$(json_escape "$stuck_action")" \
@@ -189,6 +231,8 @@ printf 'STARTUP_FAILURE_PATROL_SUMMARY: {"level":"%s","status":"%s","run_count":
   "$(json_escape "$unvalidated_action")" \
   "$(json_escape "$event_caller_status")" "$(json_escape "$event_caller_run_count")" \
   "$(json_escape "$event_caller_action")" \
+  "$(json_escape "$stuck_inprogress_status")" "$(json_escape "$stuck_inprogress_run_count")" \
+  "$(json_escape "$stuck_inprogress_action")" \
   "$(json_escape "$lookback_hours")" "$(json_escape "$action")" \
   "$(json_escape "$REPOSITORY")"
 summary_table="## Startup Failure Patrol
@@ -206,6 +250,9 @@ summary_table="## Startup Failure Patrol
 | Event-caller status | ${event_caller_status} |
 | Runs failing at startup | ${event_caller_run_count} |
 | Event-caller arm action | ${event_caller_action} |
+| Stuck-inprogress status | ${stuck_inprogress_status} |
+| Runs stuck in_progress | ${stuck_inprogress_run_count} |
+| Stuck-inprogress arm action | ${stuck_inprogress_action} |
 | Lookback (h) | ${lookback_hours} |
 | Action | ${action} |"
 write_step_summary "$summary_table"
@@ -274,6 +321,31 @@ if [ "$event_caller_status" = "query_error" ] && [ "$event_caller_action" != "un
   echo "startup_failure_patrol.sh: patrol-summary: a query_error EVENT_CALLER_STATUS requires EVENT_CALLER_ACTION unknown or query_error, never a measured action (got '${event_caller_action}')" >&2
   exit 1
 fi
+# The stuck-inprogress arm's pair coherence (issue #1544's workflow
+# half, the same option-A gate the stuck, unvalidated and
+# event-caller pairs carry): a measured stuck_inprogress_status pins
+# what its arm's action leg may say, because the workflow writes
+# stuck_inprogress_action on the exit path its measurement selected -
+# a clean window only reaches the branch that filed nothing (none),
+# and a detected window always reaches a filing branch (never none:
+# the arm that measured a stuck-inprogress window and did nothing
+# about it is the invisible-action shape this record exists to
+# prevent). An unknown status keeps any action (the unbound-measurement
+# case the fallback arms deliver), and a query_error status pairs
+# with unknown or query_error, never with a measured action: the
+# dead query cannot have filed.
+if [ "$stuck_inprogress_status" = "clean" ] && [ "$stuck_inprogress_action" != "unknown" ] && [ "$stuck_inprogress_action" != "none" ]; then
+  echo "startup_failure_patrol.sh: patrol-summary: a clean STUCK_INPROGRESS_STATUS requires STUCK_INPROGRESS_ACTION none or unknown (got '${stuck_inprogress_action}')" >&2
+  exit 1
+fi
+if [ "$stuck_inprogress_status" = "detected" ] && [ "$stuck_inprogress_action" = "none" ]; then
+  echo "startup_failure_patrol.sh: patrol-summary: a detected STUCK_INPROGRESS_STATUS requires a filing STUCK_INPROGRESS_ACTION, not none (got '${stuck_inprogress_action}')" >&2
+  exit 1
+fi
+if [ "$stuck_inprogress_status" = "query_error" ] && [ "$stuck_inprogress_action" != "unknown" ] && [ "$stuck_inprogress_action" != "query_error" ]; then
+  echo "startup_failure_patrol.sh: patrol-summary: a query_error STUCK_INPROGRESS_STATUS requires STUCK_INPROGRESS_ACTION unknown or query_error, never a measured action (got '${stuck_inprogress_action}')" >&2
+  exit 1
+fi
 # The run-wide status/action pair coherence (the fold on #1375,
 # the kb #4238 class port, keyed on the burst arm's own step
 # gating the same way the stuck pairs above key on the stuck
@@ -317,6 +389,15 @@ if [ "$event_caller_status" = "query_error" ]; then
   exit 1
 fi
 if [ "$event_caller_action" = "query_error" ]; then
+  exit 1
+fi
+# The stuck-inprogress legs' dead-query exits (issue #1544's workflow
+# half, the same polarity every status/action leg carries): the record
+# is already emitted above, so the refusal stays grep-able.
+if [ "$stuck_inprogress_status" = "query_error" ]; then
+  exit 1
+fi
+if [ "$stuck_inprogress_action" = "query_error" ]; then
   exit 1
 fi
 if [ "$action" = "query_error" ]; then

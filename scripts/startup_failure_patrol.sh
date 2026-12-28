@@ -292,6 +292,46 @@
 #     contract, so a red patrol job means only a broken patrol);
 #     tests/stuck-queued-wiring-drift.test.mjs holds the runbook to
 #     the wired state in both directions.
+#   startup_failure_patrol.sh stuck-inprogress-count
+#     The finished-jobs residue observer (issue #1544, the sibling
+#     class of the stuck-queued detector above): counts this
+#     repository's workflow runs that are STILL `in_progress` older
+#     than STUCK_INPROGRESS_THRESHOLD_HOURS - runs whose jobs ran
+#     and completed while the run-level record never closed, the
+#     class console's Label Helper run 30165202220 has held live
+#     since 2026-07-25 while console's own hourly patrol printed
+#     "No stuck workflow runs found" (console #26612: that patrol
+#     queries the runs endpoint without the status filter and only
+#     inspects the newest 30 runs, so a run that stops producing
+#     newer entries sinks below the default page within hours -
+#     the structural blindness the server-side `status=in_progress`
+#     filter closes by construction). No existing detector can see
+#     this class (the monitor and watcher fire on completed events,
+#     list-runs queries concluded startup_failure runs,
+#     check-liveness reads the newest run's created_at - which a
+#     stuck in_progress run UPDATES, so the liveness leg reads it
+#     as alive - and stuck-queued-count scopes to `status=queued`),
+#     and the distinction from the queued zombie matters: a stuck
+#     in_progress run on a PR-gating workflow sits as a pending
+#     check forever with green jobs behind it, silently blocking
+#     the merge. This repository holds zero in_progress zombies
+#     today (verified 2026-12-28), so the mode is preventive
+#     coverage, the same reasoning #1308 and #1169 used. Prints
+#     one `run_count=<N>` line plus one `status=clean|detected`
+#     line on stdout and exits 0 on a successful query whether the
+#     count is zero or non-zero (a non-zero count is the detected
+#     state, not a failure - the alarm branch belongs to the
+#     caller, the same polarity every count mode carries); exits 1
+#     on a failed or unparsable query or a non-numeric
+#     STUCK_INPROGRESS_THRESHOLD_HOURS, so a dead query can never
+#     read as a clean window. Invoked by the patrol workflow's
+#     "Check for stuck in_progress runs" step on every scheduled run
+#     (issue #1544's workflow half, landed by the workflows-capable
+#     lane), which files or comments on the deduplicated
+#     stable-title tracker on a detected window and exits 0 with the
+#     record legs carrying it (the #1471 contract);
+#     tests/stuck-inprogress-wiring-drift.test.mjs holds the runbook
+#     to the wired state in both directions.
 #   startup_failure_patrol.sh badge-ratchet
 #     The retired-workflow badge ratchet (issue #1334, the owner
 #     ruling "approve as a ratchet: record the baseline now, fail only
@@ -477,6 +517,19 @@
 #                       POLICY_CUTOFF, for the same false-all-clear
 #                       reason: a broken window computation must not
 #                       read as a clean queue.
+#   STUCK_INPROGRESS_THRESHOLD_HOURS - stuck-inprogress-count only:
+#                       how old a run still `in_progress` must be
+#                       before it counts as stuck (default 6; a
+#                       genuine run of any workflow in this repository
+#                       finishes in minutes, so 6h is far above any
+#                       legitimate execution while still catching a
+#                       same-day residue, the same discrimination
+#                       STUCK_THRESHOLD_HOURS holds for the queued
+#                       class). A non-numeric value fails loudly
+#                       exactly like a malformed STUCK_THRESHOLD_HOURS,
+#                       for the same false-all-clear reason: a broken
+#                       window computation must not read as a clean
+#                       window.
 #   UNVALIDATED_WINDOW_HOURS - merged-fork-unvalidated-count only: the
 #                       lookback window the candidate query bounds
 #                       server-side (default 26, the same slightly-more-
@@ -650,6 +703,36 @@
 #                       EVENT_CALLER_ACTION_VOCABULARY is treated as
 #                       "query_error", the same refusal arm every
 #                       action leg carries.
+#   STUCK_INPROGRESS_STATUS - patrol-summary only: the
+#                       stuck-inprogress step's outcome ("clean",
+#                       "detected" - the alarm state, not a patrol
+#                       failure - or "query_error"); optional, and
+#                       absent means the record carries the literal
+#                       "unknown", never "clean" (issue #1544's
+#                       workflow half, the #1400 shape on the fifth
+#                       window): the stuck-inprogress window the
+#                       patrol job measures had no legs until these,
+#                       so a detected stuck-inprogress window that
+#                       filed left the record reading status pass.
+#   STUCK_INPROGRESS_RUN_COUNT - patrol-summary only: the
+#                       stuck-inprogress step's count output;
+#                       optional, and absent means the literal
+#                       "unknown" so the record can never be read as
+#                       a clean zero
+#   STUCK_INPROGRESS_ACTION - patrol-summary only: what the
+#                       stuck-inprogress arm did about ITS window
+#                       ("none" - measured clean, filed nothing;
+#                       "issue"/"comment" - the stuck-inprogress
+#                       tracker's two filings; "unknown" when unset,
+#                       never "none"): the burst arm's PATROL_ACTION
+#                       cannot speak for the stuck-inprogress arm
+#                       either (issue #1544's workflow half, the
+#                       #1400 shape on the fifth window). Optional,
+#                       and absent means the literal "unknown". A
+#                       value outside
+#                       STUCK_INPROGRESS_ACTION_VOCABULARY is
+#                       treated as "query_error", the same refusal
+#                       arm every action leg carries.
 #   LIVENESS_STATUS   - liveness-summary only: "pass" (the check
 #                       succeeded, zero late workflows), "late" (the
 #                       check succeeded, one or more workflows late -
@@ -776,6 +859,12 @@
 # failed or unparsable query, a non-numeric EVENT_CALLER_WINDOW_HOURS
 # or EVENT_CALLER_MAX_PAGES, or a page-cap-exhausted walk, so a dead
 # or truncated query can never read as a clean window.
+# stuck-inprogress-count exit status: 0 on a successful query whether
+# the count is zero or non-zero (a non-zero count is the detected
+# state, not a mode failure; the alarm branch belongs to the caller),
+# 1 on a failed or unparsable query, a non-numeric
+# STUCK_INPROGRESS_THRESHOLD_HOURS, or a missing env var so a dead
+# query can never read as a clean window.
 # audit-tracker-closes exit status: 0 on a successful audit (clean or
 # with historical violations), 1 on a failed query (a dead query must
 # never read as a clean audit) or a possibly-truncated comment page
@@ -841,6 +930,9 @@ case "$mode" in
   stuck-queued-count)
     . "${MODES_DIR}/stuck-queued-count.sh"
     ;;
+  stuck-inprogress-count)
+    . "${MODES_DIR}/stuck-inprogress-count.sh"
+    ;;
   badge-ratchet)
     . "${MODES_DIR}/badge-ratchet.sh"
     ;;
@@ -854,7 +946,7 @@ case "$mode" in
     . "${MODES_DIR}/event-caller-clean-window-body.sh"
     ;;
   *)
-    echo "startup_failure_patrol.sh: unknown mode '$mode' (expected list-runs|patrol-body|check-liveness|check-issue-urls|select-tracker|clean-window-body|patrol-summary|liveness-summary|funnel-summary|audit-tracker-closes|stuck-queued-count|badge-ratchet|merged-fork-unvalidated-count|event-caller-failure-count|event-caller-clean-window-body)" >&2
+    echo "startup_failure_patrol.sh: unknown mode '$mode' (expected list-runs|patrol-body|check-liveness|check-issue-urls|select-tracker|clean-window-body|patrol-summary|liveness-summary|funnel-summary|audit-tracker-closes|stuck-queued-count|stuck-inprogress-count|badge-ratchet|merged-fork-unvalidated-count|event-caller-failure-count|event-caller-clean-window-body)" >&2
     exit 1
     ;;
 esac

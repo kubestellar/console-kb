@@ -532,6 +532,129 @@ jobs:
             echo "No open event-caller tracker; nothing to resolve."
           fi
 
+      - name: Check for stuck in_progress runs
+        id: stuck-inprogress
+        # Guard (issue #1330's shape, the stuck, unvalidated and
+        # event-caller steps' own guard): this step's alarm branch
+        # exits 0 with its record legs carrying the detected window
+        # (issue #1471's fix retired the exit-1-by-design contract),
+        # but the step can still fail for real reasons (a dead query
+        # is fatal inside the mode under set -euo pipefail, a failed
+        # gh call), so without a guard a burst-step failure above it
+        # would skip the stuck-inprogress measurement for the run.
+        # `always() && steps.list.outcome == 'success'` keeps the
+        # measurement independent of the burst steps' outcomes while
+        # a dead list query still skips this step honestly (its
+        # record legs then read `unknown`, never `clean` - the honest
+        # reading when the API path the stuck-inprogress query shares
+        # is known dead).
+        if: always() && steps.list.outcome == 'success'
+        # The finished-jobs residue class (issue #1544's workflow
+        # half): a run that STARTED, its jobs ran and completed, and
+        # only the run-level record never closed - it sits
+        # `in_progress` forever with `conclusion: null` while the job
+        # history behind it is green. Every layer this repository
+        # runs is blind to it: the monitor and watcher fire on
+        # `workflow_run` completed events (a run stuck in_progress
+        # never completes), `list-runs` queries runs that CONCLUDED
+        # `startup_failure` (a zombie never concludes),
+        # `check-liveness` reads each watched workflow's newest run's
+        # `created_at` - and a stuck in_progress run UPDATES that
+        # timestamp, so a workflow whose runs stick reads as alive -
+        # and `stuck-queued-count` scopes to `status=queued`, which a
+        # run stuck in_progress is outside by definition. The class
+        # is proven real in the org: console's Label Helper run
+        # 30165202220 sat five months `in_progress` behind a green
+        # job while console's own hourly patrol printed "No stuck
+        # workflow runs found" every hour - that patrol queries the
+        # runs endpoint without the `status` filter, so it only ever
+        # inspects the newest 30 runs and a run that stops producing
+        # newer entries sinks below the default page within hours
+        # (console #26612); the tested stuck-inprogress-count mode
+        # closes the same blindness here by construction, the filter
+        # server-side. This repository held zero in_progress zombies
+        # at the landing, so the step is preventive coverage, the
+        # same reading the stuck-queued step's landing carried. The
+        # mode counts runs still `in_progress` older than
+        # STUCK_INPROGRESS_THRESHOLD_HOURS (default 6h); a non-zero
+        # count is the detected state and this step alarms on it
+        # (dedup through the tested select-tracker mode onto the
+        # stable title below) and exits 0 with the record's legs
+        # carrying the detected window (issue #1471's fix retired
+        # the exit-1-by-design contract, so a red job means only a
+        # broken patrol). A dead query exits 1 inside the mode before
+        # any output, so it can never read as a clean window. The
+        # job's existing permissions (actions: read, issues: write)
+        # cover both the query and the comment/create.
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          STUCK_INPROGRESS_OUT="$(scripts/startup_failure_patrol.sh stuck-inprogress-count)"
+          echo "$STUCK_INPROGRESS_OUT"
+          RUN_COUNT="$(printf '%s\n' "$STUCK_INPROGRESS_OUT" | sed -n 's/^run_count=//p')"
+          STUCK_INPROGRESS_ST="$(printf '%s\n' "$STUCK_INPROGRESS_OUT" | sed -n 's/^status=//p')"
+          # Publish the measurement BEFORE the alarm branch (issue
+          # #1317's shape, the stuck, unvalidated and event-caller
+          # steps' own polarity): the outcome record step reads these
+          # legs, so a detected window can never read as a passing
+          # patrol in the one grep-able summary line.
+          echo "count=$RUN_COUNT" >> "$GITHUB_OUTPUT"
+          echo "status=$STUCK_INPROGRESS_ST" >> "$GITHUB_OUTPUT"
+          if [ "$RUN_COUNT" -eq 0 ]; then
+            # The stuck-inprogress arm's action leg (issue #1544's
+            # spec, the #1335 shape on the fifth window): this branch
+            # measured a clean window and filed nothing, and the
+            # output must say so on the same exit path - the summary
+            # step's STUCK_INPROGRESS_ACTION binding must never read
+            # a clean window as "unknown" (not measured) when the
+            # step ran, the same absent-measurement polarity the
+            # status and count legs carry.
+            echo "action=none" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Dedup onto one stable title so a multi-week residue
+          # comments one issue instead of filing one per day. The
+          # selection uses the script's tested select-tracker mode
+          # (#1245), the same shape every alarm step in this workflow
+          # uses.
+          TITLE="Workflow failure: run stuck in_progress after its jobs completed"
+          export SEARCH_TITLE="$TITLE"
+          EXISTING="$(scripts/startup_failure_patrol.sh select-tracker)"
+          BODY_FILE="$GITHUB_WORKSPACE/stuck-inprogress-comment.md"
+          {
+            printf '## Runs stuck in_progress after their jobs completed\n\n'
+            printf 'The patrol found **%s** workflow run(s) still `in_progress` older than the stuck-inprogress threshold (6h) - runs whose jobs ran and completed while the run-level record never closed. Such a run has no conclusion, so no failure-based alert can see it; it updates the newest-run age, so the liveness leg reads it as alive; and on a PR-gating workflow it sits as a pending check with green jobs behind it, silently blocking the merge with no failure to alert on.\n\n' "$RUN_COUNT"
+            printf '| Detail | Value |\n|--------|-------|\n'
+            printf '| **Repository** | `%s` |\n' "$REPOSITORY"
+            printf '| **Detected** | %s |\n' "$(date -u '+%Y-%m-%d %H:%M UTC')"
+            printf '| **Stuck in_progress runs** | %s |\n\n' "$RUN_COUNT"
+            printf 'Re-read the mode by hand:\n\n```bash\n%s\n```\n\n' \
+              "REPOSITORY=$REPOSITORY GH=gh scripts/startup_failure_patrol.sh stuck-inprogress-count"
+            printf 'See the [stuck-inprogress section of the Scheduled Scan Alert Gap runbook](https://github.com/%s/blob/main/runbooks/scheduled-scan-alert-gap/detector-classes.md#a-run-whose-jobs-finished-but-which-never-left-in_progress-stuck-inprogress-class) for triage (the cancel endpoint may answer 409 for terminal residue - a maintainer step).\n' "$REPOSITORY"
+          } > "$BODY_FILE"
+          if [ -n "$EXISTING" ]; then
+            gh issue comment "$EXISTING" --repo "$REPOSITORY" --body-file "$BODY_FILE"
+            echo "action=comment" >> "$GITHUB_OUTPUT"
+          else
+            gh label create "workflow-failure" --repo "$REPOSITORY" \
+              --description "Automated: a workflow-failure class the alert gates cannot see" \
+              --color "d93f0b" 2>/dev/null || true
+            gh issue create --repo "$REPOSITORY" --title "$TITLE" \
+              --label "workflow-failure,bug,lifecycle/frozen" --body-file "$BODY_FILE"
+            echo "action=issue" >> "$GITHUB_OUTPUT"
+          fi
+          rm -f "$BODY_FILE"
+          # The exit-0 alarm branch (issue #1471's preferred fix, the
+          # #8101-era exit-1-by-design contract retired): the outcome
+          # record's status/action legs are the patrol's grep-able
+          # verdict and the class tracker this step files is the alert,
+          # so a detected window no longer reds the job - a red run now
+          # means only "the patrol is broken", which is exactly what
+          # workflow-failure-issue.yml's watch arm exists to report.
+          exit 0
+
       - name: Write patrol outcome record
         # The structured outcome record (the port of console-kb's
         # spec 8 patrol-summary step), placed after every measurement
@@ -629,6 +752,32 @@ jobs:
           # absent-measurement polarity every measurement leg
           # carries.
           EVENT_CALLER_ACTION: ${{ steps.event-caller.outputs.action || (steps.event-caller.outcome == 'failure' && 'query_error' || 'unknown') }}
+          # The fifth window this run measures (issue #1544's workflow
+          # half, the #1400 shape one window over): the
+          # stuck-inprogress step's published legs, read the same
+          # polarity the stuck, unvalidated and event-caller legs
+          # carry. The outputs are written before the alarm branch,
+          # so a detected run (which exits 0 with its legs carrying
+          # the window, the #1471 fix's contract) still reads
+          # `detected`; a step that failed before publishing (the
+          # dead-query arm) has no output and maps to query_error
+          # through the outcome mapping, never to a silent
+          # unknown-as-clean; a skipped step stays unknown (not
+          # measured). The count leg defaults to the literal unknown,
+          # so no leg can ever read as clean/0 by absence.
+          STUCK_INPROGRESS_STATUS: ${{ steps.stuck-inprogress.outputs.status || (steps.stuck-inprogress.outcome == 'failure' && 'query_error' || 'unknown') }}
+          STUCK_INPROGRESS_RUN_COUNT: ${{ steps.stuck-inprogress.outputs.count || 'unknown' }}
+          # The stuck-inprogress arm's action leg (issue #1544's
+          # spec, the #1335 shape on the fifth window): what the
+          # stuck-inprogress step's own branch did - none on the
+          # clean window, comment or issue on the filing arms, both
+          # written before the exit they precede. A step that failed
+          # before publishing (the dead-query arm) has no output and
+          # reads query_error through the outcome mapping, never a
+          # silent none; a skipped step stays unknown (not measured),
+          # the same absent-measurement polarity every measurement
+          # leg carries.
+          STUCK_INPROGRESS_ACTION: ${{ steps.stuck-inprogress.outputs.action || (steps.stuck-inprogress.outcome == 'failure' && 'query_error' || 'unknown') }}
           PATROL_ACTION: ${{ env.PATROL_ACTION || 'unknown' }}
         run: scripts/startup_failure_patrol.sh patrol-summary
 

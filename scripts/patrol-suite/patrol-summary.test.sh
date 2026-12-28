@@ -26,7 +26,7 @@ output=$(REPOSITORY="kubestellar/console-marketplace" PATROL_STATUS="pass" \
   "$SCRIPT" patrol-summary 2>&1)
 code=$?
 assert_exit_code "patrol-summary pass exit" 0 "$code"
-assert_contains "patrol-summary pass record" 'STARTUP_FAILURE_PATROL_SUMMARY: {"level":"info","status":"pass","run_count":"0","stuck_status":"unknown","stuck_run_count":"unknown","stuck_action":"unknown","unvalidated_status":"unknown","unvalidated_run_count":"unknown","unvalidated_action":"unknown","event_caller_status":"unknown","event_caller_run_count":"unknown","event_caller_action":"unknown","lookback_hours":"26","action":"clean_window","repository":"kubestellar/console-marketplace"}' "$output"
+assert_contains "patrol-summary pass record" 'STARTUP_FAILURE_PATROL_SUMMARY: {"level":"info","status":"pass","run_count":"0","stuck_status":"unknown","stuck_run_count":"unknown","stuck_action":"unknown","unvalidated_status":"unknown","unvalidated_run_count":"unknown","unvalidated_action":"unknown","event_caller_status":"unknown","event_caller_run_count":"unknown","event_caller_action":"unknown","stuck_inprogress_status":"unknown","stuck_inprogress_run_count":"unknown","stuck_inprogress_action":"unknown","lookback_hours":"26","action":"clean_window","repository":"kubestellar/console-marketplace"}' "$output"
 assert_not_contains "patrol-summary pass table not on stdout" "## Startup Failure Patrol" "$output"
 assert_contains "patrol-summary table written to step summary" "## Startup Failure Patrol" "$(cat "$ps_summary_file")"
 assert_contains "patrol-summary table status row" "| Status | pass |" "$(cat "$ps_summary_file")"
@@ -187,7 +187,7 @@ assert_not_contains "patrol-summary absent stuck env never reads clean" '"stuck_
 output=$(REPOSITORY="kubestellar/console-marketplace" PATROL_STATUS="pass" \
   RUN_COUNT="0" PATROL_ACTION="clean_window" "$SCRIPT" patrol-summary 2>&1)
 assert_contains "patrol-summary additive record keeps every previous field" \
-  'STARTUP_FAILURE_PATROL_SUMMARY: {"level":"info","status":"pass","run_count":"0","stuck_status":"unknown","stuck_run_count":"unknown","stuck_action":"unknown","unvalidated_status":"unknown","unvalidated_run_count":"unknown","unvalidated_action":"unknown","event_caller_status":"unknown","event_caller_run_count":"unknown","event_caller_action":"unknown","lookback_hours":"26","action":"clean_window","repository":"kubestellar/console-marketplace"}' "$output"
+  'STARTUP_FAILURE_PATROL_SUMMARY: {"level":"info","status":"pass","run_count":"0","stuck_status":"unknown","stuck_run_count":"unknown","stuck_action":"unknown","unvalidated_status":"unknown","unvalidated_run_count":"unknown","unvalidated_action":"unknown","event_caller_status":"unknown","event_caller_run_count":"unknown","event_caller_action":"unknown","stuck_inprogress_status":"unknown","stuck_inprogress_run_count":"unknown","stuck_inprogress_action":"unknown","lookback_hours":"26","action":"clean_window","repository":"kubestellar/console-marketplace"}' "$output"
 
 # A detected stuck window: status stuck is an info-level incident marker
 # that exits 0 - the alarm exit belongs to the stuck step that filed the
@@ -410,7 +410,7 @@ assert_not_contains "patrol-summary absent unvalidated env never reads clean" '"
 output=$(REPOSITORY="kubestellar/console-marketplace" PATROL_STATUS="pass" \
   RUN_COUNT="0" PATROL_ACTION="clean_window" "$SCRIPT" patrol-summary 2>&1)
 assert_contains "patrol-summary additive record keeps every previous field" \
-  'STARTUP_FAILURE_PATROL_SUMMARY: {"level":"info","status":"pass","run_count":"0","stuck_status":"unknown","stuck_run_count":"unknown","stuck_action":"unknown","unvalidated_status":"unknown","unvalidated_run_count":"unknown","unvalidated_action":"unknown","event_caller_status":"unknown","event_caller_run_count":"unknown","event_caller_action":"unknown","lookback_hours":"26","action":"clean_window","repository":"kubestellar/console-marketplace"}' "$output"
+  'STARTUP_FAILURE_PATROL_SUMMARY: {"level":"info","status":"pass","run_count":"0","stuck_status":"unknown","stuck_run_count":"unknown","stuck_action":"unknown","unvalidated_status":"unknown","unvalidated_run_count":"unknown","unvalidated_action":"unknown","event_caller_status":"unknown","event_caller_run_count":"unknown","event_caller_action":"unknown","stuck_inprogress_status":"unknown","stuck_inprogress_run_count":"unknown","stuck_inprogress_action":"unknown","lookback_hours":"26","action":"clean_window","repository":"kubestellar/console-marketplace"}' "$output"
 
 # A detected unvalidated window: status detected is an info-level
 # incident marker that exits 0 - the alarm exit belongs to the
@@ -643,12 +643,96 @@ output=$(REPOSITORY="kubestellar/console-marketplace" PATROL_STATUS="pass" \
 code=$?
 assert_exit_code "patrol-summary unknown event-caller status keeps any action exit" 0 "$code"
 
+# --- patrol-summary: the stuck-inprogress window's legs (issue #1544's
+# workflow half, the #1400 shape on the fifth window): the patrol job
+# measures a FIFTH window - the finished-jobs residue class - and the
+# record must carry its status/count/action legs with the same
+# vocabulary, absent-measurement and pair-coherence polarity the
+# stuck, unvalidated and event-caller legs carry. ---
+output=$(REPOSITORY="kubestellar/console-marketplace" PATROL_STATUS="pass" \
+  RUN_COUNT="0" STUCK_INPROGRESS_STATUS="detected" STUCK_INPROGRESS_RUN_COUNT="4" \
+  STUCK_INPROGRESS_ACTION="issue" GITHUB_STEP_SUMMARY="$ps_summary_file" \
+  "$SCRIPT" patrol-summary 2>&1)
+code=$?
+assert_exit_code "patrol-summary stuck-inprogress detected exit" 0 "$code"
+assert_contains "patrol-summary stuck-inprogress detected record" \
+  '"stuck_inprogress_status":"detected","stuck_inprogress_run_count":"4","stuck_inprogress_action":"issue"' "$output"
+output=$(REPOSITORY="kubestellar/console-marketplace" PATROL_STATUS="pass" \
+  RUN_COUNT="0" STUCK_INPROGRESS_STATUS="clean" STUCK_INPROGRESS_RUN_COUNT="0" \
+  STUCK_INPROGRESS_ACTION="none" "$SCRIPT" patrol-summary 2>&1)
+code=$?
+assert_exit_code "patrol-summary stuck-inprogress clean exit" 0 "$code"
+assert_contains "patrol-summary stuck-inprogress clean record" \
+  '"stuck_inprogress_status":"clean","stuck_inprogress_run_count":"0","stuck_inprogress_action":"none"' "$output"
+# An absent binding reads unknown on all three legs, never clean/0/none
+# (the absent-measurement polarity).
+output=$(REPOSITORY="kubestellar/console-marketplace" PATROL_STATUS="pass" \
+  RUN_COUNT="0" "$SCRIPT" patrol-summary 2>&1)
+assert_contains "patrol-summary stuck-inprogress absent legs read unknown" \
+  '"stuck_inprogress_status":"unknown","stuck_inprogress_run_count":"unknown","stuck_inprogress_action":"unknown"' "$output"
+# An off-vocabulary status reads query_error.
+output=$(REPOSITORY="kubestellar/console-marketplace" PATROL_STATUS="pass" \
+  RUN_COUNT="0" STUCK_INPROGRESS_STATUS="weird" STUCK_INPROGRESS_RUN_COUNT="2" \
+  "$SCRIPT" patrol-summary 2>&1)
+assert_contains "patrol-summary invalid stuck-inprogress status reads as query_error" '"stuck_inprogress_status":"query_error"' "$output"
+# An off-vocabulary action reads query_error (the vocabulary guard).
+output=$(REPOSITORY="kubestellar/console-marketplace" PATROL_STATUS="pass" \
+  RUN_COUNT="0" STUCK_INPROGRESS_STATUS="detected" STUCK_INPROGRESS_RUN_COUNT="1" \
+  STUCK_INPROGRESS_ACTION="filed" "$SCRIPT" patrol-summary 2>&1)
+assert_contains "patrol-summary invalid stuck-inprogress action reads as query_error" '"stuck_inprogress_action":"query_error"' "$output"
+# The dead-query arm: status query_error, count never a zero.
+output=$(REPOSITORY="kubestellar/console-marketplace" PATROL_STATUS="pass" \
+  RUN_COUNT="0" STUCK_INPROGRESS_STATUS="query_error" STUCK_INPROGRESS_RUN_COUNT="unknown" \
+  STUCK_INPROGRESS_ACTION="unknown" "$SCRIPT" patrol-summary 2>&1)
+code=$?
+assert_exit_code "patrol-summary stuck-inprogress query_error exit" 1 "$code"
+assert_contains "patrol-summary stuck-inprogress query_error record" '"stuck_inprogress_status":"query_error"' "$output"
+assert_contains "patrol-summary stuck-inprogress query_error count never a zero" '"stuck_inprogress_run_count":"unknown"' "$output"
+# stuck_inprogress_status pins what its arm's action leg may say (the
+# pair-coherence refusals, one per arm shape).
+output=$(REPOSITORY="kubestellar/console-marketplace" PATROL_STATUS="pass" \
+  RUN_COUNT="0" STUCK_INPROGRESS_STATUS="clean" STUCK_INPROGRESS_RUN_COUNT="0" STUCK_INPROGRESS_ACTION="comment" \
+  "$SCRIPT" patrol-summary 2>&1)
+code=$?
+assert_exit_code "patrol-summary clean stuck-inprogress with filing action exit" 1 "$code"
+assert_contains "patrol-summary clean stuck-inprogress coherence refusal" \
+  "a clean STUCK_INPROGRESS_STATUS requires STUCK_INPROGRESS_ACTION none or unknown (got 'comment')" "$output"
+output=$(REPOSITORY="kubestellar/console-marketplace" PATROL_STATUS="pass" \
+  RUN_COUNT="0" STUCK_INPROGRESS_STATUS="detected" STUCK_INPROGRESS_RUN_COUNT="2" STUCK_INPROGRESS_ACTION="none" \
+  "$SCRIPT" patrol-summary 2>&1)
+code=$?
+assert_exit_code "patrol-summary detected stuck-inprogress with none action exit" 1 "$code"
+assert_contains "patrol-summary detected stuck-inprogress coherence refusal" \
+  "a detected STUCK_INPROGRESS_STATUS requires a filing STUCK_INPROGRESS_ACTION, not none (got 'none')" "$output"
+output=$(REPOSITORY="kubestellar/console-marketplace" PATROL_STATUS="pass" \
+  RUN_COUNT="0" STUCK_INPROGRESS_STATUS="query_error" STUCK_INPROGRESS_RUN_COUNT="unknown" STUCK_INPROGRESS_ACTION="comment" \
+  "$SCRIPT" patrol-summary 2>&1)
+code=$?
+assert_exit_code "patrol-summary query_error stuck-inprogress with measured action exit" 1 "$code"
+assert_contains "patrol-summary query_error stuck-inprogress coherence refusal" \
+  "a query_error STUCK_INPROGRESS_STATUS requires STUCK_INPROGRESS_ACTION unknown or query_error, never a measured action (got 'comment')" "$output"
+# The coherent query_error/query_error pair does not fire the refusal.
+output=$(REPOSITORY="kubestellar/console-marketplace" PATROL_STATUS="pass" \
+  RUN_COUNT="0" STUCK_INPROGRESS_STATUS="query_error" STUCK_INPROGRESS_RUN_COUNT="unknown" STUCK_INPROGRESS_ACTION="query_error" \
+  "$SCRIPT" patrol-summary 2>&1)
+code=$?
+assert_exit_code "patrol-summary coherent stuck-inprogress query_error/query_error exit" 1 "$code"
+assert_not_contains "patrol-summary coherent stuck-inprogress query_error pair does not fire the coherence refusal" \
+  "never a measured action (got 'query_error')" "$output"
+# An unknown status keeps any action (the unbound-measurement case
+# the fallback arms deliver).
+output=$(REPOSITORY="kubestellar/console-marketplace" PATROL_STATUS="pass" \
+  RUN_COUNT="0" STUCK_INPROGRESS_STATUS="unknown" STUCK_INPROGRESS_ACTION="comment" \
+  "$SCRIPT" patrol-summary 2>&1)
+code=$?
+assert_exit_code "patrol-summary unknown stuck-inprogress status keeps any action exit" 0 "$code"
+
 # --- patrol-summary: the record line stays well-formed JSON under a
 # hostile repository string (the JSON half of the #1178 render-escape
 # class; see liveness-summary's hostile-repository section for the
 # rationale - the shared json_escape in patrol_lib.sh, this mode's
 # STARTUP_FAILURE_PATROL_SUMMARY record, the widest record surface: it
-# interpolates eleven json_escape legs, so a dropped escape breaks the
+# interpolates fourteen json_escape legs, so a dropped escape breaks the
 # patrol job's own outcome record) ---
 ps_hostile_repo='ev"il [b](https://evil.example/x)&<i>'
 output=$(REPOSITORY="$ps_hostile_repo" PATROL_STATUS="pass" \

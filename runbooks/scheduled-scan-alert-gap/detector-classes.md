@@ -569,6 +569,136 @@ gh api "repos/kubestellar/console-marketplace/actions/runs?status=queued&per_pag
    changing anything, same as the burst class. The 2026-12-07 19:28Z
    event left zombies in three repositories at once.
 
+## A run whose jobs finished but which never left `in_progress` (stuck-inprogress class)
+
+The stuck-queued class above is a run that never started. Its shadow
+is a run that **started, its jobs ran and completed, and only the
+run-level record never closed**: it sits `in_progress` forever with
+`conclusion: null` while the job history behind it is green. The
+distinction matters twice over. First, detection: every layer this
+repository runs is blind to the class in the same way it is blind to
+the queued zombie - the monitor and watcher fire on `workflow_run`
+**completed** events (a run stuck in_progress never completes),
+`list-runs` queries runs that **concluded** `startup_failure` (a
+zombie never concludes), `check-liveness` reads each watched
+workflow's newest run's `created_at` - and a stuck in_progress run
+**updates that timestamp**, so a workflow whose runs stick reads as
+perfectly alive - and `stuck-queued-count` scopes to `status=queued`,
+which a run stuck in_progress is outside by definition. Second,
+impact: a stuck in_progress run on a PR-gating workflow sits as a
+pending check forever **with green jobs behind it**, silently
+blocking the merge with no failure to alert on - strictly worse than
+the queued shape, where at least no job pretends to have passed.
+
+The class is proven real in the org, not hypothetical:
+kubestellar/console's `Label Helper` run
+[30165202220](https://github.com/kubestellar/console/actions/runs/30165202220)
+(event `issue_comment`) has sat `status=in_progress`,
+`conclusion=null` since **2026-07-25T16:13:43Z** - five months - while
+its one and only job completed `success` seven seconds after the run
+was created. Console's own hourly stuck-detection patrol stayed green
+the entire time because it queries the runs endpoint **without the
+`status` filter**, so it only ever inspects the newest 30 runs (the
+endpoint's default page, sorted `created_at` desc) and a run stuck
+in_progress by definition stops producing newer entries and sinks
+below that fold within hours (console issue
+[#26612](https://github.com/kubestellar/console/issues/26612)). The
+lesson lands on the query shape, not just the class: the filter
+belongs **server-side** (`?status=in_progress`), where GitHub's API
+returns exactly the in_progress set however old its members are -
+which is the shape this repository's mode uses by construction.
+
+This repository held zero in_progress zombies at the mode's landing
+(verified 2026-12-28: the same server-side query returns
+`total_count: 0` here, in console-kb, kubestellar-mcp and homebrew-tap;
+docs held only genuinely-current runs under ten minutes old), so the
+coverage is preventive: land the detector before the class's next
+org-wide event, the same reasoning the stuck-queued detector (#1308)
+and the liveness job (#1169) used.
+
+**Script half (landed).** `scripts/startup_failure_patrol.sh
+stuck-inprogress-count` (issue
+[#1544](https://github.com/kubestellar/console-marketplace/issues/1544)):
+counts runs still `in_progress` older than
+`STUCK_INPROGRESS_THRESHOLD_HOURS` (default 6h; every genuine run in
+this repository finishes in minutes, so 6h is far above any
+legitimate execution) over a server-side `created=*..<before>` window,
+reading the Actions API's server-computed `total_count` (`per_page=1`,
+so a residue set larger than any client page still counts exactly -
+the #846 page-ceiling class, closed by construction), prints one
+`run_count=<N>` line plus one `status=clean|detected` line with gh's
+stderr kept out of both, exits 0 whether the count is zero or
+non-zero (a non-zero count is the detected state; the alarm branch
+belongs to the caller) and exits 1 on a failed or unparsable query or
+a non-numeric threshold - a dead query can never read as a clean
+window. The si1-si9 regression section in
+`scripts/patrol-suite/stuck-inprogress-count.test.sh` holds the query
+shape (the server-side status filter, the closed window, the
+total_count read), the two-line stdout contract, the
+dead-query-fatal polarity and the threshold refusal.
+
+**Workflow half (landed).** The mode runs on every scheduled patrol:
+`startup-failure-patrol.yml`'s patrol job carries a `Check for stuck
+in_progress runs` step (issue #1544's workflow half, landed by the
+workflows-capable lane after the script half's contributor-tier
+landing) in the exact shape the stuck step holds - it runs the mode,
+publishes `count`/`status`/`action` outputs before the alarm branch,
+dedups onto the stable title `Workflow failure: run stuck in_progress
+after its jobs completed` through the tested `select-tracker` mode,
+exits 0 on a detected window (the #1471 contract: a red job means
+only a broken patrol, and a detected window is a green run whose
+tracker is the incident), and binds the
+`STUCK_INPROGRESS_STATUS`/`STUCK_INPROGRESS_RUN_COUNT`/
+`STUCK_INPROGRESS_ACTION` legs in the `Write patrol outcome record`
+step with the #1317/#1335/#1400 polarity (absent means `unknown`,
+never `clean`/`0`/`none`). The patrol's own ordinary failures alert
+through `workflow-failure-issue.yml`, which watches `Startup Failure
+Patrol` by name. The manual check below remains the between-runs
+backstop, and `tests/stuck-inprogress-wiring-drift.test.mjs` holds
+this paragraph, the SLO row and the README row to the wired state in
+both directions, so neither half can silently drift from the other.
+
+### Detecting it manually
+
+```bash
+REPOSITORY=kubestellar/console-marketplace \
+  GH=gh scripts/startup_failure_patrol.sh stuck-inprogress-count
+```
+
+A non-zero count is the alarm. To eyeball the raw data the mode reads:
+
+```bash
+gh api "repos/kubestellar/console-marketplace/actions/runs?status=in_progress&per_page=100" \
+  --jq '.workflow_runs[] | [.id, .name, .created_at, .updated_at] | @tsv'
+```
+
+A run whose `updated_at` is hours behind `created_at` with no
+conclusion is the residue shape; the jobs endpoint
+(`repos/<repo>/actions/runs/<id>/jobs`) shows the completed jobs
+behind it - the discriminator from the stuck-queued class, whose jobs
+endpoint reports `total_count: 0`.
+
+### Triage
+
+1. Read the run's jobs first: a stuck in_progress run's jobs completed
+   (that is the class), so the job logs are readable and green - the
+   failure is in the run-level lifecycle record, not in any workflow
+   file this repository owns.
+2. Cancel the run (Actions UI, or `gh api -X POST
+   repos/kubestellar/console-marketplace/actions/runs/<run-id>/cancel`
+   - a maintainer step; agent tokens are denied the Actions write
+   endpoints). The cancel endpoint may answer `409 Conflict` for a run
+   whose jobs already completed - the terminal-residue refusal the
+   queued class's console runbook documents (#25804) applies here the
+   same way: the run clears only by GitHub-side expiry or a support
+   request, and recording that expectation beats retrying the cancel.
+3. On a PR-gating workflow, the stuck run is a pending check silently
+   blocking the merge: after cancelling (or while waiting on the 409
+   path), re-run or re-push so the gate has a live run to conclude on.
+4. Several repositories of the org stuck in the same window is a
+   GitHub-side incident, not repo-local: corroborate before changing
+   anything, same as the burst and stuck-queued classes.
+
 ## A merge no check ever ran for (merged-without-validation class)
 
 The classes above are failures CI reports. This one is a failure CI
