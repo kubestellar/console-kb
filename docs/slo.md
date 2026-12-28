@@ -163,6 +163,12 @@ Refs #4347 (folded finding).
   `'runbooks/**/*.json' 'runbooks/**/*.yaml' 'runbooks/**/*.yml'`). Recovery
   guidance for the historical incident class remains in
   [`runbooks/incident-response-unsafe-mission-merge.md`](../runbooks/incident-response-unsafe-mission-merge.md).
+  **Direct-child residual (open, #4508)**: those runbooks globs spell a
+  leading double-star segment, which in git's default pathspec semantics
+  requires a subdirectory under `runbooks/` - every shipped runbook mission
+  file is a direct child, so the step still selects nothing for a
+  runbooks-only PR (confirmed on merged PR #4463: the gates reported green
+  having scanned zero of its four changed files).
   **Third known exception**: `Validate Mission Schema` itself has a broader
   version of this same gap, **now fixed** — it used to never validate
   `runbooks/**` at all, on *either* trigger. The scheduled/push `--all` mode
@@ -178,6 +184,11 @@ Refs #4347 (folded finding).
   only)" step to also match `runbooks/**/*.json`/`*.yaml`/`*.yml`. Recovery
   guidance for the historical incident class remains in
   [`runbooks/incident-response-unsafe-mission-merge.md`](../runbooks/incident-response-unsafe-mission-merge.md).
+  **Direct-child residual (open, #4508)**: the same double-star-only form -
+  a direct-child `runbooks/*.json` file is still not selected on the PR
+  trigger, so a runbooks-only PR skips validation exactly as before the
+  #3410 fix (the push/scheduled `--all` sweep is unaffected: it walks the
+  tree).
   **Fourth known exception**: `KB Quality Enforcement`
   (`.github/workflows/kb-quality-enforcement.yml`) had the same
   false-green gap for a third workflow, **now fixed** — its
@@ -196,6 +207,10 @@ Refs #4347 (folded finding).
   `'fixes/**/*.json'`. Recovery guidance for the historical incident
   class remains in
   [`runbooks/incident-response-unsafe-mission-merge.md`](../runbooks/incident-response-unsafe-mission-merge.md).
+  **Direct-child residual (open, #4508)**: the same double-star-only form -
+  a direct-child `runbooks/*.json` file is still not selected, so a
+  runbooks-only PR resolves `files_changed=false` and the scorer is
+  skipped exactly as before the #3633 fix.
   **Fifth known exception**: `Mission Content Validation`
   (`.github/workflows/mission-content-validation.yml`) had the same
   false-green gap for a fourth workflow — its `on.pull_request.paths`
@@ -220,6 +235,10 @@ Refs #4347 (folded finding).
   PR resolves to its real changed files. Recovery guidance for the
   historical incident class remains in the same
   [`runbooks/incident-response-unsafe-mission-merge.md`](../runbooks/incident-response-unsafe-mission-merge.md).
+  **Direct-child residual (open, #4508)**: the same double-star-only form -
+  a direct-child `runbooks/*.json` file is still not selected, so a
+  runbooks-only PR resolves `FILES` to empty and the step validates
+  nothing, exactly the pre-#4210 shape one layer deeper.
   **Dormant-false-error surface (tracked, not an exception)**: `Scan Mission
   Files` (`.github/workflows/scan-missions.yml`) reddens on the
   malicious-content checks for shipped files a PR merely touches - 55 files
@@ -251,6 +270,11 @@ Refs #4347 (folded finding).
   single-star globs (or `:(glob)` magic) added to the five workflow lines,
   which needs a workflows-capable lane; the exact replacement text is in
   the issue.
+  **Direct-child residual (open, #4508)**: its "Find changed files (PR
+  only)" step carries the same double-star-only runbooks globs, so the
+  malicious-content checks also skip every direct-child runbook a PR
+  touches (the catalog ratchet above still catches those files only
+  after merge, and only for the two rulesets it covers).
 
 ### 3. Time-to-detect a bad publish
 
