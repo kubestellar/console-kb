@@ -232,6 +232,25 @@ Refs #4347 (folded finding).
   contributor hitting the red can tell pre-existing catalog debt from a
   finding their diff introduced with one command, and the debt cannot grow
   silently.
+  **Direct-child residual (open, issue
+  [#4508](https://github.com/kubestellar/console-kb/issues/4508))**: the
+  "fifth known exception" fix above closed the `runbooks/**`-omission gap,
+  but the `runbooks double-star json glob` form the five PR-mode gates
+  carry (`scan-missions.yml`, `validate-schema.yml`,
+  `mission-safety-scan.yml`, `mission-content-validation.yml`,
+  `kb-quality-enforcement.yml`) is a bare git pathspec with no glob magic,
+  and in that dialect a leading double-star segment requires a path
+  separator after `runbooks/` - so it selects only files in subdirectories,
+  never a runbook file sitting directly in `runbooks/`. All
+  11 shipped runbooks are direct children of `runbooks/`, so every
+  runbook-only PR still resolves its changed-files diff to an empty list
+  and reports green having scanned nothing (confirmed on PRs #3838 and
+  #4463; the drift suite
+  `scripts/__tests__/runbook-pathspec-drift.test.mjs` proves the semantics
+  against git and pins this wording both directions). The fix needs the
+  single-star globs (or `:(glob)` magic) added to the five workflow lines,
+  which needs a workflows-capable lane; the exact replacement text is in
+  the issue.
 
 ### 3. Time-to-detect a bad publish
 
