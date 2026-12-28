@@ -98,7 +98,7 @@ describe('mission-safety-catalog-scan.mjs main() in-process', () => {
     expect(exitCode).toBe(null)
     // The second pass (issue #4322): the same real tree must also sit
     // at the malicious baseline, or the Scan Mission Files dormant
-    // surface grew past the pinned 55.
+    // surface grew past the pinned baseline.
     expect(parsed.maliciousStatus).toBe('pass')
     expect(parsed.maliciousFiles).toBe(parsed.maliciousBaseline)
     expect(parsed.maliciousFindings).toBeGreaterThan(0)

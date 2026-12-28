@@ -275,12 +275,12 @@ const PR_MODE_BASELINE_FILES = [
   // fixes/multi-cluster/multi-tenancy-setup.json and
   // fixes/security/cve-2026-3864-nfs-csi-path-traversal.json left this
   // list when PR #4511 scoped their official-upstream-command findings
-  // into MALICIOUS_ALLOWLIST (the envoy-entry class): the allow-list
-  // suppresses them in both the PR scan and this catalog pass.
+  // into MALICIOUS_ALLOWLIST (the envoy-entry class), and
+  // fixes/platform-install/install-ollama.json left it via the #4516
+  // repin follow-up (same class): the allow-list suppresses them in
+  // both the PR scan and this catalog pass.
   ['fixes/orbit/orbit-version-drift.json', ['Command injection: $() in string']],
   ['fixes/platform-install/install-kube-burner.json', ['Suspicious curl pipe', 'Suspicious curl pipe']],
-  ['fixes/platform-install/install-ollama.json', ['Suspicious curl pipe', 'Suspicious curl pipe', 'Suspicious curl pipe']],
-  ['fixes/security/cve-2026-3864-nfs-csi-path-traversal.json', ['Suspicious curl pipe', 'Suspicious curl pipe']],
   ['runbooks/install-kubestellar-controller.json', ['Suspicious curl pipe']],
   ['runbooks/verify-cnpg-backup.json', ['Command injection: $() in string']],]
 
