@@ -26,6 +26,15 @@ export const MALICIOUS_ALLOWLIST = [
   // envoy install mission quotes that command verbatim.
   { file: 'fixes/cncf-install/install-envoy.json',
     type: 'Suspicious curl pipe', value: /^curl -L https:\/\/func-e\.io\/install\.sh \| bash$/ },
+  // Official Ollama installer: ollama.com's own download page prescribes
+  // exactly `curl -fsSL https://ollama.com/install.sh | sh` (Linux). The
+  // ollama install mission quotes that command verbatim in its install
+  // step. Entry follows the 2026-12-28 repin PR (#4516): the mission was
+  // dormant debt on the catalog baseline until that PR touched it, and
+  // the PR-facing scan false-errors the moment a PR touches one (class
+  // #3969/#4202/#4204) - the same shape the envoy entry covers.
+  { file: 'fixes/platform-install/install-ollama.json',
+    type: 'Suspicious curl pipe', value: /^curl -fsSL https:\/\/ollama\.com\/install\.sh \| sh$/ },
 ];
 
 /**
