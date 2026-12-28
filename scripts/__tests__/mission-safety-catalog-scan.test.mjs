@@ -85,7 +85,6 @@ const BASELINE_FINDINGS = [
   ['fixes/cncf-install/install-ratify.json', 'Dangerous: kubectl delete targeting protected namespace'],
   ['fixes/cncf-install/install-wasmedge-runtime.json', 'Dangerous: rm -rf with root/home path'],
   ['fixes/platform-install/platform-docker-desktop-k8s.json', 'Dangerous: rm -rf with root/home path'],
-  ['fixes/platform-install/platform-external-dns-operator.json', 'Dangerous: kubectl delete targeting protected namespace'],
   ['fixes/platform-install/platform-microk8s.json', 'References nonexistent Kubernetes version'],
   ['fixes/platform-install/platform-oke.json', 'Dangerous: rm -rf with root/home path'],
   ['runbooks/disaster-recovery.json', 'Dangerous: rm -rf with root/home path'],
@@ -276,7 +275,6 @@ const PR_MODE_BASELINE_FILES = [
   ['fixes/multi-cluster/multi-tenancy-setup.json', ['Privileged container']],
   ['fixes/orbit/orbit-version-drift.json', ['Command injection: $() in string']],
   ['fixes/platform-install/install-kube-burner.json', ['Suspicious curl pipe', 'Suspicious curl pipe']],
-  ['fixes/platform-install/install-ollama.json', ['Suspicious curl pipe', 'Suspicious curl pipe', 'Suspicious curl pipe']],
   ['fixes/security/cve-2026-3864-nfs-csi-path-traversal.json', ['Suspicious curl pipe', 'Suspicious curl pipe']],
   ['runbooks/install-kubestellar-controller.json', ['Suspicious curl pipe']],
   ['runbooks/verify-cnpg-backup.json', ['Command injection: $() in string']],]
