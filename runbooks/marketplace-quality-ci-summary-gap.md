@@ -39,7 +39,7 @@ JSON, and its `overall_status` leg is derived from those counts; a scan step
 that crashed before producing results emits neither. This record's
 `exit_code`, `pass_count` and `mode` legs distinguish a clean run from a
 degraded one and name the mode the invocation actually used (`static`,
-`cross-repo` or `full`) - the auto-qa runbook's "a missing line on a green
+`cross-repo`, `pr` or `full`) - the auto-qa runbook's "a missing line on a green
 run is itself a signal" rule applies to it the same way it applies to
 `AUTO_QA_SUMMARY`.
 
@@ -55,7 +55,9 @@ run is itself a signal" rule applies to it the same way it applies to
 > (2026-12-16T23:23Z): the `static-validation` job's `Run static checks`
 > step log carries `MARKETPLACE_QUALITY_SUMMARY: {"error_count": 0, ...,
 > "mode": "static", "pass_count": 102, ...}` on stdout, and the
-> `card-quality-gate` job's step log carries the `mode: cross-repo` line.
+> `card-quality-gate` job's step log carries the `mode: cross-repo` line
+> (the job's invocation moved to `--mode pr` with the #1510 PR-gate
+> adoption, so runs after that change record `mode: pr`).
 > The documentation half - this runbook, SLO row 28, the README
 > Operational Runbooks row and the
 > [`tests/marketplace-quality-summary-drift.test.mjs`](../tests/marketplace-quality-summary-drift.test.mjs)
@@ -108,7 +110,7 @@ key set and values):
 
 | Key | Meaning |
 |---|---|
-| `mode` | The invocation's mode: `static`, `cross-repo` or `full` (added by the CLI's `summary_line()` call, not by `Results`; issue #1132) |
+| `mode` | The invocation's mode: `static`, `cross-repo`, `pr` or `full` (added by the CLI's `summary_line()` call, not by `Results`; issue #1132; `pr` added by the #1510 PR-gate adoption) |
 | `error_count` | Checks that errored (each entry in `Results.errors`) |
 | `warning_count` | Checks that warned |
 | `info_count` | Informational notes recorded during the run |
@@ -146,7 +148,7 @@ window):
 | Path | Invocation | Record lands | Grep-able in run log |
 |---|---|---|---|
 | `marketplace-quality.yml` `static-validation` job | no `--json` | stdout of the `Run static checks` step | yes (`mode: static`) |
-| `marketplace-quality.yml` `card-quality-gate` job | no `--json` | stdout of the `Run cross-repo quality checks` step | yes (`mode: cross-repo`) |
+| `marketplace-quality.yml` `card-quality-gate` job | no `--json` | stdout of the `Run cross-repo quality checks` step | yes (`mode: pr` since the #1510 adoption; `mode: cross-repo` before it) |
 | `marketplace-auto-qa.yml` nightly scan | `--json ... 2>/tmp/scan-log.txt`, then `cat /tmp/scan-log.txt` (issue #1496) | **stderr, echoed into the step log after the report call** | **yes** (the scan step's echoed log) |
 | By hand | no `--json` | stdout | n/a |
 
@@ -162,6 +164,7 @@ human mode, stderr in `--json` mode):
 ```bash
 python3 scripts/validate_marketplace.py --mode static
 python3 scripts/validate_marketplace.py --mode cross-repo --console-path <path-to-console>
+python3 scripts/validate_marketplace.py --mode pr --console-path <path-to-console>   # the PR-gate invocation, #1510
 ```
 
 ## The nightly path: the stderr leg (landed workflow half)
@@ -236,7 +239,7 @@ flip this Current Status back in the same change.
   since the #1496 landing the nightly scan echoes the scan log and the
   record is greppable there.
 - Unit tests: `tests/test_validate_marketplace_core.py` (75 tests) and
-  `tests/test_validate_marketplace_main.py` (11 tests) - 86 tests total,
+  `tests/test_validate_marketplace_main.py` (14 tests) - 89 tests total,
   both files carrying tests in unittest-style classes, part of the repo's
   `--fail-under=100` gate; the record's own shape is asserted by
   `test_summary_line_emits_grep_friendly_json_record_with_mode` (key set

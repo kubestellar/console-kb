@@ -229,13 +229,14 @@ python3 scripts/validate_marketplace.py --mode static
 python3 scripts/validate_marketplace.py --mode cross-repo --console-path /path/to/console
 ```
 
-**Important:** The CI Marketplace Quality Gate workflow runs `validate_marketplace.py --mode static` on every PR. Running it locally before you push will catch issues early and prevent surprising CI failures.
+**Important:** The CI Marketplace Quality Gate workflow runs `validate_marketplace.py --mode static` (fast job) and `--mode pr` (card-quality job) on every PR. Running the static mode locally before you push will catch issues early and prevent surprising CI failures.
 
 What these checks catch:
 
 - `python3 -m json.tool`: malformed JSON
 - `--mode static`: registry consistency, naming, dashboard grid/shape checks, required fields (matches CI behavior)
 - `--mode cross-repo`: everything in `static`, plus validation that referenced `card_type` values exist in a local `kubestellar/console` checkout
+- `--mode pr`: everything in `cross-repo`, plus the two network arms CI runs on every PR since the #1510 adoption - `downloadUrl` reachability and payload installability (the severity split degrades offline to warnings, so a GitHub outage never blocks a merge)
 
 If you only changed one file, you can also validate it directly:
 
@@ -470,7 +471,7 @@ PRs that touch `registry.json`, `dashboards/**`, `presets/**`, `card-presets/**`
 Current checks include (with the path filters that decide whether a given PR runs them):
 
 - **Validate JSON** (`.github/workflows/validate-json.yml`) — every PR
-- **Marketplace Quality Gate** (`.github/workflows/marketplace-quality.yml`) — every PR; runs `validate_marketplace.py --mode static`
+- **Marketplace Quality Gate** (`.github/workflows/marketplace-quality.yml`) — every PR; runs `validate_marketplace.py --mode static` (static job) and `--mode pr` (card-quality job: cross-repo checks plus the two network arms, #1510)
 - **Python Unit Tests** (`.github/workflows/python-unit-tests.yml`) — `scripts/**`, `tests/**`, registry/asset paths, `runbooks/**`, `README.md`, `.github/**`; runs pytest, the two shell suites (`scripts/test_apply-branch-protection.sh`, `scripts/test_startup_failure_patrol.sh`), and the node drift suites with a hard 100% coverage gate over `scripts/**`
 - **TypeScript Unit Tests** (`.github/workflows/ts-unit-tests.yml`) — `web/src/**` and the shared config files
 - **JSON Fuzzing** (`.github/workflows/fuzz.yml`) — every PR, plus a weekly schedule

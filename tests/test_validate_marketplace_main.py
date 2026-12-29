@@ -403,3 +403,67 @@ class TestPinnedRefReachabilityWiring:
         finally:
             _mod_empty.check_pinned_ref_reachability = orig
         assert calls == [str(base)]
+
+
+class TestPrModeNetworkArms:
+    """Issue #1510, option A: the PR gate adopts the two network arms.
+
+    ``--mode pr`` must run everything ``cross-repo`` runs plus
+    ``check_download_urls`` and ``check_installability`` - a PR that
+    repoints a ``downloadUrl`` at an unreachable or wrong-content target
+    must fail its own PR, not surface in the nightly report up to 24h
+    later. The registry-staleness, theme-consistency and CNCF-coverage
+    arms stay nightly-only (``full``), so the PR gate does not depend on
+    their server-side thresholds. Before the #1510 change ``pr`` was not
+    a mode at all, so these assertions redden on the old argparse
+    choices (the process exits at argument parsing and no arm runs).
+    """
+
+    def test_pr_mode_requires_console_path(self, monkeypatch, tmp_path):
+        base = _make_marketplace(tmp_path)
+        code = _run_main(
+            monkeypatch,
+            ["--mode", "pr", "--marketplace-path", str(base)],
+        )
+        assert code == 1
+
+    def test_pr_mode_runs_the_two_network_arms(self, monkeypatch, tmp_path):
+        base = _make_marketplace(tmp_path)
+        console = _make_console_with_registry(tmp_path)
+        with mock.patch.object(
+            _mod_empty, "check_download_urls"
+        ) as download, mock.patch.object(
+            _mod_empty, "check_installability"
+        ) as installability:
+            _run_main(
+                monkeypatch,
+                [
+                    "--mode", "pr",
+                    "--marketplace-path", str(base),
+                    "--console-path", str(console),
+                ],
+            )
+        download.assert_called_once()
+        installability.assert_called_once()
+
+    def test_pr_mode_skips_the_nightly_only_arms(self, monkeypatch, tmp_path):
+        base = _make_marketplace(tmp_path)
+        console = _make_console_with_registry(tmp_path)
+        with mock.patch.object(
+            _mod_empty, "check_registry_staleness"
+        ) as staleness, mock.patch.object(
+            _mod_empty, "check_theme_consistency"
+        ) as theme, mock.patch.object(
+            _mod_empty, "check_cncf_coverage"
+        ) as cncf:
+            _run_main(
+                monkeypatch,
+                [
+                    "--mode", "pr",
+                    "--marketplace-path", str(base),
+                    "--console-path", str(console),
+                ],
+            )
+        staleness.assert_not_called()
+        theme.assert_not_called()
+        cncf.assert_not_called()

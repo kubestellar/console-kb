@@ -237,8 +237,9 @@ test('both marketplace-quality jobs keep invoking the validator without --json',
   // log, but no longer on stdout where this row's SLO column points),
   // and a job that stops calling the validator kills the record while
   // every doc surface still claims it fires. The two jobs run
-  // --mode static and --mode cross-repo respectively; each job's
-  // invocation block is pinned by name.
+  // --mode static and --mode pr respectively (the card-quality-gate job
+  // adopted the two network arms, issue #1510); each job's invocation
+  // block is pinned by name.
   assert.ok(
     staticJob.includes('validate_marketplace.py'),
     'marketplace-quality.yml\'s static-validation job no longer invokes validate_marketplace.py: the MARKETPLACE_QUALITY_SUMMARY record stopped being emitted on the static job. Restore the invocation or flip the runbook/SLO 28/README rows back in the same change',
@@ -252,8 +253,8 @@ test('both marketplace-quality jobs keep invoking the validator without --json',
     'marketplace-quality.yml\'s card-quality-gate job no longer invokes validate_marketplace.py: the MARKETPLACE_QUALITY_SUMMARY record stopped being emitted on the cross-repo job. Restore the invocation or flip the runbook/SLO 28/README rows back in the same change',
   );
   assert.ok(
-    crossRepoJob.includes('--mode') && crossRepoJob.includes('cross-repo'),
-    'the card-quality-gate job must keep its --mode cross-repo invocation of validate_marketplace.py',
+    crossRepoJob.includes('--mode') && crossRepoJob.includes('pr'),
+    'the card-quality-gate job must keep its --mode pr invocation of validate_marketplace.py (issue #1510 moved the downloadUrl and installability arms into the PR gate)',
   );
   assert.ok(
     !staticJob.includes('--json') && !crossRepoJob.includes('--json'),
