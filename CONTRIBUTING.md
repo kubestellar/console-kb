@@ -122,6 +122,57 @@ The `card_type` must be a card type registered in the Console. The complete, aut
 
 Leave the `downloadUrl` ref as `main` for a new entry; see [Re-pinning the registry](#re-pinning-the-registry) for how the SHA pins are cut. The `sha256` field is the preset file's SHA-256 digest and is required by Console's installer (see the dashboard section above for how to compute it).
 
+## Help-wanted placeholders and graduation
+
+The `presets/` CNCF catalog also grows through a **help-wanted funnel**: a
+CNCF project that console has no card for yet still gets a catalog entry, as
+a placeholder that points contributors at the console-side implementation
+path. This is the standing mechanism (re-affirmed by the #1494 option-A
+ruling: re-seed the funnel rather than retire it), not a one-off.
+
+### Seeding a help-wanted entry
+
+A seed has two halves, kept consistent by CI in both directions:
+
+1. **The preset file** (`presets/cncf-<project>.json`) carries the
+   `_placeholder: true` marker and a `_help_wanted` explanation beside the
+   normal `kc-card-preset-v1` keys (the #1108 pattern — see
+   `presets/cncf-kubeedge.json` for a live example).
+2. **The registry entry** (`registry.json`) carries `"status": "help-wanted"`,
+   the `help-wanted` tag, and an `issueUrl` pointing at an open outreach
+   tracker issue that describes the console-side implementation path (card
+   type, fetcher, demo data).
+
+The pairing invariants
+(`tests/test_placeholder_registry_status_pairing_invariants.py` and
+`tests/test_preset_implemented_not_placeholder_invariants.py`) fail CI if a
+preset carries the `_placeholder` block without its registry `status` or the
+reverse, so a seed always ships both halves in one PR.
+
+### Graduating an entry when console ships the card
+
+When console registers the card type the placeholder has been waiting for,
+graduate the entry — a mechanical edit with five parts:
+
+1. Drop the `_placeholder` and `_help_wanted` keys from the preset file.
+2. Flip the registry entry's `status` to `"available"` and remove the
+   `help-wanted` tag.
+3. Keep the `issueUrl` — it stays as documented history, exactly like every
+   other graduated entry (the #1121 scope note).
+4. Recompute the preset's `sha256` and re-pin the registry — follow
+   [Re-pinning the registry](#re-pinning-the-registry); the integrity gate
+   fails a content edit that lands without its hash.
+5. Add the entry's id to `e2e/console-render-smoke/smoke-sample.json` — the
+   completeness ratchet (`tests/test_smoke_sample_completeness.py`) fails CI
+   if a renderable preset is unsampled — and check the card's i18n keys are
+   present in console's `web/src/locales/en/cards.json` if that mirror lags.
+
+The funnel's history (which generations graduated when, and the rulings
+behind re-seeding) is recorded in
+[`runbooks/scheduled-scan-alert-gap/detector-classes.md`](runbooks/scheduled-scan-alert-gap/detector-classes.md);
+the outreach tracker example showing the full console-side path is
+[#1551](https://github.com/kubestellar/console-marketplace/issues/1551).
+
 ## Submitting a Theme
 
 Themes change the entire look and feel of the console.
