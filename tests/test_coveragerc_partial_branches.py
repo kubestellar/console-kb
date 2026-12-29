@@ -10,8 +10,9 @@ guard whose false arm IS reachable would be silently waved through the
 100% gate if it happens to reuse the spelling. The comment block above
 the pattern still cites ``scripts/validate_marketplace.py:1235``, a file
 that is now a 143-line re-export shim since the #670 split - the guards
-it silenced live at ``scripts/validate_marketplace_lib/cli.py:197`` and
-``:201``.
+it silenced live at ``scripts/validate_marketplace_lib/cli.py:205`` and
+``:210`` (the #1510 PR-gate adoption moved the guards; the numbers were
+197/201 before it).
 
 This suite pins the contract in three directions:
 
@@ -90,10 +91,10 @@ class ScopeTests(unittest.TestCase):
         guarded = _guarded_lines()
         self.assertEqual(
             guarded,
-            {"scripts/validate_marketplace_lib/cli.py": [197, 201]},
+            {"scripts/validate_marketplace_lib/cli.py": [205, 210]},
             "The 'if console_path:' partial-branch exclusion now matches a "
             "different set of lines than the two guards it was filed over "
-            "(cli.py:197 check_installability, cli.py:201 "
+            "(cli.py:205 check_installability, cli.py:210 "
             "check_cncf_coverage, issue #631). coverage.py applies the "
             "pattern to every matching line in scripts/**, so a NEW guard "
             "reusing the spelling is silently exempt from the 100% gate: "
@@ -112,7 +113,7 @@ class CitedSiteTests(unittest.TestCase):
             text,
             ".coveragerc's comment cites validate_marketplace.py:1235, a "
             "file that is a re-export shim since the #670 split; it must "
-            "cite scripts/validate_marketplace_lib/cli.py (lines 197/201) "
+            "cite scripts/validate_marketplace_lib/cli.py (lines 205/210) "
             "so a reader can find the excluded guards",
         )
 
@@ -121,7 +122,8 @@ class ReachabilityTests(unittest.TestCase):
     def test_the_excluded_guards_sit_inside_full_mode(self):
         """Re-derive the exclusion's justification from the source.
 
-        Both guards must sit inside the ``if args.mode == "full":`` block
+        Both guards must sit inside the ``if args.mode in ("pr", "full"):``
+        block (issue #1510 moved the two network arms into the PR gate)
         and after the mode/``--console-path`` guard that exits first, so
         the false arms stay unreachable from the CLI contract. A refactor
         that moves a guard out from under that block makes its false arm
@@ -143,22 +145,27 @@ class ReachabilityTests(unittest.TestCase):
             "partial-branch exclusion's reachability argument no longer "
             "holds - re-evaluate it (issue #631's shape)",
         )
-        full_line = next(
+        network_line = next(
             (
                 i
                 for i, line in enumerate(lines, start=1)
-                if re.match(r'\s*if args\.mode == "full":', line)
+                if re.match(r'\s*if args\.mode in \("pr", "full"\):', line)
             ),
             None,
         )
-        self.assertIsNotNone(full_line, "cli.py lost its full-mode block")
-        for ln in (197, 201):
+        self.assertIsNotNone(
+            network_line,
+            "cli.py lost its pr/full network-checks block (issue #1510); "
+            "re-derive the partial-branch exclusion's reachability "
+            "argument before trusting it",
+        )
+        for ln in (205, 210):
             self.assertGreater(
                 ln,
-                full_line,
+                network_line,
                 f"the excluded guard at cli.py:{ln} no longer sits inside "
-                "the full-mode block; its false arm may now be reachable "
-                "and the exclusion hides a real coverage gap",
+                "the pr/full network-checks block; its false arm may now "
+                "be reachable and the exclusion hides a real coverage gap",
             )
 
 

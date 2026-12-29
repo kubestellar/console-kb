@@ -61,7 +61,8 @@ def build_arg_parser():
     import argparse
 
     parser = argparse.ArgumentParser(description="Marketplace quality gate")
-    parser.add_argument("--mode", choices=["static", "cross-repo", "full"],
+    parser.add_argument("--mode",
+                       choices=["static", "cross-repo", "pr", "full"],
                        default="static", help="Validation mode")
     parser.add_argument("--console-path", help="Path to console repo checkout")
     parser.add_argument("--json", action="store_true", help="Output JSON")
@@ -112,8 +113,8 @@ def main(
     base = os.path.abspath(args.marketplace_path)
     results = Results()
 
-    if args.mode in ("cross-repo", "full") and not args.console_path:
-        print("ERROR: --console-path is required for cross-repo and full modes")
+    if args.mode in ("cross-repo", "pr", "full") and not args.console_path:
+        print("ERROR: --console-path is required for cross-repo, pr and full modes")
         sys.exit(1)
 
     console_path = os.path.abspath(args.console_path) if args.console_path else None
@@ -169,7 +170,7 @@ def main(
 
     # ── Cross-repo checks ──
     known_types = set()
-    if args.mode in ("cross-repo", "full") and console_path:
+    if args.mode in ("cross-repo", "pr", "full") and console_path:
         log("\n=== Cross-Repo Quality Checks ===")
         _t0 = time.perf_counter()
         known_types = check_card_type_existence(base, console_path, results)
@@ -183,9 +184,16 @@ def main(
         check_cors_proxy(base, console_path, known_types, results)
         results.record_timing("cross-repo", time.perf_counter() - _t0)
 
-    # ── Nightly-only checks ──
-    if args.mode == "full":
-        log("\n=== Nightly Checks ===")
+    # ── Nightly checks (downloadUrl reachability + installability run in
+    # pr mode too: issue #1510's decision, option A - a PR that repoints a
+    # downloadUrl at an unreachable or wrong-content target must fail its
+    # own PR, not surface in the nightly report up to 24h later. The
+    # severity split already degrades offline to visible skips and
+    # warnings rather than false reds, so a GitHub-raw outage shows as a
+    # red 'unreachable' warning (exit 2), never a blocked merge.) ──
+    if args.mode in ("pr", "full"):
+        log("\n=== Network Checks ===" if args.mode == "pr"
+            else "\n=== Nightly Checks ===")
         _t0 = time.perf_counter()
         check_download_urls(base, results)
         # Installable-target gate (epic #1079's last item, issue #1134):
@@ -196,10 +204,11 @@ def main(
         # runs beside check_cncf_coverage.
         if console_path:
             check_installability(base, results, console_path)
-        check_registry_staleness(base, results, pin_matches_tree=pin_matches_tree)
-        check_theme_consistency(base, results)
-        if console_path:
-            check_cncf_coverage(base, console_path, results)
+        if args.mode == "full":
+            check_registry_staleness(base, results, pin_matches_tree=pin_matches_tree)
+            check_theme_consistency(base, results)
+            if console_path:
+                check_cncf_coverage(base, console_path, results)
         results.record_timing("nightly", time.perf_counter() - _t0)
 
     # ── Output ──
@@ -215,7 +224,7 @@ def main(
     if args.github_summary:
         with open(args.github_summary, "a") as f:
             f.write(results.summary_md())
-            if args.mode in ("cross-repo", "full") and console_path:
+            if args.mode in ("cross-repo", "pr", "full") and console_path:
                 table = generate_quality_table(base, console_path, known_types, results)
                 if table:
                     f.write("\n" + table + "\n")
