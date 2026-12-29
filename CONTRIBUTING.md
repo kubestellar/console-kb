@@ -27,7 +27,7 @@ Users import these fixes into KubeStellar Console to:
 
 1. Use KubeStellar Console's AI Missions to solve a Kubernetes problem
 2. Test and validate the mission works in your environment
-3. Export the mission via **AI Missions → Export**
+3. Save the resolution from the mission chat (*Save this resolution for next time?*), then export it from the **All Saved** history (download icon) or use the row's **Submit** button (book icon) to open a pre-filled PR against this repository
 
 ### 2. Prepare Your Fixer File
 

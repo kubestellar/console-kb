@@ -44,14 +44,14 @@ Explore the [`fixes/`](fixes/) directory to find community-contributed AI missio
 ### Import a Fix
 
 1. Copy the fix file from this repository (mission files are JSON; hand-authored YAML submissions are also accepted, see [CONTRIBUTING.md](CONTRIBUTING.md))
-2. In KubeStellar Console, go to **AI Missions → Import**
-3. Paste or upload the fix file
+2. In KubeStellar Console, open the **AI Missions** panel (the sparkle icon in the top navbar), click the **+** button, and choose **Browse Community** — this repository's catalog opens as the *KubeStellar Community* tree
+3. Either drag the copied file onto the *Drop mission file (JSON, YAML, MD) or click to browse* zone at the bottom of the sidebar, or click the download icon on any listed mission file to import it directly
 4. The mission is ready to run in your environment
 
 ### Share Your Fix
 
 1. Create a successful AI mission in KubeStellar Console
-2. Export it via **AI Missions → Export**
+2. Save the resolution, open it from the mission's **All Saved** history, and use the row's **Submit** button (book icon, titled *Submit to KB* in its dialog) to open a pre-filled PR against this repository, or the export button (download icon) to download the mission JSON
 3. Fork this repo and add your fix to the appropriate category under `fixes/`
 4. Submit a PR with a description of what the mission fixes
 
@@ -86,7 +86,7 @@ Browse [`runbooks/`](runbooks/) or start with [`runbooks/README.md`](runbooks/RE
 | [`postmortem-2026-09-pr-verifier-chronic-startup-failure.md`](runbooks/postmortem-2026-09-pr-verifier-chronic-startup-failure.md) | Retrospective covering `pr-verifier.yml`'s five recorded `startup_failure` incidents since June 2026 (fifth and last fixed 2026-09-17 by #3441) and why no safeguard against recurrence has been added. |
 | [`POSTMORTEM_TEMPLATE.md`](runbooks/POSTMORTEM_TEMPLATE.md) | Template for writing up any repository-operations incident. |
 
-You can import runbooks into KubeStellar Console the same way you import fixes: copy the mission file, open **AI Missions → Import**, and upload or paste the JSON payload.
+You can import runbooks into KubeStellar Console the same way you import fixes: copy the mission file, open the **AI Missions** panel's **Browse Community** browser (see [Import a Fix](#import-a-fix)), and drop the JSON payload into the sidebar's upload zone.
 
 See [`docs/slo.md`](docs/slo.md) for the SLIs/SLOs behind the mission index publish/validation pipeline these incident-response runbooks protect.
 
