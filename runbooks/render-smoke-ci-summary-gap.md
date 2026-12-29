@@ -68,7 +68,7 @@ A single-line `RENDER_SMOKE_SUMMARY: {...}` JSON record with fixed keys only:
 | `sample_total` | Sum of the three (the number of Playwright tests a run generates) |
 | `registry_entries_total` | Entries in `registry.json` (`items` + `presets`) |
 | `registry_coverage_pct` | `sample_total / registry_entries_total`, one decimal |
-| `tests_passed` / `tests_failed` / `tests_flaky` / `tests_skipped` | Playwright counts, folded from the JSON report console's own CI reporter config writes (`console-pinned/web/test-results/results.json`) when present; all zero and `test_status` from `--test-status` when not |
+| `tests_passed` / `tests_failed` / `tests_flaky` / `tests_skipped` | Playwright counts, folded from the JSON report console's own CI reporter config writes (`console-pinned/web/test-results/results.json`) when present; all zero and `test_status` from `--test-status` when not. `tests_flaky` is a first-attempt failure the CI retry erased (Playwright's `retries: 1`), so the run stays green: a non-zero value is normal single-run noise, but a STREAK of non-zero values is the [masked-flaky class](./scheduled-scan-alert-gap/detector-classes.md#a-green-run-whose-first-attempt-failure-the-retry-erased-masked-flaky-class) with its own detector (`scripts/startup_failure_patrol.sh flaky-render-smoke-count`, issue #1555) - the recorded instance ran 26 consecutive green runs each `tests_flaky: 1` |
 | `test_status` | `pass` / `fail` / `unknown` |
 | `overall_status` | `fail` when any sample id fails to resolve against `registry.json` or the run failed; else `pass` |
 

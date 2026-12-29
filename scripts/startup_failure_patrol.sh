@@ -733,6 +733,23 @@
 #                       STUCK_INPROGRESS_ACTION_VOCABULARY is
 #                       treated as "query_error", the same refusal
 #                       arm every action leg carries.
+#   FLAKY_RUNS_TO_READ - flaky-render-smoke-count only: how many of
+#                       the most recent completed console-render-smoke
+#                       runs the masked-flaky streak walk reads
+#                       (default 26, the measured depth of the live
+#                       nodes-overview streak the mode was filed over:
+#                       26 consecutive green runs each carrying
+#                       tests_flaky 1 from 2026-12-23 through
+#                       2026-12-29; at most 100, the Actions runs
+#                       endpoint's per_page ceiling - a larger value
+#                       is refused, never silently clamped, because
+#                       the walk would read only the newest 100 runs
+#                       while claiming more). A non-numeric, zero or
+#                       over-100 value fails loudly exactly like a
+#                       malformed STUCK_THRESHOLD_HOURS, for the same
+#                       false-all-clear reason: a walk whose bound
+#                       does not parse (or exceeds what one page can
+#                       serve) must not read as a clean streak.
 #   LIVENESS_STATUS   - liveness-summary only: "pass" (the check
 #                       succeeded, zero late workflows), "late" (the
 #                       check succeeded, one or more workflows late -
@@ -865,6 +882,16 @@
 # 1 on a failed or unparsable query, a non-numeric
 # STUCK_INPROGRESS_THRESHOLD_HOURS, or a missing env var so a dead
 # query can never read as a clean window.
+# flaky-render-smoke-count exit status: 0 on a successful walk whether
+# the streak is zero or non-zero (a non-zero streak is the detected
+# state, not a mode failure; the alarm branch belongs to the caller),
+# 1 on a failed or unparsable run-list, job or log query, a non-numeric,
+# zero or over-100 FLAKY_RUNS_TO_READ, or a missing env var, so a dead
+# walk can never read as a clean streak. A walked run whose log carries
+# no RENDER_SMOKE_SUMMARY line - including a completed run with no jobs
+# at all (a cancelled PR-leg run or a zero-job failure run, whose empty
+# jobs array the walk discriminates from an unparsable one) - ends the
+# streak and exits 0 (absent evidence is neither flaky nor clean).
 # audit-tracker-closes exit status: 0 on a successful audit (clean or
 # with historical violations), 1 on a failed query (a dead query must
 # never read as a clean audit) or a possibly-truncated comment page
@@ -933,6 +960,9 @@ case "$mode" in
   stuck-inprogress-count)
     . "${MODES_DIR}/stuck-inprogress-count.sh"
     ;;
+  flaky-render-smoke-count)
+    . "${MODES_DIR}/flaky-render-smoke-count.sh"
+    ;;
   badge-ratchet)
     . "${MODES_DIR}/badge-ratchet.sh"
     ;;
@@ -946,7 +976,7 @@ case "$mode" in
     . "${MODES_DIR}/event-caller-clean-window-body.sh"
     ;;
   *)
-    echo "startup_failure_patrol.sh: unknown mode '$mode' (expected list-runs|patrol-body|check-liveness|check-issue-urls|select-tracker|clean-window-body|patrol-summary|liveness-summary|funnel-summary|audit-tracker-closes|stuck-queued-count|stuck-inprogress-count|badge-ratchet|merged-fork-unvalidated-count|event-caller-failure-count|event-caller-clean-window-body)" >&2
+    echo "startup_failure_patrol.sh: unknown mode '$mode' (expected list-runs|patrol-body|check-liveness|check-issue-urls|select-tracker|clean-window-body|patrol-summary|liveness-summary|funnel-summary|audit-tracker-closes|stuck-queued-count|stuck-inprogress-count|flaky-render-smoke-count|badge-ratchet|merged-fork-unvalidated-count|event-caller-failure-count|event-caller-clean-window-body)" >&2
     exit 1
     ;;
 esac

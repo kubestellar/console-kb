@@ -1439,3 +1439,158 @@ gh api "repos/kubestellar/console-marketplace/actions/runs?status=startup_failur
    with `PATROL_RUN_URL` set, and
    `tests/event-caller-clean-window-drift.test.mjs` holds this
    paragraph to whichever state is true.
+
+
+## A green run whose first-attempt failure the retry erased (masked-flaky class)
+
+Every alerting layer this repository has keys on a run's CONCLUSION:
+`workflow-failure-issue.yml` fires on `conclusion == 'failure'`, the
+watcher watches the monitor, and the patrol's arms query concluded
+failure states. A green `console-render-smoke.yml` run whose Playwright
+test failed its FIRST attempt and passed only on the retry
+(`retries: 1` in console's pinned `playwright.config.ts`, CI-only) is
+recorded as `tests_flaky: 1` in the run's
+`RENDER_SMOKE_SUMMARY` record - and nothing reads that leg: the
+record's fixed-key contract (SLO 15) has no consumer for the flaky
+count, the workflow stays green so no alert fires, and the Summary-tab
+table shows the count with no interpretation. A one-run flake is
+normal CI noise. A STREAK is a real defect wearing green: the same
+test failing its first attempt on every run means the tested surface
+has a deterministic or load-dependent bug that the retry happens to
+paper over on the second page load, and the only observable that
+distinguishes the two - the streak of consecutive flaky-bearing green
+runs - was invisible until the mode below landed.
+
+**The recorded instance (measured 2026-12-29, the mode's filing
+evidence):** the dashboard `"nodes-overview"` render test
+(`e2e/marketplace-smoke/marketplace-render.spec.ts:140`, the test the
+smoke sample generates for the `nodes-overview` dashboard entry) has
+failed its first attempt with the IDENTICAL error on 26 consecutive
+green runs from run [51282757542](https://github.com/kubestellar/console-marketplace/actions/runs/51282757542)
+(2026-12-23T08:06Z, the first fully-deterministic day) through run
+[52448552310](https://github.com/kubestellar/console-marketplace/actions/runs/52448552310)
+(2026-12-29T04:25Z): `Minified React error #311` - "Should have a
+queue. You are likely calling Hooks conditionally" - thrown from the
+`node_status` unified card's data-hook call chain, caught by the card
+error boundary, and logged as
+`[DynamicCard:smoke-nodes-overview-0] Render error`. Every one of
+those runs concluded `success` with `tests_flaky: 1` in its record.
+Two cancelled PR-leg runs interleaved on 2026-12-27
+([52075029671](https://github.com/kubestellar/console-marketplace/actions/runs/52075029671),
+[52074123036](https://github.com/kubestellar/console-marketplace/actions/runs/52074123036),
+the `concurrency` group's `cancel-in-progress` on `pull_request`)
+carry `tests_flaky: 0` because they were cancelled before the test
+step ran, so the mode's consecutive-streak reading over ALL completed
+runs is 13 (broken by the cancels) while the success-only census is
+26 - both are true, and the tracker body carries both numbers. The
+flake was intermittent before 2026-12-23 (first-attempt failures on
+2026-12-18, 20, 23 among clean runs) from the day the dashboard
+landed in the sample (2026-12-17, PR #1424's `0f1be34`), turning
+deterministic on the 2026-12-23 08:06Z scheduled run with no
+repository-side change in the window - the trigger is the pinned
+console build's chunk-load timing, not marketplace content.
+
+**Root cause (console-side, outside this repository's tree):** the
+`node_status` card type is rendered by the pinned console's
+`makeUnifiedEntry('node_status')` adapter
+(`web/src/components/cards/cardRegistry.core.ts`), which mounts
+`UnifiedCard` DIRECTLY - bypassing `UnifiedCardAdapter`, the only
+consumer of `useDataHookRegistryVersion()`'s remount key. `main.tsx`
+renders the app first and dynamic-imports
+`lib/unified/registerHooks` (~300 KB) in the background, so
+`UnifiedCard`'s first render can precede hook registration:
+`useHookDataSourceInternal` then returns the loading result WITHOUT
+calling the registered hook (fewer React hooks), and when
+registration lands mid-instance the next render calls `useNodes()`
+whose `useState` calls grow the hook count of a LIVE component
+instance - the exact Rules-of-Hooks violation React error #311
+reports. The second attempt passes because the page reloads and the
+registration has usually completed before the card mounts. The fix
+belongs in kubestellar/console (make the `makeUnifiedEntry` adapter
+consume the registry-version remount key, or register the resource
+hooks synchronously); nothing in this repository can fix it, only
+detect it - which is what the mode below does.
+
+**Status:** the script half has landed;
+`scripts/startup_failure_patrol.sh flaky-render-smoke-count` walks
+the newest `FLAKY_RUNS_TO_READ` (default 26, the measured live
+streak; at most 100 - the Actions runs endpoint's `per_page` ceiling,
+which the endpoint clamps silently, so an over-100 bound is refused
+loudly rather than under-walked) completed `console-render-smoke.yml`
+runs, reads each run's job log for its `RENDER_SMOKE_SUMMARY` line,
+and counts the consecutive flaky-bearing runs from the newest back (a
+run whose log carries no record line, or whose record reads
+`tests_flaky: 0`, ends the streak honestly: absent evidence is
+neither flaky nor clean - and so does a completed run with NO jobs at
+all, the cancelled PR-leg or zero-job-failure shape the
+conclusion-less `status=completed` walk meets during PR-heavy
+windows, whose empty jobs array the mode discriminates from an
+unparsable one so the break is a streak-break, never an exit-1 that
+would kill the class's only detector). A failed run-list, job or log
+query is fatal (exit 1), so a dead walk can never read as a clean
+streak. The mode exits 0 on both windows - a non-zero streak is the
+detected state, the alarm branch belongs to the caller. The workflow
+half - a `Check for masked-flaky green runs` step in the patrol job
+invoking the mode, deduping onto the stable
+title "Workflow failure: render-smoke flaky streak behind green runs"
+through the tested `select-tracker` mode, exiting 0 on a detected
+window, and binding the `FLAKY_RENDER_SMOKE_STATUS` /
+`FLAKY_RENDER_SMOKE_STREAK` / `FLAKY_RENDER_SMOKE_ACTION` legs in the
+outcome record with the #1317/#1335/#1400 polarity - needs a
+workflows-permission lane; the exact step text follows the
+stuck-inprogress step's shape verbatim with the mode, title and leg
+names above. Until it lands, the manual check below is the class's
+only detector.
+
+### Detecting it manually
+
+```bash
+REPOSITORY=kubestellar/console-marketplace \
+  GH=gh FLAKY_RUNS_TO_READ=26 \
+  scripts/startup_failure_patrol.sh flaky-render-smoke-count
+```
+
+A detected window prints `flaky_streak=<N>` then `status=detected`;
+a clean window prints `flaky_streak=0` then `status=clean`. The mode
+exits 0 in both cases - the streak is the output, not a failure - and
+exits 1 only when a query fails or a record leg does not parse (a
+completed run with no jobs breaks the streak like a record-less log,
+it is not a failure), so a
+dead check never reports a false all-clear. To eyeball the raw
+evidence the walk reads (one run's record line):
+
+```bash
+gh api "repos/kubestellar/console-marketplace/actions/runs/<run_id>/jobs" \
+  --jq 'if (.jobs | length) == 0 then "no jobs (cancelled or never-started run)" else (.jobs[0].id | tostring) end' | xargs -I{} \
+  gh api "repos/kubestellar/console-marketplace/actions/jobs/{}/logs" \
+  --allow-escape-sequences | grep RENDER_SMOKE_SUMMARY
+```
+
+### Triage
+
+1. Read the failing test's name in the run's flaky block (the
+   `1 flaky` line under the Playwright verdict): a streak whose every
+   member names the SAME test is a deterministic defect (this class);
+   a streak with rotating names is runner noise.
+2. Open the oldest run of the streak and read its first-attempt error
+   text: it names the component and the error code (the recorded
+   instance is React #311 from `node_status`'s unified-card path).
+3. If the root cause is console-side (the recorded instance is), file
+   it in kubestellar/console naming the pinned SHA this repository's
+   render-smoke runs exercise, and keep this repository's tracker
+   open until the pin bumps past the fix and the streak reads zero.
+4. If the root cause is marketplace-side (a dashboard in the sample
+   triggers a console bug only for its card set), the fix is the
+   dashboard's or the sample's, and the tracker closes when the
+   streak reads zero after the fix lands.
+
+### Recovery
+
+Fix the underlying first-attempt failure (there is no
+marketplace-side recovery for a console-side hook-order race beyond
+bumping the console pin past the console fix). The streak clears on
+the first run whose record reads `tests_flaky: 0`; the tracker's
+close follows the all-clear contract - a patrol run's record reading
+`flaky_render_smoke_status: clean` (or the mode by hand reading
+`flaky_streak=0, status=clean`) is the evidence a maintainer closes
+on.
