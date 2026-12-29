@@ -129,7 +129,7 @@ The `registry.json` file is the source of truth for the marketplace UI. Each ent
 | `name` | string | Display name |
 | `description` | string | Short description (1-2 sentences) |
 | `author` | string | GitHub username or org |
-| `authorGithub` | string? | GitHub handle for the author link, when the entry credits an individual (45 of 80 entries) |
+| `authorGithub` | string? | GitHub handle for the author link, when the entry credits an individual (45 of 83 entries) |
 | `version` | string | Semver version |
 | `sha256` | string | SHA-256 of the asset file (64 lowercase hex chars); Console's installer refuses to install an entry without it (`MissingIntegrityError`), and CI fails a PR whose hash does not match the file — see [CONTRIBUTING.md](CONTRIBUTING.md) |
 | `downloadUrl` | string | URL to the JSON file (leave the ref as `main` on a new entry; CI re-checks it and maintainers re-pin after merge) |
@@ -137,11 +137,11 @@ The `registry.json` file is the source of truth for the marketplace UI. Each ent
 | `cardCount` | number | Number of cards (0 for themes) |
 | `type` | string | One of: `dashboard`, `card-preset`, `theme` |
 | `themeColors` | string[]? | Preview hex colors for theme items (drives the theme preview swatches) |
-| `status` | string? | `available` or `help-wanted` (69 of 80 entries); drives the help-wanted card styling and the Get-involved lane |
-| `cncfProject` | object? | `{ maturity, category, website? }` on `cncf-*` presets (68 of 80 entries); drives the CNCF maturity badge and the category filter chip |
-| `difficulty` | string? | `beginner`, `intermediate`, or `advanced` (38 of 80); drives the difficulty badge |
-| `skills` | string[]? | Skill names shown as pills (38 of 80) |
-| `issueUrl` | string? | Link to the entry's contribution issue in a `kubestellar/*` tracker (38 of 80); drives the Get-involved link |
+| `status` | string? | `available` or `help-wanted` (72 of 83 entries); drives the help-wanted card styling and the Get-involved lane |
+| `cncfProject` | object? | `{ maturity, category, website? }` on `cncf-*` presets (71 of 83 entries); drives the CNCF maturity badge and the category filter chip |
+| `difficulty` | string? | `beginner`, `intermediate`, or `advanced` (41 of 83); drives the difficulty badge |
+| `skills` | string[]? | Skill names shown as pills (41 of 83) |
+| `issueUrl` | string? | Link to the entry's contribution issue in a `kubestellar/*` tracker (41 of 83); drives the Get-involved link |
 | `screenshot` | string? | URL to a screenshot image the card renders as its thumbnail when present. No entry in this registry has ever carried it (dashboards use a `screenshot.png` file next to the asset per [CONTRIBUTING.md](CONTRIBUTING.md) instead, which CI does not check) — the field is part of the Console contract, so it is listed here for completeness |
 
 The optional fields' allowed values are pinned by `tests/test_registry_optional_field_invariants.py` in this repository.
