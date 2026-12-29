@@ -240,6 +240,16 @@ const SPLIT_HALVES = [
     // part the script must keep defining is the record it emits.
     scriptNeedle: 'pr-verifier-summary',
   },
+  {
+    name: 'stuck-inprogress patrol step',
+    modeString: 'startup-failure-patrol.mjs stuck-inprogress-count',
+    specHeading:
+      '### Spec 23: `startup-failure-patrol.yml` stuck-inprogress step (the finished-jobs residue class)',
+    script: 'scripts/startup-failure-patrol.mjs',
+    // The invocation names the script's own file; the load-bearing
+    // part the script must keep defining is the mode's case arm.
+    scriptNeedle: "case 'stuck-inprogress-count'",
+  },
 ]
 
 describe('workflow-half tracker drift guards', () => {

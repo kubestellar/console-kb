@@ -206,9 +206,12 @@ describe('pr-verifier-summary wiring doc drift', () => {
     // runbook-spec-count-drift.test.mjs derives the highest spec
     // number from the headings; this pin holds the index row this
     // spec's section exists beside, so the row and the section cannot
-    // drift apart through this suite's subject either.
+    // drift apart through this suite's subject either. The row reads
+    // the inventory's CURRENT top (spec 23, the stuck-inprogress step
+    // issue #4528 landed), so this pin and the derivation suite agree
+    // instead of pinning two different numbers.
     expect(spec).toMatch(/^### Spec 22:/m)
-    expect(index).toContain('specs 1-22')
+    expect(index).toContain('specs 1-23')
   })
 
   it('while the workflow half is unwired, the workflow carries no summary step (the grep-for-it diagnostic stays true)', () => {

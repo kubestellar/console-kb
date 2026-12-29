@@ -3223,3 +3223,144 @@ PR_VERIFIER_JOB_STATUS=success PR_VERIFIER_CHECKED=both \
   this spec's entry from the moment this section exists (the suite
   derives its list from the runbook's own spec headings, so the
   enumeration test needs no separate refresh).
+
+
+### Spec 23: `startup-failure-patrol.yml` stuck-inprogress step (the finished-jobs residue class)
+
+**Landed** (both halves: the script half by PR #4518, the workflow
+half applied from issue
+[#4528](https://github.com/kubestellar/console-kb/issues/4528) by the
+workflows-capable lane): `.github/workflows/startup-failure-patrol.yml`
+carries the `Check for stuck in-progress runs` step - the
+stuck-queued step's twin - inserted after the `Check for stuck queued
+runs` step and before the `Check for merged-without-validation runs`
+step. The step YAML below is the wiring that landed, kept here as the
+record of what runs; the contract it holds is pinned in both
+directions by
+`scripts/__tests__/stuck-inprogress-wiring-doc-drift.test.mjs` (the
+landed arm asserts the invoking workflow carries the alarm branch's
+`exit 1` and that the not-yet wording is gone from `docs/slo.md` and
+the detection section, in the same PR that landed the step - the
+condition this landing satisfied).
+
+```yaml
+      - name: Check for stuck in-progress runs
+        # The finished-jobs residue class (the #4457 folded
+        # finding's workflow half, PR #4518's script half one change
+        # earlier):
+        # a run whose jobs ran and completed while the run-level
+        # record never closed sits `in_progress`,
+        # `conclusion=null`, forever - no conclusion for any
+        # conclusion-reading arm to see (the alert's workflow_run
+        # arms fire on completed events, list-runs queries
+        # startup_failure, the unvalidated and event-caller windows
+        # filter concluded runs), and a live-looking age every
+        # liveness read treats as activity, so a workflow whose
+        # every run sticks reads as perfectly alive. The
+        # stuck-queued step above queries status=queued, which this
+        # class is outside by definition. The class is org-proven:
+        # console's Label Helper run 30165202220 sat five months
+        # in_progress behind a green job while console's own hourly
+        # patrol printed "No stuck workflow runs found" (console
+        # #26612). This repository held zero at the script half's
+        # landing, so the step is preventive coverage, the same
+        # reading the stuck-queued step's landing carried. The
+        # count comes from the regression-tested
+        # stuck-inprogress-count mode of
+        # scripts/startup-failure-patrol.mjs: the server-side
+        # created=*.. window (STUCK_INPROGRESS_THRESHOLD_HOURS,
+        # default 6, far above any legitimate job duration here)
+        # excludes legitimately-executing young runs, and the exit
+        # contract mirrors the stuck-queued twin - 0 on a
+        # successful query whether the count is zero or non-zero
+        # (the alarm branch belongs to this step), 1 on a failed
+        # or unparsable query or a malformed threshold, which reds
+        # the patrol job instead of reading as a clean window.
+        # The mode prints run_count= and status= back to back; the
+        # one-pass capture below reads both lines from a single
+        # invocation (a second invocation would re-query the
+        # Actions API and could disagree with the first) and the
+        # sed splits keep the two-line output out of the -eq
+        # guard. The #4188 shape: this step sits BEFORE the "Write
+        # patrol outcome record" step (the record step is
+        # if: always() and reads steps.stuck-inprogress.outputs,
+        # so this step must have completed - succeeded, failed or
+        # skipped - first), carries id: stuck-inprogress, and
+        # publishes count=/status= to $GITHUB_OUTPUT before any
+        # alarm branch so a detected or dead state still reaches
+        # the record if legs are adopted later.
+        if: always() && steps.list.outcome == 'success'
+        id: stuck-inprogress
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          PATROL_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          # select-tracker reads SEARCH_TITLE through requireEnv:
+          # the value must sit in this step's env: map, never only in
+          # an inline export the run block could drop. This step's
+          # stable title is the stuck-inprogress tracker's own, not
+          # the stuck-queued or burst tracker's - a different class,
+          # a different issue.
+          SEARCH_TITLE: "Workflow failure: run stuck in_progress after its jobs completed"
+        run: |
+          set -euo pipefail
+          STUCK_INPROGRESS_OUT="$(node scripts/startup-failure-patrol.mjs stuck-inprogress-count)"
+          COUNT="$(printf '%s\n' "$STUCK_INPROGRESS_OUT" | sed -n 's/^run_count=//p')"
+          STUCK_INPROGRESS_ST="$(printf '%s\n' "$STUCK_INPROGRESS_OUT" | sed -n 's/^status=//p')"
+          echo "Runs stuck in_progress older than the threshold: $COUNT"
+          {
+            echo "count=$COUNT"
+            echo "status=$STUCK_INPROGRESS_ST"
+          } >> "$GITHUB_OUTPUT"
+          if [ "$COUNT" -eq 0 ]; then
+            # A MEASURED clean window: the stuck-inprogress arm did
+            # nothing because there was nothing to do (never the
+            # absent measurement, which stays 'unknown').
+            echo "stuck_inprogress_action=none" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Dedup onto one stable title so a multi-week residue
+          # comments one issue instead of filing one per day. The
+          # selection uses the tested select-tracker mode with the
+          # default workflow-failure label, the same label the
+          # else-branch below creates.
+          EXISTING=$(node scripts/workflow-failure-notify.mjs select-tracker)
+          BODY="A workflow run has been \`in_progress\` with completed jobs for longer than the stuck-inprogress threshold (${COUNT} run(s) currently match). A run whose jobs completed but whose run-level record never closed has no conclusion, so no failure-based alert can see it, and it keeps updating the newest-run age, so every liveness read treats it as alive; on a PR-gating workflow this silently blocks the merge behind a pending check with green jobs. Find the cancel contract and the full triage record in runbooks/incident-response-scheduled-workflow-failure/detection-and-response.md, 'A run whose jobs finished but whose run-level record never closed'. Patrol run: ${PATROL_RUN_URL}."
+          if [ -n "$EXISTING" ]; then
+            echo "stuck_inprogress_action=comment" >> "$GITHUB_OUTPUT"
+            gh issue comment "$EXISTING" --repo "$REPOSITORY" --body "$BODY"
+          else
+            echo "stuck_inprogress_action=issue" >> "$GITHUB_OUTPUT"
+            gh label create "workflow-failure" --repo "$REPOSITORY" \
+              --description "Automated: a workflow-failure class the alert gates cannot see" \
+              --color "d93f0b" 2>/dev/null || true
+            gh issue create --repo "$REPOSITORY" --title "$SEARCH_TITLE" \
+              --label "workflow-failure,kind/bug,lifecycle/frozen" --body "$BODY"
+          fi
+          exit 1
+```
+
+Why the step is owed: a run whose jobs ran and completed while the
+run-level record never closed sits `in_progress`, `conclusion=null`,
+forever - no conclusion for any conclusion-reading arm to see (the
+alert's `workflow_run` arms fire on completed events, list-runs
+queries `startup_failure`, the unvalidated and event-caller windows
+filter concluded runs), and a live-looking age every liveness read
+treats as activity, so a workflow whose every run sticks reads as
+perfectly alive while it silently wedges. The stuck-queued step
+(spec 13) queries `status=queued`, which this class is outside by
+definition. The class is org-proven: console's Label Helper run
+30165202220 sat five months `in_progress` behind a green job
+(console #26612); this repository held zero at the script half's
+landing, so the step is preventive coverage, the same reading the
+stuck-queued step's landing carried.
+
+The `stuck_inprogress_*` patrol-summary record legs are deliberately
+out of scope for this landing, exactly as the folded finding scoped
+it: the leg-set derivation gate
+(`scripts/__tests__/patrol-leg-set-derivation.test.mjs`) fails any
+PR that adds a record leg without every lockstep site landing in the
+same change. The step publishes `count=`/`status=`/
+`stuck_inprogress_action=` to `$GITHUB_OUTPUT` precisely so a later
+leg adoption finds its bindings already measured; that extension is
+its own change now that this step exists to bind it.
