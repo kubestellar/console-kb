@@ -78,6 +78,41 @@
  *     belongs to the caller. A failed or unparsable query exits 1
  *     with no count line, so a dead query can never read as a clean
  *     window.
+ *   node scripts/startup-failure-patrol.mjs stuck-inprogress-count
+ *     The finished-jobs residue observer (the sibling class of the
+ *     stuck-queued window above - the console-marketplace #1544/#1545
+ *     landed shape, its homebrew-tap sibling #1251): counts the
+ *     repository's workflow runs that are STILL `in_progress` older
+ *     than a threshold. A run stuck this way has jobs that ran and
+ *     completed while the run-level record never closed, so it is
+ *     invisible from both sides every existing detector reads: no
+ *     conclusion (every conclusion-reading arm - the alert's
+ *     workflow_run arms, list-runs, the unvalidated and event-caller
+ *     windows - sees nothing) and a live-looking age (every
+ *     newest-run liveness read treats the stuck run's updates as
+ *     activity, so a workflow whose every run sticks reads as
+ *     alive). The worst case is a PR-gating workflow stuck this way:
+ *     the check sits in progress forever with green jobs behind it,
+ *     silently blocking the merge. The class is org-proven, not
+ *     hypothetical: console's Label Helper run 30165202220 sat
+ *     `in_progress`, `conclusion=null` for five months while its one
+ *     and only job completed success seven seconds in (console
+ *     #26612 - found only because an agent replayed the runs query
+ *     WITH the status filter; console's own patrol queried without
+ *     it and only ever inspected the newest 30 runs). This
+ *     repository holds zero today, which is when the detector should
+ *     land. Queries
+ *     `repos/<repo>/actions/runs?status=in_progress&created=*..<before>`
+ *     (the server-side window excludes legitimately-executing young
+ *     runs: STUCK_INPROGRESS_THRESHOLD_HOURS defaults to 6, far above
+ *     any legitimate job duration here) and prints `run_count=<N>`
+ *     where N is the API's server-computed total_count (per_page=1,
+ *     the same exact-total mechanism the queued twin uses), plus the
+ *     status vocabulary line. A non-zero count is the DETECTED state
+ *     and still exits 0: the alarm branch (filing the stuck-run
+ *     issue) belongs to the caller. A failed or unparsable query
+ *     exits 1 with no count line, so a dead query can never read as a
+ *     clean window.
  *   node scripts/startup-failure-patrol.mjs merged-fork-unvalidated-count
  *     The merged-without-validation observer (the port of docs'
  *     #7929, with the #4213 head comparison): counts the
@@ -216,6 +251,18 @@
  *                     rather than silently widening or narrowing the
  *                     window (the same contract LOOKBACK_HOURS
  *                     carries)
+ *   STUCK_INPROGRESS_THRESHOLD_HOURS - stuck-inprogress-count only:
+ *                     how old a run still in `in_progress` must be
+ *                     before it counts as stuck (default 6; the
+ *                     finished-jobs residue class, deliberately
+ *                     independent of STUCK_THRESHOLD_HOURS - a queued
+ *                     run legitimately waits minutes while an
+ *                     in_progress run legitimately runs for the
+ *                     job's duration, and the two thresholds must be
+ *                     tunable apart). A malformed value exits 1
+ *                     rather than silently widening or narrowing the
+ *                     window (the same contract every threshold env
+ *                     carries)
  *   UNVALIDATED_STATUS - patrol-summary only: the merged-without-
  *                     validation window's verdict from the patrol's
  *                     "Check for merged-without-validation runs"
@@ -338,7 +385,12 @@
  * count is zero or non-zero (a non-zero count is the detected state,
  * the alarm branch is the caller's) and 1 on a failed or unparsable
  * query or a malformed STUCK_THRESHOLD_HOURS, so a dead query can
- * never read as a clean window; merged-fork-unvalidated-count 0 on a
+ * never read as a clean window; stuck-inprogress-count 0 on a
+ * successful query whether the count is zero or non-zero (a non-zero
+ * count is the detected state, the alarm branch is the caller's) and
+ * 1 on a failed or unparsable query or a malformed
+ * STUCK_INPROGRESS_THRESHOLD_HOURS, so a dead query can never read
+ * as a clean window; merged-fork-unvalidated-count 0 on a
  * successful query whether the count is zero or non-zero (a non-zero
  * count is the detected state, the alarm branch is the caller's) and
  * 1 on a failed or unparsable query at either stage, a capped
@@ -374,6 +426,7 @@ import { appendStepSummaryTable } from './lib/step-summary-table.mjs'
 import {
   buildRunsUrl,
   buildStuckQueuedUrl,
+  buildStuckInprogressUrl,
   buildUnvalidatedCandidatesUrl,
   buildRunJobsCountUrl,
   lookbackCutoff,
@@ -391,6 +444,7 @@ import {
   hasMorePages,
   pageRunCount,
   stuckQueuedStatus,
+  stuckInprogressStatus,
   unvalidatedStatus,
   eventCallerStatus,
   buildEventCallerFailureUrl,
@@ -408,6 +462,7 @@ import {
   DEFAULT_LOOKBACK_HOURS,
   DEFAULT_POLICY_CUTOFF_ISO,
   DEFAULT_STUCK_THRESHOLD_HOURS,
+  DEFAULT_STUCK_INPROGRESS_THRESHOLD_HOURS,
   DEFAULT_UNVALIDATED_WINDOW_HOURS,
   DEFAULT_EVENT_CALLER_WINDOW_HOURS,
   EVENT_CALLER_MAX_PAGES,
@@ -460,6 +515,30 @@ function stuckThresholdHours(env) {
   if (!Number.isFinite(parsed) || parsed <= 0) {
     process.stderr.write(
       `startup-failure-patrol.mjs: invalid STUCK_THRESHOLD_HOURS '${raw}' (expected a positive number)\n`,
+    )
+    process.exit(1)
+  }
+  return parsed
+}
+
+/**
+ * The stuck-run threshold for `stuck-inprogress-count`, from
+ * STUCK_INPROGRESS_THRESHOLD_HOURS. Malformed input fails loudly
+ * rather than silently widening or narrowing the window - the same
+ * contract stuckThresholdHours carries for the queued window: a NaN
+ * threshold read as "everything" would count legitimately-executing
+ * young runs as stuck; read as "nothing", it would never fire on any
+ * zombie.
+ * @param {object} env
+ * @returns {number}
+ */
+function stuckInprogressThresholdHours(env) {
+  const raw = env.STUCK_INPROGRESS_THRESHOLD_HOURS
+  if (raw === undefined || raw === '') return DEFAULT_STUCK_INPROGRESS_THRESHOLD_HOURS
+  const parsed = Number(raw)
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    process.stderr.write(
+      `startup-failure-patrol.mjs: invalid STUCK_INPROGRESS_THRESHOLD_HOURS '${raw}' (expected a positive number)\n`,
     )
     process.exit(1)
   }
@@ -1322,6 +1401,47 @@ export function main(mode, env = process.env, stdout = process.stdout) {
       stdout.write(`status=${stuckQueuedStatus(count)}\n`)
       return 0
     }
+    case 'stuck-inprogress-count': {
+      // The finished-jobs residue observer (the sibling class of the
+      // stuck-queued window above - the console-marketplace
+      // #1544/#1545 landed shape, its homebrew-tap sibling #1251):
+      // counts this repository's workflow runs that are STILL
+      // `in_progress` older than STUCK_INPROGRESS_THRESHOLD_HOURS.
+      // A run stuck this way has jobs that ran and completed while
+      // the run-level record never closed, which is what
+      // distinguishes it from the queued zombie (zero jobs, nothing
+      // started) and what makes it strictly worse to triage on a
+      // PR-gating workflow: the check sits in progress forever with
+      // green jobs behind it, silently blocking the merge with no
+      // failure to alert on. No other mode or workflow in this
+      // repository can observe the class (every conclusion-reading
+      // arm sees no conclusion, every age-based liveness read treats
+      // the stuck run's updates as activity, and stuck-queued-count
+      // queries `status=queued`, which a run stuck in_progress is
+      // outside by definition). The window is stated once,
+      // server-side, in the created=*..<before> parameter, so a
+      // young run legitimately still executing is excluded by the
+      // API, not by a client-side filter that could disagree with
+      // it.
+      const repository = requireEnv('REPOSITORY', env)
+      const thresholdHours = stuckInprogressThresholdHours(env)
+      const now = envNow(env)
+      const beforeIso = lookbackCutoff(thresholdHours, now)
+      const url = buildStuckInprogressUrl(repository, beforeIso)
+      const count = queryRunCount({
+        ghBin: env.GH || 'gh',
+        url,
+        mode: 'stuck-inprogress-count',
+        context: `repo=${repository} status=in_progress window=*..${beforeIso}`,
+      })
+      // A non-zero count is the DETECTED state and still exits 0: the
+      // alarm branch (filing the stuck-run issue, exiting 1 to red
+      // the caller) belongs to the caller, not this mode - the same
+      // polarity stuck-queued-count carries for its window.
+      stdout.write(`run_count=${count}\n`)
+      stdout.write(`status=${stuckInprogressStatus(count)}\n`)
+      return 0
+    }
     case 'merged-fork-unvalidated-count': {
       // The merged-without-validation observer (the port of docs'
       // #7929): counts this repository's `pull_request` runs
@@ -1456,7 +1576,7 @@ export function main(mode, env = process.env, stdout = process.stdout) {
     }
     default:
       process.stderr.write(
-        `startup-failure-patrol.mjs: unknown mode '${mode}' (expected list-runs|patrol-body|clean-window-body|patrol-summary|stuck-queued-count|merged-fork-unvalidated-count|event-caller-failure-count)\n`,
+        `startup-failure-patrol.mjs: unknown mode '${mode}' (expected list-runs|patrol-body|clean-window-body|patrol-summary|stuck-queued-count|stuck-inprogress-count|merged-fork-unvalidated-count|event-caller-failure-count)\n`,
       )
       process.exit(1)
   }

@@ -33,6 +33,7 @@ import { fileURLToPath } from 'node:url'
 import {
   buildRunsUrl,
   buildStuckQueuedUrl,
+  buildStuckInprogressUrl,
   lookbackCutoff,
   filterRunsToWindow,
   stripPageMarkers,
@@ -49,6 +50,7 @@ import {
   hasMorePages,
   pageRunCount,
   stuckQueuedStatus,
+  stuckInprogressStatus,
   unvalidatedStatus,
   eventCallerStatus,
   buildEventCallerFailureUrl,
@@ -70,6 +72,7 @@ import {
   PER_PAGE,
   DEFAULT_LOOKBACK_HOURS,
   DEFAULT_STUCK_THRESHOLD_HOURS,
+  DEFAULT_STUCK_INPROGRESS_THRESHOLD_HOURS,
   DEFAULT_UNVALIDATED_WINDOW_HOURS,
   PAGE_RUNS_PREFIX,
 } from '../lib/startup-failure-patrol.mjs'
@@ -2076,6 +2079,217 @@ process.exit(${exitCode})
   })
 })
 
+// The finished-jobs residue observer's spawn half (the
+// console-marketplace #1544/#1545 landed shape, its homebrew-tap
+// sibling #1251): the mode's query is one gh api call whose
+// server-side status filter is the entire point - a run stuck
+// `in_progress` has no conclusion (invisible to every
+// conclusion-reading arm) and keeps updating the newest-run age
+// (reads as alive to every liveness leg), so only the explicit
+// status=in_progress filter over the created window can see it. What
+// a regression here would hide: the query shape (repository-wide
+// runs endpoint, status=in_progress, server-side upper-bound window,
+// total_count as the count), the exit polarity (a non-zero count is
+// the DETECTED state and still exits 0 - the alarm branch is the
+// caller's; a failed or unparsable query exits 1 with no count line,
+// so a dead query can never read as a clean window), and the
+// threshold guard (malformed STUCK_INPROGRESS_THRESHOLD_HOURS fails
+// loudly).
+describe('stuck-inprogress-count (stubbed gh)', { timeout: 30_000 }, () => {
+  const stubDir = mkdtempSync(join(tmpdir(), 'patrol-stuck-inprogress-stub-'))
+  afterAll(() => rmSync(stubDir, { recursive: true, force: true }))
+
+  // The same stub-gh shape the queued twin uses: writes its argv to
+  // <dir>/gh.argv so the query shape is assertable, answers only an
+  // `api` invocation (anything else exits 99 so an unexpected gh
+  // subcommand fails the test rather than passing vacuously), prints
+  // the configured count body, and takes the configured exit code.
+  function makeFakeStuckInprogressGh(dir, output, exitCode = 0) {
+    const ghPath = join(dir, 'patrol-stuck-inprogress-gh.tmp.mjs')
+    const argvPath = join(dir, 'gh.argv')
+    require('node:fs').writeFileSync(
+      ghPath,
+      `#!/usr/bin/env node
+import { appendFileSync } from 'node:fs'
+const statePath = process.argv[2]
+if (process.argv[3] !== 'api') {
+  process.stderr.write('unexpected gh invocation')
+  process.exit(99)
+}
+appendFileSync(statePath, process.argv.slice(3).join(' ') + '\\n')
+process.stdout.write(${JSON.stringify(String(output))})
+process.exit(${exitCode})
+`,
+    )
+    const wrapperPath = join(dir, 'patrol-stuck-inprogress-gh-wrapper.tmp.sh')
+    require('node:fs').writeFileSync(
+      wrapperPath,
+      `#!/usr/bin/env bash\nexec ${process.execPath} '${ghPath}' '${argvPath}' "$@"\n`,
+      { mode: 0o755 },
+    )
+    return wrapperPath
+  }
+
+  // The same separated-stdout/stderr spawn shape the queued twin
+  // uses, so the no-count-line-on-a-dead-query contract is under
+  // assertion: a caller parsing run_count must break on a dead
+  // query, never read a partial or stale value as a window.
+  function runStuckInprogressCli(gh, env) {
+    return spawnSync(process.execPath, [CLI, 'stuck-inprogress-count'], {
+      encoding: 'utf8',
+      env: { ...process.env, GH: gh, ...env },
+    })
+  }
+
+  it('a stuck window prints run_count, status=stuck, exits 0, and queries the server-side window', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'patrol-stuck-inprogress-detected-'))
+    try {
+      const gh = makeFakeStuckInprogressGh(dir, '4')
+      const res = runStuckInprogressCli(gh, { REPOSITORY: 'kubestellar/console-kb' })
+      expect(res.status).toBe(0)
+      expect((res.stdout || '').trim().split('\n')).toEqual([
+        'run_count=4',
+        'status=stuck',
+      ])
+      // the query shape: the repository-wide runs endpoint,
+      // status=in_progress, the server-side upper-bound window,
+      // per_page=1, and the total_count projection
+      const argv = readFileSync(join(dir, 'gh.argv'), 'utf8')
+      expect(argv).toContain('api')
+      expect(argv).toContain('repos/kubestellar/console-kb/actions/runs')
+      expect(argv).toMatch(/status=in_progress/)
+      expect(argv).toMatch(/created=\*\.\.\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z/)
+      expect(argv).toContain('per_page=1')
+      expect(argv).toContain('--jq .total_count')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('a clean window (zero stuck runs) prints run_count=0, status=clean, exits 0', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'patrol-stuck-inprogress-clean-'))
+    try {
+      const gh = makeFakeStuckInprogressGh(dir, '0')
+      const res = runStuckInprogressCli(gh, { REPOSITORY: 'kubestellar/console-kb' })
+      expect(res.status).toBe(0)
+      expect((res.stdout || '').trim().split('\n')).toEqual([
+        'run_count=0',
+        'status=clean',
+      ])
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('a failed query exits 1 with NO count line on stdout', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'patrol-stuck-inprogress-dead-'))
+    try {
+      const gh = makeFakeStuckInprogressGh(dir, '', 1)
+      const res = runStuckInprogressCli(gh, { REPOSITORY: 'kubestellar/console-kb' })
+      expect(res.status).toBe(1)
+      // no count line: a caller parsing run_count must break on a
+      // dead query, never read a partial or stale value as a window
+      expect(res.stdout || '').not.toMatch(/run_count=/)
+      expect(res.stderr || '').toMatch(/stuck-inprogress-count: gh api failed/)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('an unparsable response exits 1 rather than printing as a count', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'patrol-stuck-inprogress-bad-'))
+    try {
+      // total_count is a JSON number; anything non-numeric is a
+      // corrupt or stub-drifted response and fails loudly rather
+      // than reading as a clean window. The diagnostic must name the
+      // mode and its query context (status=in_progress), so an
+      // operator reading the failure knows which detector died.
+      const gh = makeFakeStuckInprogressGh(dir, 'not-a-number')
+      const res = runStuckInprogressCli(gh, { REPOSITORY: 'kubestellar/console-kb' })
+      expect(res.status).toBe(1)
+      expect(res.stdout || '').not.toMatch(/run_count=/)
+      expect(res.stderr || '').toMatch(
+        /stuck-inprogress-count: gh api failed for repo=kubestellar\/console-kb status=in_progress/,
+      )
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('a missing gh binary exits 1 (the dead-query path a missing binary takes)', () => {
+    const res = runStuckInprogressCli('/nonexistent/gh', { REPOSITORY: 'kubestellar/console-kb' })
+    expect(res.status).toBe(1)
+    expect(res.stderr || '').toMatch(
+      /stuck-inprogress-count: gh api failed for repo=kubestellar\/console-kb status=in_progress/,
+    )
+  })
+
+  it('missing REPOSITORY exits 1', () => {
+    const res = runStuckInprogressCli('gh', {})
+    expect(res.status).toBe(1)
+    expect(res.stderr || '').toMatch(/missing required env var REPOSITORY/)
+    // the mode-scoped diagnostic must not have been reached: the env
+    // guard fires before any query, so the stuck-inprogress context
+    // line cannot appear
+    expect(res.stderr || '').not.toMatch(/status=in_progress/)
+  })
+
+  it('invalid STUCK_INPROGRESS_THRESHOLD_HOURS exits 1 rather than widening or narrowing the window', () => {
+    const res = runStuckInprogressCli('gh', {
+      REPOSITORY: 'kubestellar/console-kb',
+      STUCK_INPROGRESS_THRESHOLD_HOURS: 'abc',
+    })
+    expect(res.status).toBe(1)
+    expect(res.stderr || '').toMatch(/invalid STUCK_INPROGRESS_THRESHOLD_HOURS 'abc'/)
+  })
+
+  it('NOW overrides the window clock so the server-side upper bound is testable', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'patrol-stuck-inprogress-now-'))
+    try {
+      const gh = makeFakeStuckInprogressGh(dir, '3')
+      const res = runStuckInprogressCli(gh, {
+        REPOSITORY: 'kubestellar/console-kb',
+        NOW: NOW.toISOString(),
+      })
+      expect(res.status).toBe(0)
+      const argv = readFileSync(join(dir, 'gh.argv'), 'utf8')
+      // 6h before the pinned clock (2026-12-06T12:00:00Z): the
+      // upper-bound window boundary is derived from the same env
+      // clock every other mode reads, so the mode cannot drift onto
+      // a different clock shape
+      expect(argv).toContain('created=*..2026-12-06T06:00:00Z')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('a custom STUCK_INPROGRESS_THRESHOLD_HOURS moves the window boundary', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'patrol-stuck-inprogress-custom-'))
+    try {
+      const gh = makeFakeStuckInprogressGh(dir, '3')
+      const res = runStuckInprogressCli(gh, {
+        REPOSITORY: 'kubestellar/console-kb',
+        NOW: NOW.toISOString(),
+        STUCK_INPROGRESS_THRESHOLD_HOURS: '48',
+      })
+      expect(res.status).toBe(0)
+      const argv = readFileSync(join(dir, 'gh.argv'), 'utf8')
+      expect(argv).toContain('created=*..2026-12-04T12:00:00Z')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('the unknown-mode message lists stuck-inprogress-count', () => {
+    const res = spawnSync(process.execPath, [CLI, 'no-such-mode'], {
+      encoding: 'utf8',
+      env: { ...process.env },
+    })
+    expect(res.status).toBe(1)
+    expect(res.stderr || '').toContain('stuck-inprogress-count')
+  })
+})
+
 // The event-caller observer's spawn half (issue #4311, the bounded
 // walk): the mode's query goes through a page-walk of gh api calls
 // whose --jq projection emits the page's raw-count marker plus one
@@ -2353,6 +2567,78 @@ describe('stuck-queued-count lib helpers', () => {
     expect(stuckQueuedStatus(undefined)).toBe('query_error')
     expect(stuckQueuedStatus('NaN')).toBe('query_error')
     expect(stuckQueuedStatus(-1)).toBe('query_error')
+  })
+})
+
+// The finished-jobs residue observer's pure helpers (the
+// console-marketplace #1544/#1545 landed shape, its homebrew-tap
+// sibling #1251): the URL's status filter is the entire point of the
+// mode (only the explicit status=in_progress sees a run with no
+// conclusion and a live-looking age), and the threshold constant
+// must stay independent of the queued twin's so the two windows stay
+// tunable apart.
+describe('stuck-inprogress-count lib helpers', () => {
+  it('buildStuckInprogressUrl targets the repository-wide runs endpoint, status=in_progress, upper-bound window, per_page=1', () => {
+    expect(
+      buildStuckInprogressUrl('kubestellar/console-kb', '2026-12-11T06:00:00Z'),
+    ).toBe(
+      'repos/kubestellar/console-kb/actions/runs?status=in_progress&created=*..2026-12-11T06:00:00Z&per_page=1',
+    )
+  })
+
+  it('no workflow filter: the finished-jobs residue class spans every workflow in the repository', () => {
+    // The same reasoning the queued twin carries: pinning one
+    // workflow would read as a clean window while a zombie sat on
+    // every other workflow.
+    expect(buildStuckInprogressUrl('kubestellar/console-kb', '2026-12-11T06:00:00Z'))
+      .toContain('repos/kubestellar/console-kb/actions/runs?')
+    expect(buildStuckInprogressUrl('kubestellar/console-kb', '2026-12-11T06:00:00Z'))
+      .not.toContain('/actions/workflows/')
+    expect(buildStuckInprogressUrl('kubestellar/console-kb', '2026-12-11T06:00:00Z'))
+      .not.toContain('event=')
+  })
+
+  it('the stuck-inprogress URL differs from the queued twin by exactly the status value', () => {
+    // The two windows share every parameter but the status filter:
+    // a copy-paste that leaves status=queued in the inprogress
+    // builder (or vice versa) is the exact regression this pin
+    // catches, because both classes hold zero instances here today -
+    // the wrong filter reads as a clean window on the same zero.
+    const before = '2026-12-11T06:00:00Z'
+    expect(buildStuckInprogressUrl('kubestellar/console-kb', before))
+      .not.toBe(buildStuckQueuedUrl('kubestellar/console-kb', before))
+    expect(buildStuckInprogressUrl('kubestellar/console-kb', before))
+      .toBe(buildStuckQueuedUrl('kubestellar/console-kb', before).replace('status=queued', 'status=in_progress'))
+  })
+
+  it('the default stuck-inprogress threshold is 6h, a separate constant from the queued twin and the lookback window', () => {
+    expect(DEFAULT_STUCK_INPROGRESS_THRESHOLD_HOURS).toBe(6)
+    expect(DEFAULT_STUCK_INPROGRESS_THRESHOLD_HOURS)
+      .not.toBe(DEFAULT_LOOKBACK_HOURS)
+    // Deliberately a SEPARATE constant from
+    // DEFAULT_STUCK_THRESHOLD_HOURS (both happen to be 6 today, the
+    // same value for different reasons: ~0s queue latency here and
+    // minutes-long jobs here): a queued run legitimately waits
+    // minutes while an in_progress run legitimately runs for the
+    // job's duration, so the two thresholds must stay tunable apart
+    // - widening the queued threshold must never widen this one.
+    // The distinct-bindings pin: each export is its own binding, so
+    // a future change to either default leaves the other at 6 until
+    // its own change moves it.
+    expect(DEFAULT_STUCK_THRESHOLD_HOURS).toBe(6)
+    expect(DEFAULT_STUCK_INPROGRESS_THRESHOLD_HOURS).toBe(6)
+  })
+
+  it('stuckInprogressStatus: only a well-formed 0 reads as clean; unknown never reads as a window', () => {
+    expect(stuckInprogressStatus(0)).toBe('clean')
+    expect(stuckInprogressStatus('0')).toBe('clean')
+    expect(stuckInprogressStatus(1)).toBe('stuck')
+    expect(stuckInprogressStatus('4')).toBe('stuck')
+    expect(stuckInprogressStatus('unknown')).toBe('query_error')
+    expect(stuckInprogressStatus('')).toBe('query_error')
+    expect(stuckInprogressStatus(undefined)).toBe('query_error')
+    expect(stuckInprogressStatus('NaN')).toBe('query_error')
+    expect(stuckInprogressStatus(-1)).toBe('query_error')
   })
 })
 

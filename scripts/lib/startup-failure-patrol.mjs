@@ -80,6 +80,30 @@ export const DEFAULT_STUCK_THRESHOLD_HOURS = 6
  */
 export const DEFAULT_UNVALIDATED_WINDOW_HOURS = 26
 
+/**
+ * The default stuck-run threshold for `stuck-inprogress-count`, in
+ * hours: how old a run still in `in_progress` must be before it
+ * counts as stuck (the finished-jobs residue class, the sibling of
+ * the run-that-never-starts class `DEFAULT_STUCK_THRESHOLD_HOURS`
+ * bounds - the console-marketplace #1544/#1545 landed shape, its
+ * homebrew-tap sibling #1251). A run stuck `in_progress` has jobs
+ * that ran and completed behind it while the run-level record never
+ * closed, so the class is invisible to every conclusion-reading arm
+ * (a stuck run has no conclusion) and to every age-based liveness
+ * read (a stuck run keeps updating the newest-run age, so a workflow
+ * whose every run sticks reads as alive - the org-proven instance:
+ * console's Label Helper run 30165202220 sat `in_progress` with
+ * `conclusion=null` for five months while its only job completed
+ * success seven seconds in). 6h is far above any legitimate
+ * executing run in this repository (the longest normal patrol job
+ * runs minutes) while still catching a same-day zombie. Deliberately
+ * independent of DEFAULT_STUCK_THRESHOLD_HOURS: a queued run
+ * legitimately waits minutes while an in_progress run legitimately
+ * runs for the job's duration, and the two thresholds must be tunable
+ * apart - the same separation every count mode keeps.
+ */
+export const DEFAULT_STUCK_INPROGRESS_THRESHOLD_HOURS = 6
+
 /** Returns the earliest active policy's creation time, or null when none allows the patrol event. */
 export function resolvePolicyCutoffMs(policies) {
   let earliest = null
@@ -191,6 +215,49 @@ export function buildRunsUrl(repository, sinceIso, page = 1) {
  */
 export function buildStuckQueuedUrl(repository, beforeIso) {
   return `repos/${repository}/actions/runs?status=queued&created=*..${beforeIso}&per_page=1`
+}
+
+/**
+ * Builds the Actions API endpoint whose `.total_count` is the
+ * repository's count of runs still `in_progress` older than the
+ * threshold (the `stuck-inprogress-count` mode, the finished-jobs
+ * residue class - the console-marketplace #1544/#1545 landed shape,
+ * its homebrew-tap sibling #1251).
+ *
+ * The `buildStuckQueuedUrl` shape one status value over: the count
+ * must be the API's own server-computed `total_count` for the window
+ * (`per_page=1`, the same exact-total mechanism), and the window
+ * upper bound is stated once, server-side, in the `created` parameter
+ * so a young run legitimately still executing is excluded by the API
+ * itself, not by a client-side filter that could disagree with the
+ * server's boundary.
+ *
+ * Why the class needs its own query and cannot ride the queued one:
+ * a run stuck `in_progress` is outside `status=queued` by definition,
+ * and it is invisible from both sides every existing detector reads -
+ * no conclusion (so no `workflow_run` arm, no `startup_failure`
+ * query, no `failure` query can see it) and a live-looking age (so
+ * every newest-run liveness read treats it as activity). Only the
+ * explicit `status=in_progress` filter over the created window sees
+ * it, which is exactly how the org's five-month console instance was
+ * finally found by hand (console #26612: that repository's own patrol
+ * queried the runs endpoint without the status filter, so it only
+ * ever inspected the newest 30 runs and the zombie had sunk below
+ * the default page within hours).
+ *
+ * Why no workflow filter: the same reason the queued twin carries -
+ * the class spans every workflow in the repository, and pinning one
+ * would read as a clean window while a zombie sat on every other
+ * workflow.
+ *
+ * @param {string} repository - e.g. "kubestellar/console-kb"
+ * @param {string} beforeIso - the window's upper bound (now minus the
+ *        stuck-inprogress threshold), an ISO-8601 UTC instant at
+ *        second precision (lookbackCutoff's output)
+ * @returns {string} the `gh api` path (no leading slash)
+ */
+export function buildStuckInprogressUrl(repository, beforeIso) {
+  return `repos/${repository}/actions/runs?status=in_progress&created=*..${beforeIso}&per_page=1`
 }
 
 /**
@@ -669,6 +736,34 @@ export function eventCallerStatus(runCount) {
  * @returns {'clean'|'stuck'|'query_error'} the status vocabulary
  */
 export function stuckQueuedStatus(runCount) {
+  return runCountStatus(runCount, 'stuck', 'clean')
+}
+
+/**
+ * The stuck-inprogress verdict from a measured stuck-run count (the
+ * `stuck-inprogress-count` mode's classification, the finished-jobs
+ * residue class - the console-marketplace #1544/#1545 landed shape,
+ * its homebrew-tap sibling #1251).
+ *
+ * `stuck` is the detected state - one or more runs still
+ * `in_progress` older than the threshold, the alarm a caller exists
+ * to file - not a mode failure, so a well-formed non-zero count is a
+ * valid output the mode prints (`run_count=N`, `status=stuck`,
+ * exit 0); the alarm branch (filing the issue, exiting 1) belongs to
+ * the caller, the same polarity `stuckQueuedStatus` gives the queued
+ * window. `clean` is the healthy window. `query_error` is a failure
+ * of the mode's own query and must never read as either: an empty or
+ * non-numeric count is a broken query result, not a zero - the
+ * classification rule lives in `lib/run-count-status.mjs`'s shared
+ * `runCountStatus` (delegated, not restated: the jscpd ratchet
+ * counts a restated copy as a new clone), the same rule
+ * `stuckQueuedStatus` applies to the queued window.
+ *
+ * @param {number|string} runCount - the measured count, or the literal
+ *        string "unknown" when the query failed
+ * @returns {'clean'|'stuck'|'query_error'} the status vocabulary
+ */
+export function stuckInprogressStatus(runCount) {
   return runCountStatus(runCount, 'stuck', 'clean')
 }
 

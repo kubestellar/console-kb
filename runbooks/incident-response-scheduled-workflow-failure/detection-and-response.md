@@ -346,6 +346,90 @@ One further class sits outside that alert's reach:
   directions: if the workflow step is ever removed, the caveat must
   return in the same change.
 
+- A run whose jobs finished but whose run-level record never closed
+  (stuck `in_progress`, the finished-jobs residue class). The sibling
+  of the stuck-queued class above: instead of a run that never starts
+  while its PR waits, this is a run whose jobs ran and completed
+  while the run-level record never closed - `status=in_progress`,
+  `conclusion=null`, forever. The jobs-endpoint discriminator against
+  the queued class: a stuck-queued run's jobs endpoint reports
+  `total_count: 0` (nothing ever started), while a stuck-inprogress
+  run's jobs completed - strictly worse to triage on a PR-gating
+  workflow, because the check sits in progress forever with green
+  jobs behind it and the run's own log page looks healthy. Every
+  detector this runbook names is blind to it from both directions at
+  once: no conclusion (the alert's `workflow_run` arms fire on
+  `completed` events, `list-runs` queries concluded `startup_failure`,
+  the unvalidated and event-caller windows filter concluded runs), and
+  a live-looking age (a stuck run keeps updating the newest-run age,
+  so the liveness legs read a workflow whose every run sticks as
+  perfectly alive).
+
+  The class is proven live in the org: kubestellar/console's Label
+  Helper run
+  [30165202220](https://github.com/kubestellar/console/actions/runs/30165202220)
+  has sat `status=in_progress`, `conclusion=null` since
+  2026-07-25T16:13:43Z - five months - while its one and only job
+  completed `success` seven seconds after the run was created (found
+  only because console #26612 replayed the runs query with the status
+  filter the endpoint provides; console's own hourly patrol had been
+  printing "No stuck workflow runs found" the whole time, because it
+  queries the runs endpoint without the status filter and only ever
+  inspects the newest 30 runs). The sibling fix has already landed in
+  console-marketplace (issue #1544, PR #1545, merged 2026-12-28), and
+  the homebrew-tap sibling carries the same finding open as #1251
+  with its script half delivered. This repository holds zero today
+  (verified live at filing), which is when the detector should land,
+  before the class's next org-wide event.
+
+  **The tested script half is landed**: the `stuck-inprogress-count`
+  mode of `scripts/startup-failure-patrol.mjs` (the
+  console-marketplace #1544/#1545 landed shape, its homebrew-tap
+  sibling #1251) counts the repository's runs still `in_progress`
+  older than `STUCK_INPROGRESS_THRESHOLD_HOURS` (default 6h,
+  deliberately a separate constant from the queued twin's
+  `STUCK_THRESHOLD_HOURS`: a queued run legitimately waits minutes
+  while an in_progress run legitimately runs for the job's duration,
+  and the two thresholds must be tunable apart) - one query over the
+  server-side `created=*..<before>` window reading the API's
+  server-computed `total_count` (per_page=1, the exact-total
+  mechanism), printing `run_count=<N>` plus the status vocabulary
+  line (`clean` / `stuck` / `query_error`), exiting 0 whether the
+  count is zero or non-zero (a non-zero count is the detected state -
+  the alarm branch belongs to the caller) and 1 on a failed or
+  unparsable query or a malformed threshold, so a dead query can
+  never read as a clean window. The mode is not yet invoked by any
+  workflow: the workflow half is one more `Check for stuck
+  in-progress runs` step in `.github/workflows/startup-failure-patrol.yml`,
+  the stuck-queued step's twin (the `id: stuck-inprogress` outputs
+  capture, the count/status/action writes on every non-error exit
+  path, dedup onto a stable tracker title through the tested
+  `select-tracker` mode, and `exit 1` on a detected window), and it
+  needs a workflows-capable lane to land - this lane's token cannot
+  push workflow files. If the `patrol-summary` record adopts
+  `stuck_inprogress_*` legs with it, the leg-set derivation gate
+  (`scripts/__tests__/patrol-leg-set-derivation.test.mjs`) fails the
+  landing PR until every lockstep site lands in the same change.
+  Between patrol runs, the manual backstop is the by-hand count:
+
+  ```bash
+  REPOSITORY=kubestellar/console-kb node scripts/startup-failure-patrol.mjs stuck-inprogress-count
+  ```
+
+  A non-zero count is the alarm - read the run's jobs endpoint
+  (`gh api repos/kubestellar/console-kb/actions/runs/<run-id>/jobs`)
+  to confirm the residue shape (jobs completed, run-level record
+  open), then cancel the stuck run from the Actions UI or
+  `gh api -X POST
+  repos/kubestellar/console-kb/actions/runs/<run-id>/cancel` (a
+  maintainer step; agents' tokens are denied the Actions write
+  endpoints - the same cancel contract the stuck-queued class
+  carries). The wiring-state drift pins in
+  `scripts/__tests__/stuck-inprogress-wiring-doc-drift.test.mjs`
+  hold this section and the `docs/slo.md` entry to the unwired state
+  in both directions: if the workflow step ever lands, the not-yet
+  wording must go in the same PR.
+
 - A merge no check ever ran for (fork PR, zero-job `failure`). The
   inverse of the stuck-queued class above: instead of a run that never
   starts while its PR waits, this is a run that never starts because
