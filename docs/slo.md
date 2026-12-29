@@ -1825,14 +1825,15 @@ query can never read as a clean window - with the pure helpers
 `scripts/lib/startup-failure-patrol.mjs` and coverage in
 `scripts/__tests__/startup-failure-patrol.test.mjs` (spawn,
 stubbed-gh) and the in-process
-`scripts/__tests__/startup-failure-patrol-main.test.mjs`. No
-workflow step invokes `stuck-inprogress-count` yet: the workflow
-half is one more `Check for stuck in-progress runs` step in
+`scripts/__tests__/startup-failure-patrol-main.test.mjs`. **The
+workflow half is landed** (issue
+[#4528](https://github.com/kubestellar/console-kb/issues/4528)):
+the `Check for stuck in-progress runs` step in
 `startup-failure-patrol.yml`, the stuck-queued step's twin (the
 `id: stuck-inprogress` outputs capture, dedup onto a stable tracker
 title through the tested `select-tracker` mode, `exit 1` on a
-detected window), and it needs a workflows-capable lane to land -
-this lane's token cannot push workflow files. Whether the
+detected window), runs beside the queued twin on every patrol.
+Whether the
 `patrol-summary` record grows `stuck_inprogress_*` legs is
 deliberately out of scope for the script-half delivery: the leg-set
 derivation gate

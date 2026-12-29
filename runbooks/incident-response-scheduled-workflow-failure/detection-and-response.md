@@ -398,15 +398,14 @@ One further class sits outside that alert's reach:
   count is zero or non-zero (a non-zero count is the detected state -
   the alarm branch belongs to the caller) and 1 on a failed or
   unparsable query or a malformed threshold, so a dead query can
-  never read as a clean window. The mode is not yet invoked by any
-  workflow: the workflow half is one more `Check for stuck
-  in-progress runs` step in `.github/workflows/startup-failure-patrol.yml`,
-  the stuck-queued step's twin (the `id: stuck-inprogress` outputs
-  capture, the count/status/action writes on every non-error exit
-  path, dedup onto a stable tracker title through the tested
-  `select-tracker` mode, and `exit 1` on a detected window), and it
-  needs a workflows-capable lane to land - this lane's token cannot
-  push workflow files. If the `patrol-summary` record adopts
+  never read as a clean window. **The workflow half is landed**
+  (issue #4528): the `Check for stuck in-progress runs` step in
+  `.github/workflows/startup-failure-patrol.yml`, the stuck-queued
+  step's twin (the `id: stuck-inprogress` outputs capture, the
+  count/status/action writes on every non-error exit path, dedup
+  onto a stable tracker title through the tested `select-tracker`
+  mode, and `exit 1` on a detected window), runs beside the queued
+  twin on every patrol. If the `patrol-summary` record adopts
   `stuck_inprogress_*` legs with it, the leg-set derivation gate
   (`scripts/__tests__/patrol-leg-set-derivation.test.mjs`) fails the
   landing PR until every lockstep site lands in the same change.
@@ -426,9 +425,9 @@ One further class sits outside that alert's reach:
   endpoints - the same cancel contract the stuck-queued class
   carries). The wiring-state drift pins in
   `scripts/__tests__/stuck-inprogress-wiring-doc-drift.test.mjs`
-  hold this section and the `docs/slo.md` entry to the unwired state
-  in both directions: if the workflow step ever lands, the not-yet
-  wording must go in the same PR.
+  hold this section and the `docs/slo.md` entry to the wired state
+  in both directions: the workflow step and the landed wording
+  moved in the same PR (issue #4528).
 
 - A merge no check ever ran for (fork PR, zero-job `failure`). The
   inverse of the stuck-queued class above: instead of a run that never
