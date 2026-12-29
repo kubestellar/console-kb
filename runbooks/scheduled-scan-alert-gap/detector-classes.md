@@ -28,9 +28,17 @@ drift pins (`tests/funnel-guard-wiring-drift.test.mjs`) hold this paragraph
 to the wired state in both directions, so the job cannot silently disappear
 without this paragraph flipping back.
 
-**Current state: four of the five re-pointed entries graduated to
-`available` when their console-side cards landed (2026-12-12), and the
-window is clean.** The history this resolved: the #1194 fix's replacement
+**Current state: the funnel was re-seeded on 2026-12-29 (#1494, option
+A: the catalog keeps growing through the funnel rather than retiring
+it) with a fourth help-wanted generation - three absent CNCF projects
+(`cncf-kubeedge` #1551, `cncf-argo-rollouts` #1552, `cncf-argo-events`
+#1553), each an open outreach tracker carrying the console-side
+implementation path and a registry entry flagged per the #1108
+placeholder pattern - so the window measures a live selection again
+(`checked_count=3`), and the 2026-12-13 through 2026-12-29 empty
+selection below is history, not the current state. The four
+re-pointed 2026-12-12 entries graduated to `available` when their
+console-side cards landed (2026-12-12), and the window is clean.** The history this resolved: the #1194 fix's replacement
 trackers #1195-#1198 were closed by the owner on 2026-12-08 (19:16-19:19Z)
 with the ruling "Intentional CNCF community card stub, not a defect.
 Closing to keep the queue honest; the stub remains in registry.json" (PR
@@ -150,9 +158,14 @@ REPOSITORY=kubestellar/console-marketplace   GH=gh scripts/startup_failure_patro
 Stale entries print one line each (`- registry entry `id` points at <url>,
 which is **closed** - the Contribute button for this entry dead-ends at a
 closed tracker`), under a header naming the repository and detection
-timestamp; a clean window prints nothing. As of 2026-12-13 the expected
-output on `main` is nothing - all five CNCF entries have graduated to
-`available`, their closed trackers kept as documented history (the Current
+timestamp; a clean window prints nothing. Since the 2026-12-29 re-seed
+(#1494) the expected output on `main` is `checked_count=3` with no
+stale lines - the three fourth-generation entries
+(`cncf-kubeedge`/#1551, `cncf-argo-rollouts`/#1552,
+`cncf-argo-events`/#1553) point at open trackers; before the re-seed,
+from 2026-12-13 on, the expected output was nothing - all five CNCF
+entries had graduated to `available`, their closed trackers kept as
+documented history (the Current
 state note
 above records the 2026-12-09 through 2026-12-12 windows when the five
 owner-ruled lines, then the four completed-card lines, printed; see that
