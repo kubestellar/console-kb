@@ -1860,7 +1860,10 @@ describe('startup-failure-patrol.mjs main() — merged-fork-unvalidated-count', 
   // id makes its jobs query throw (the dead-second-stage path). An
   // absent pullsBySha key means the commits-association endpoint's
   // empty answer (the fork-PR blind spot); an absent pullsByHead
-  // key means the by-head recovery also resolved nothing.
+  // key means the by-head recovery also resolved nothing. A run's
+  // `updated_at` defaults to the pinned clock (inside the 26h real
+  // window) so the client-side window filter keeps it unless a test
+  // pins an older flip time (the issue #4536 shapes).
   function mockTwoStageGh(runs, jobsById, pullsBySha = {}, pullsByHead = {}) {
     execFileSyncMock.mockImplementation((_command, args) => {
       const url = String(args[1])
@@ -1889,6 +1892,7 @@ describe('startup-failure-patrol.mjs main() — merged-fork-unvalidated-count', 
             r.head_repo || 'kubestellar/console-kb',
             r.head_sha || '',
             r.html_url || '',
+            r.updated_at ?? '2026-12-06T06:00:00Z',
           ].join('\t'),
         ),
         '',
@@ -2054,7 +2058,7 @@ describe('startup-failure-patrol.mjs main() — merged-fork-unvalidated-count', 
     }
   })
 
-  it('queries the candidates page with status=failure, event=pull_request, the server-side window, then one jobs call per candidate', async () => {
+  it('queries the candidates page with status=failure, event=pull_request, the server-side fetch window, then one jobs call per candidate', async () => {
     mockTwoStageGh(
       [{ id: '48713608112', head_branch: 'fix/patrol-policy-cutoff' }],
       { '48713608112': 0 },
@@ -2063,7 +2067,9 @@ describe('startup-failure-patrol.mjs main() — merged-fork-unvalidated-count', 
     main('merged-fork-unvalidated-count', { ...BASE_ENV, NOW: '2026-12-06T12:00:00Z' }, capturedStdout().stdout)
 
     // stage 1: the candidates page, at the API's page size, over the
-    // default 26h window lower bound (2026-12-05T10:00:00Z)
+    // 96h fetch bound (issue #4536: 2026-12-02T12:00:00Z from the
+    // pinned clock - the wider `created=` lower bound that covers a
+    // run pushed before the real window whose flip sits inside it)
     expect(execFileSyncMock).toHaveBeenCalledTimes(2)
     const [bin, firstArgs] = execFileSyncMock.mock.calls[0]
     expect(bin).toBe('gh')
@@ -2071,7 +2077,7 @@ describe('startup-failure-patrol.mjs main() — merged-fork-unvalidated-count', 
       expect.arrayContaining([
         'api',
         expect.stringMatching(
-          /^repos\/kubestellar\/console-kb\/actions\/runs\?status=failure&event=pull_request&created=2026-12-05T10:00:00Z\.\.\*&per_page=100$/,
+          /^repos\/kubestellar\/console-kb\/actions\/runs\?status=failure&event=pull_request&created=2026-12-02T12:00:00Z\.\.\*&per_page=100$/,
         ),
       ]),
     )
@@ -2087,19 +2093,79 @@ describe('startup-failure-patrol.mjs main() — merged-fork-unvalidated-count', 
     )
   })
 
-  it('a custom UNVALIDATED_WINDOW_HOURS moves the window boundary', async () => {
+  it('a custom UNVALIDATED_WINDOW_HOURS moves the window boundary once it is wider than the fetch slack', async () => {
     mockTwoStageGh([], {})
     const { main } = await loadModule()
     main(
       'merged-fork-unvalidated-count',
-      { ...BASE_ENV, NOW: '2026-12-06T12:00:00Z', UNVALIDATED_WINDOW_HOURS: '5' },
+      { ...BASE_ENV, NOW: '2026-12-06T12:00:00Z', UNVALIDATED_WINDOW_HOURS: '200' },
       capturedStdout().stdout,
     )
 
     const url = execFileSyncMock.mock.calls[0][1].find(
       (a) => typeof a === 'string' && a.includes('created='),
     )
-    expect(url).toContain('created=2026-12-06T07:00:00Z..*')
+    // 200h before the pinned clock: wider than the 96h fetch slack,
+    // so the fetch bound moves with the window
+    expect(url).toContain('created=2026-11-28T04:00:00Z..*')
+  })
+
+  // Issue #4536: a run pushed outside the 26h real window whose flip
+  // (updated_at, merge time) sits inside it COUNTS - the exact
+  // #4479/#4483 blind spot (51.5h push-to-merge gap) that the
+  // created=-keyed server-side window could never see.
+  it('counts a run pushed outside the window whose flip time sits inside it (issue #4536)', async () => {
+    mockTwoStageGh(
+      [
+        {
+          id: '52000770224',
+          head_branch: 'update-argo-Workflows-chart-mission',
+          head_repo: 'epangar/console-kb',
+          head_sha: 'aabbccdd00000000000000000000000000000000',
+          updated_at: '2026-12-06T00:19:43Z',
+        },
+      ],
+      { '52000770224': 0 },
+      {},
+      {
+        'epangar:update-argo-Workflows-chart-mission': [
+          { number: '4483', head_sha: 'aabbccdd00000000000000000000000000000000', merged_at: '2026-12-06T00:19:43Z' },
+        ],
+      },
+    )
+    const cap = capturedStdout()
+    const { main } = await loadModule()
+    const code = main('merged-fork-unvalidated-count', { ...BASE_ENV }, cap.stdout)
+
+    expect(code).toBe(0)
+    expect(cap.text()).toBe('run_count=1\nstatus=detected\n')
+  })
+
+  it('does not count a run whose flip time sits outside the window (the wider fetch does not widen the count)', async () => {
+    mockTwoStageGh(
+      [
+        {
+          id: '52000770225',
+          head_branch: 'update-argo-Workflows-chart-mission',
+          head_repo: 'epangar/console-kb',
+          head_sha: 'aabbccdd00000000000000000000000000000000',
+          updated_at: '2026-12-03T20:00:00Z',
+        },
+      ],
+      { '52000770225': 0 },
+      {},
+      {
+        'epangar:update-argo-Workflows-chart-mission': [
+          { number: '4483', head_sha: 'aabbccdd00000000000000000000000000000000', merged_at: '2026-12-03T20:00:00Z' },
+        ],
+      },
+    )
+    const cap = capturedStdout()
+    const { main } = await loadModule()
+    const code = main('merged-fork-unvalidated-count', { ...BASE_ENV }, cap.stdout)
+
+    expect(code).toBe(0)
+    expect(cap.text()).toBe('run_count=0\nstatus=clean\n')
   })
 
   it('exits 1 with the mode-scoped diagnostic and no count line when the candidates query fails', async () => {

@@ -1027,21 +1027,34 @@ the merged content lands with zero validation of any kind - and no
 detector queried that shape: `list-runs` reads `startup_failure`
 (these are plain `failure`), `stuck-queued-count` reads runs still
 `queued` (these concluded), and a `workflow_run`-triggered arm can
-never observe a run that never started. This repository carries three
+never observe a run that never started. This repository carries five
 instances (PR #4161/#4167, 12 zero-job red runs, merged 2026-12-11; PR
 #4324, 9 zero-job red runs at head `97fe9ad5`, merged 2026-12-18 - the
 wired step's first live catch, issue #4349, triaged green at the merge
 commit the next morning: every skipped gate re-ran and passed, and the
 narrower-than-9-runs residual is the three PR-only changed-file gates
-with no push arm); docs, console-marketplace and homebrew-tap carried
+with no push arm; and PRs #4479/#4483, 18 zero-job red runs, merged
+2026-12-28 - invisible to the wired detector until issue #4536's
+flip-keyed window because both waited ~50h between push and merge, a
+gap the created-keyed fetch could never span); docs,
+console-marketplace and homebrew-tap carried
 five more the same December-11 week, and docs' issue
 [#7929](https://github.com/kubestellar/docs/issues/7929) is the
 canonical write-up. **The tested script half has landed** (this
 repository's port of docs' #7929 landed shape, with the #4213 head
 comparison): `scripts/startup-failure-patrol.mjs` gained the
 `merged-fork-unvalidated-count` mode - a staged query (the
-candidates page `status=failure&event=pull_request&created=<since>..*`
-over `UNVALIDATED_WINDOW_HOURS`, default 26h, then one
+candidates page `status=failure&event=pull_request&created=<fetch-since>..*`
+whose fetch bound is the `UNVALIDATED_WINDOW_HOURS` window (default
+26h) pushed back 96h (`DEFAULT_UNVALIDATED_FETCH_WINDOW_HOURS`,
+issue #4536: the class's `failure` conclusion only arrives at merge
+time while `created=` keys on push time and the endpoint has no
+server-side `updated=` filter, so a run pushed outside the window
+whose flip sits inside it - the 51.5h push-to-merge gap of PRs
+#4479/#4483 - would otherwise scroll out of every patrol's fetch;
+the real window is restored client-side on each row's `updated_at`,
+the flip instant, so the mode's semantics stay "merged within the
+window"), then one
 `repos/<repo>/actions/runs/<id>/jobs` total_count per candidate, then,
 for each zero-job run, the PR resolution that compares the run's head
 to the PR's current head: `commits/<sha>/pulls` first, the

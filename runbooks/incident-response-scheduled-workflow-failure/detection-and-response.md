@@ -462,7 +462,7 @@ One further class sits outside that alert's reach:
   nothing on master either: the content landed with zero validation
   of any kind.
 
-  This has happened three times in this repository: twice on
+  This has happened five times in this repository: twice on
   2026-12-11,
   [#4161](https://github.com/kubestellar/console-kb/pull/4161)
   (`fix(patrol): honor the policy activation cutoff`, 6 zero-job red
@@ -470,12 +470,19 @@ One further class sits outside that alert's reach:
   [#4167](https://github.com/kubestellar/console-kb/pull/4167)
   (`docs(fixes): add landing READMEs for cncf-generated,
   cncf-install, llm-d, and orbit`, 6 zero-job red runs, merged
-  13:11Z), and once on 2026-12-18,
+  13:11Z), once on 2026-12-18,
   [#4324](https://github.com/kubestellar/console-kb/pull/4324)
   (`Fix Falco mission chart version and troubleshooting`, 9 zero-job
-  red runs at head `97fe9ad5`, merged 12:29:20Z). All three were
+  red runs at head `97fe9ad5`, merged 12:29:20Z), and twice more on
+  2026-12-28, both invisible to the wired detector until issue
+  #4536's window re-key: #4479 (9 zero-job red runs, pushed Dec-26
+  16:47Z, flipped at merge 20:19:43Z - a 51.5h push-to-merge gap)
+  and #4483 (9 zero-job red runs, pushed Dec-26 19:59Z, flipped at
+  merge 21:25:20Z - 49.4h), both first-time fork contributors whose
+  workflows were never approved. All five were
   fork PRs (ChinesePrince07/console-kb, kr-subh/console-kb,
-  Saifjafri212213/console-kb) whose workflows were never approved;
+  Saifjafri212213/console-kb, rajatkolhapure, epangar) whose
+  workflows were never approved;
   the same class landed in four sibling repositories the same
   December-11 week (docs #7909/#7917, console-marketplace #1305,
   homebrew-tap #860/#962), and docs carries the canonical write-up
@@ -513,11 +520,19 @@ One further class sits outside that alert's reach:
   **The tested script half is landed**: the
   `merged-fork-unvalidated-count` mode of
   `scripts/startup-failure-patrol.mjs` (the port of docs' #7929
-  landed shape, with the #4213 head comparison) counts the window's
-  `pull_request` runs concluded `failure` whose jobs endpoint
-  reports zero jobs **at the PR's final head** - a staged query (the
-  candidates page
-  `status=failure&event=pull_request&created=<since>..*`, then one
+  landed shape, with the #4213 head comparison and the #4536
+  flip-keyed window) counts the window's `pull_request` runs
+  concluded `failure` whose jobs endpoint reports zero jobs **at
+  the PR's final head** - a staged query (the candidates page
+  `status=failure&event=pull_request&created=<fetch-since>..*`
+  whose fetch bound is the real window pushed back 96h
+  (`DEFAULT_UNVALIDATED_FETCH_WINDOW_HOURS`, because the class's
+  `failure` conclusion only arrives at MERGE time while `created=`
+  keys on push time and the endpoint ignores a server-side
+  `updated=` filter - issue #4536's 51.5h push-to-merge blind spot,
+  PRs #4479/#4483; the real window is then restored client-side on
+  each row's `updated_at`, the flip instant, so the mode's
+  semantics stay "merged within the window"), then one
   `repos/<repo>/actions/runs/<id>/jobs` total_count per candidate,
   then, for each zero-job run, the PR resolution that compares the
   run's head to the PR's current head: `commits/<sha>/pulls` first,
