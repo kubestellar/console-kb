@@ -67,13 +67,23 @@ const MEASURED_2026_12_09 = {
   lines: 94.1,
 };
 
-// The 2026-12-22 re-baseline the staleness ratchet itself named (the
-// `coverage_stale` warning fired on every green Scripts Tests run from
-// the 2026-12-09 re-baseline until this bump; measured on origin/master
-// 5910e79, run 51113793119). The baseline the live config's thresholds
-// track: the within-tolerance and clean-ratchet tests below compare the
-// same pair CI compares on every run, so they move with every future
-// re-baseline the way the re-baseline contract does.
+// The 2026-12-30 re-baseline the staleness ratchet itself named (the
+// third firing: the `coverage_stale` warning carried lines/statements/
+// branches — slack 2.9-3.05 — on every green Scripts Tests run from
+// the 2026-12-22 re-baseline until this bump; measured on master
+// 4cc3fd53, run 52789045175, job 163397189358, with 48 test commits
+// under scripts/__tests__/ in between). The baseline the live config's
+// thresholds track: the within-tolerance and clean-ratchet tests below
+// compare the same pair CI compares on every run, so they move with
+// every future re-baseline the way the re-baseline contract does.
+// The 2026-12-22 measured values stay below as the detector-behavior
+// fixture for the prior firing (the pair that made #4401's bump).
+const MEASURED_2026_12_30 = {
+  statements: 97.01,
+  branches: 92.05,
+  functions: 95.75,
+  lines: 97.90,
+};
 const MEASURED_2026_12_22 = {
   statements: 95.46,
   branches: 90.82,
@@ -83,7 +93,8 @@ const MEASURED_2026_12_22 = {
 const STALE_THRESHOLDS = { lines: 85, statements: 85, functions: 86, branches: 84 };
 
 // The re-baselined thresholds this PR pins (config comment: measured
-// minus ~2 points, rounded down so the tolerance test below holds).
+// minus ~2 points, with slack strictly under the tolerance so the
+// clean-ratchet test below holds).
 const REBASELINED = config.test.coverage.thresholds;
 
 const GREEN_REPORT = {
@@ -177,7 +188,7 @@ describe('buildSummary — the coverage_stale record field', () => {
 
   it('omits coverage_stale entirely when no metric is stale', () => {
     const summary = buildSummary(GREEN_REPORT, 0, {
-      totals: MEASURED_2026_12_22,
+      totals: MEASURED_2026_12_30,
       thresholds: REBASELINED,
     });
     expect(summary.coverage_stale).toBeUndefined();
@@ -205,7 +216,7 @@ describe('buildStepSummaryMarkdown — the stale marker a maintainer reads', () 
 
   it('renders no stale marker when the ratchet is within tolerance', () => {
     const summary = buildSummary(GREEN_REPORT, 0, {
-      totals: MEASURED_2026_12_22,
+      totals: MEASURED_2026_12_30,
       thresholds: REBASELINED,
     });
     expect(buildStepSummaryMarkdown(summary)).not.toContain('ratchet stale');
@@ -223,7 +234,7 @@ describe('enforcedExitCode — the enforcement arm the flip activates (issue #41
     thresholds: STALE_THRESHOLDS,
   });
   const cleanSummary = buildSummary(GREEN_REPORT, 0, {
-    totals: MEASURED_2026_12_22,
+    totals: MEASURED_2026_12_30,
     thresholds: REBASELINED,
   });
 
@@ -262,7 +273,7 @@ describe('enforcedExitCode — the enforcement arm the flip activates (issue #41
   });
 });
 
-describe('the 2026-12-22 re-baseline (issue #4123, second ratchet action)', () => {
+describe('the 2026-12-30 re-baseline (issue #4123, third ratchet action)', () => {
   it('pins the config thresholds to the measured baseline minus the tolerance', () => {
     // The re-baseline contract: every threshold sits at or above the
     // floor test's pins AND within STALE_THRESHOLD_TOLERANCE of the
@@ -270,19 +281,34 @@ describe('the 2026-12-22 re-baseline (issue #4123, second ratchet action)', () =
     // re-baselined config as stale. If a future maintainer bumps the
     // thresholds, this test moves with them (it reads the config, the
     // same discipline readCoverageThresholds follows).
-    expect(REBASELINED.lines).toBeGreaterThanOrEqual(95);
-    expect(REBASELINED.statements).toBeGreaterThanOrEqual(94);
+    expect(REBASELINED.lines).toBeGreaterThanOrEqual(96);
+    expect(REBASELINED.statements).toBeGreaterThanOrEqual(96);
     expect(REBASELINED.functions).toBeGreaterThanOrEqual(94);
-    expect(REBASELINED.branches).toBeGreaterThanOrEqual(89);
+    expect(REBASELINED.branches).toBeGreaterThanOrEqual(91);
     for (const metric of COVERAGE_METRICS) {
-      const slack = MEASURED_2026_12_22[metric] - REBASELINED[metric];
+      const slack = MEASURED_2026_12_30[metric] - REBASELINED[metric];
       expect(slack).toBeLessThanOrEqual(STALE_THRESHOLD_TOLERANCE);
       expect(slack).toBeGreaterThanOrEqual(0);
     }
   });
 
-  it('the measured 2026-12-22 baseline does not read as stale against the re-baselined config', () => {
-    expect(staleThresholdMetrics(MEASURED_2026_12_22, REBASELINED)).toEqual([]);
+  it('the measured 2026-12-30 baseline does not read as stale against the re-baselined config', () => {
+    expect(staleThresholdMetrics(MEASURED_2026_12_30, REBASELINED)).toEqual([]);
+  });
+
+  it('the prior 2026-12-22 baseline reads as stale against the pre-bump floors it outgrew (the third firing, reproduced)', () => {
+    // Red-first for this bump: the 2026-12-22 re-baseline's own
+    // thresholds (the config's floors before this PR) with the
+    // 2026-12-30 measured values named lines/statements/branches —
+    // the exact list the record carried on every green run since
+    // 2026-12-22. The current config must no longer produce that
+    // list against the same measured values.
+    const pre_bump_floors = { lines: 95, statements: 94, functions: 94, branches: 89 };
+    expect(staleThresholdMetrics(MEASURED_2026_12_30, pre_bump_floors)).toEqual([
+      'lines',
+      'statements',
+      'branches',
+    ]);
   });
 });
 
