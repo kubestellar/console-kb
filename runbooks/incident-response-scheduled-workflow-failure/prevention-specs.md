@@ -3230,7 +3230,10 @@ PR_VERIFIER_JOB_STATUS=success PR_VERIFIER_CHECKED=both \
 **Landed** (both halves: the script half by PR #4518, the workflow
 half applied from issue
 [#4528](https://github.com/kubestellar/console-kb/issues/4528) by the
-workflows-capable lane): `.github/workflows/startup-failure-patrol.yml`
+workflows-capable lane, and the `stuck_inprogress_*` record-leg
+adoption from issue
+[#4532](https://github.com/kubestellar/console-kb/issues/4532)):
+`.github/workflows/startup-failure-patrol.yml`
 carries the `Check for stuck in-progress runs` step - the
 stuck-queued step's twin - inserted after the `Check for stuck queued
 runs` step and before the `Check for merged-without-validation runs`
@@ -3355,12 +3358,16 @@ definition. The class is org-proven: console's Label Helper run
 landing, so the step is preventive coverage, the same reading the
 stuck-queued step's landing carried.
 
-The `stuck_inprogress_*` patrol-summary record legs are deliberately
-out of scope for this landing, exactly as the folded finding scoped
-it: the leg-set derivation gate
-(`scripts/__tests__/patrol-leg-set-derivation.test.mjs`) fails any
-PR that adds a record leg without every lockstep site landing in the
-same change. The step publishes `count=`/`status=`/
-`stuck_inprogress_action=` to `$GITHUB_OUTPUT` precisely so a later
-leg adoption finds its bindings already measured; that extension is
-its own change now that this step exists to bind it.
+The `stuck_inprogress_*` patrol-summary record legs are **landed**
+(issue [#4532](https://github.com/kubestellar/console-kb/issues/4532)):
+the leg-set derivation gate
+(`scripts/__tests__/patrol-leg-set-derivation.test.mjs`) held the
+adoption to every lockstep site in the same change (the builder
+parameter and key, the `PATROL_SUMMARY_ROWS` row, the
+`log.summary` emission key, the usage-header enumeration, the
+env-contract entry and the workflow env binding). The step's
+`count=`/`status=`/`stuck_inprogress_action=` `$GITHUB_OUTPUT`
+writes, published on every non-error exit path precisely so the leg
+adoption would find its bindings already measured, are now bound in
+the `Write patrol outcome record` step's env map - the extension
+this step existed to carry.

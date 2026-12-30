@@ -46,6 +46,7 @@ import {
   patrolStatus,
   PATROL_SUMMARY_ROWS,
   STUCK_ACTION_VOCABULARY,
+  STUCK_INPROGRESS_ACTION_VOCABULARY,
   UNVALIDATED_ACTION_VOCABULARY,
   hasMorePages,
   pageRunCount,
@@ -1799,6 +1800,78 @@ describe('buildPatrolSummaryRecord', () => {
     expect(keys.indexOf('event_caller_run_count')).toBeGreaterThan(keys.indexOf('event_caller_status'))
     expect(keys.indexOf('event_caller_action')).toBeGreaterThan(keys.indexOf('event_caller_run_count'))
     expect(keys.indexOf('lookback_hours')).toBeGreaterThan(keys.indexOf('event_caller_action'))
+  })
+
+  // ── the stuck-inprogress window's legs (issue #4532, the fifth
+  // window, the finished-jobs residue class the #4529 workflow half
+  // landed the step for; the #4188/#4216/#4234 shape one window
+  // later) ─────────────────────────────────────────────────────────
+  it('carries the stuck-inprogress legs in the record, defaulting to unknown never clean', () => {
+    const record = buildPatrolSummaryRecord({
+      status: 'pass',
+      runCount: '0',
+      lookbackHours: 26,
+      action: 'none',
+      stuckInprogressStatus: 'stuck',
+      stuckInprogressRunCount: '2',
+      stuckInprogressAction: 'issue',
+    })
+    expect(record.stuck_inprogress_status).toBe('stuck')
+    expect(record.stuck_inprogress_run_count).toBe('2')
+    expect(record.stuck_inprogress_action).toBe('issue')
+    // the default record carries unknown legs, never clean ones
+    const unbound = buildPatrolSummaryRecord({ status: 'pass', runCount: '0' })
+    expect(unbound.stuck_inprogress_status).toBe('unknown')
+    expect(unbound.stuck_inprogress_run_count).toBe('unknown')
+    expect(unbound.stuck_inprogress_action).toBe('unknown')
+  })
+
+  it('a query_error stuck-inprogress leg raises the record level; a detection stays info', () => {
+    // The stuck-inprogress step reds the job on a dead query, but the
+    // record is emitted by the summary step with if: always() - the
+    // record's own level line is where a grep-able "error" appears
+    // for the dead stuck-inprogress query, the same encoding the
+    // stuck, unvalidated and event-caller legs carry.
+    const record = buildPatrolSummaryRecord({
+      status: 'pass',
+      runCount: '0',
+      stuckInprogressStatus: 'query_error',
+      stuckInprogressRunCount: 'unknown',
+    })
+    expect(record.level).toBe('error')
+    // and a stuck-inprogress detection is an incident marker, not a
+    // patrol failure (the same level rule the other windows carry)
+    const detection = buildPatrolSummaryRecord({
+      status: 'pass',
+      runCount: '0',
+      stuckInprogressStatus: 'stuck',
+      stuckInprogressRunCount: '3',
+    })
+    expect(detection.level).toBe('info')
+  })
+
+  it('STUCK_INPROGRESS_ACTION_VOCABULARY is the closed five-word set the validation reads', () => {
+    // The constant is the one source both the CLI validation and
+    // these assertions read, so a word added to one without the other
+    // fails here (the same drift guard the other arm action
+    // vocabularies carry through their constants).
+    expect(STUCK_INPROGRESS_ACTION_VOCABULARY).toEqual(['none', 'issue', 'comment', 'cancel_clean', 'unknown'])
+  })
+
+  it('PATROL_SUMMARY_ROWS renders the stuck-inprogress legs between the stuck and unvalidated legs', () => {
+    // The rows list is what the $GITHUB_STEP_SUMMARY table renders; a
+    // record field without a row is invisible in the summary tab (the
+    // one surface a green run leaves behind). The rows follow step
+    // order: the stuck-inprogress step sits between the stuck-queued
+    // and unvalidated steps, so its rows sit between theirs.
+    const keys = PATROL_SUMMARY_ROWS.map(([key]) => key)
+    expect(keys).toContain('stuck_inprogress_status')
+    expect(keys).toContain('stuck_inprogress_run_count')
+    expect(keys).toContain('stuck_inprogress_action')
+    expect(keys.indexOf('stuck_inprogress_status')).toBeGreaterThan(keys.indexOf('stuck_action'))
+    expect(keys.indexOf('stuck_inprogress_run_count')).toBeGreaterThan(keys.indexOf('stuck_inprogress_status'))
+    expect(keys.indexOf('stuck_inprogress_action')).toBeGreaterThan(keys.indexOf('stuck_inprogress_run_count'))
+    expect(keys.indexOf('unvalidated_status')).toBeGreaterThan(keys.indexOf('stuck_inprogress_action'))
   })
 })
 

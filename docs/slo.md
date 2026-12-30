@@ -1835,14 +1835,19 @@ title through the tested `select-tracker` mode, `exit 1` on a
 detected window), runs beside the queued twin on every patrol.
 Whether the
 `patrol-summary` record grows `stuck_inprogress_*` legs is
-deliberately out of scope for the script-half delivery: the leg-set
-derivation gate
-(`scripts/__tests__/patrol-leg-set-derivation.test.mjs`) fails any
-landing PR that adds a record leg without every lockstep site (the
-builder parameter and key, the `PATROL_SUMMARY_ROWS` row, the
-`log.summary` emission key, the usage-header enumeration, the
-env-contract entry and the workflow env binding), so that extension
-lands as its own change once the workflow half exists to bind it.
+**landed** (issue
+[#4532](https://github.com/kubestellar/console-kb/issues/4532)):
+the record now carries
+`stuck_inprogress_status`/`stuck_inprogress_run_count`/
+`stuck_inprogress_action` legs beside the stuck-queued ones, the
+`Write patrol outcome record` step binds the step's
+`status`/`count`/`stuck_inprogress_action` outputs, and the
+leg-set derivation gate
+(`scripts/__tests__/patrol-leg-set-derivation.test.mjs`) held every
+lockstep site (the builder parameter and key, the
+`PATROL_SUMMARY_ROWS` row, the `log.summary` emission key, the
+usage-header enumeration, the env-contract entry and the workflow
+env binding) to the same change.
 The by-hand backstop works from any checkout between patrol runs:
 `REPOSITORY=kubestellar/console-kb node
 scripts/startup-failure-patrol.mjs stuck-inprogress-count`.

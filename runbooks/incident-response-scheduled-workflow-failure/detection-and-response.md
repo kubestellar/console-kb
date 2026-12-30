@@ -405,10 +405,14 @@ One further class sits outside that alert's reach:
   count/status/action writes on every non-error exit path, dedup
   onto a stable tracker title through the tested `select-tracker`
   mode, and `exit 1` on a detected window), runs beside the queued
-  twin on every patrol. If the `patrol-summary` record adopts
-  `stuck_inprogress_*` legs with it, the leg-set derivation gate
-  (`scripts/__tests__/patrol-leg-set-derivation.test.mjs`) fails the
-  landing PR until every lockstep site lands in the same change.
+  twin on every patrol. The `patrol-summary` record carries the
+  `stuck_inprogress_*` legs (issue
+  [#4532](https://github.com/kubestellar/console-kb/issues/4532)):
+  the `Write patrol outcome record` step binds the
+  stuck-inprogress step's `status`/`count`/`stuck_inprogress_action`
+  outputs, so every run's one grep-able record line names the
+  window's verdict - `unknown` only when the step was skipped or its
+  query died, never a silent all-clear.
   Between patrol runs, the manual backstop is the by-hand count:
 
   ```bash
