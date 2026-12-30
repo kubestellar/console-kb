@@ -5,6 +5,7 @@
 
 import sanitizeHtml from 'sanitize-html'
 import { truncate } from './parse.mjs'
+import { isGarbageSnippet } from '../../lib/text-utils.mjs'
 
 // --- Prompt builder ---
 
@@ -65,16 +66,4 @@ export function cleanInput(text) {
     .replace(/#{1,3}\s*(?:What this PR does|Release note|Changelog|Special notes)[\s\S]*?(?=\n#{1,3} |\n---|\Z)/gi, '')
     .replace(/\n{3,}/g, '\n\n')
     .trim()
-}
-
-export function isGarbageSnippet(snippet) {
-  const lower = snippet.toLowerCase()
-  if (lower.includes('codecov') || lower.includes('coverage \u03b4') || lower.includes('impacted files')) return true
-  if (snippet.startsWith('diff --git') || /^[+-]{3} [ab]\//.test(snippet)) return true
-  if (lower.includes('invalid pr title') || lower.includes('has been automatically marked as stale')) return true
-  if ((snippet.match(/!\[.*?\]\(https?:\/\//g) || []).length > 2) return true
-  const lines = snippet.split('\n')
-  const quotedLines = lines.filter(l => l.trim().startsWith('>')).length
-  if (quotedLines > lines.length * 0.7 && lines.length > 3) return true
-  return false
 }

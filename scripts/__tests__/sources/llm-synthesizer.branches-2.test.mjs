@@ -273,8 +273,11 @@ describe('synthesizeMission — remaining branch coverage', () => {
     globalThis.fetch = fetchMock
 
     // One good snippet plus four different garbage variants — each should
-    // be filtered out by isGarbageSnippet's respective branch.
-    const goodSnippet = 'kubectl get pods -n default'
+    // be filtered out by isGarbageSnippet's respective branch. The good
+    // snippet carries code chars (| . -) so the shared lib filter's
+    // short-no-code-chars arm (#4542) keeps it, as the old prompt.mjs
+    // subset copy did.
+    const goodSnippet = 'kubectl get pods -A --sort-by=.status.startTime | head -20'
     const diffSnippet = 'diff --git a/main.go b/main.go\n--- a/main.go\n+++ b/main.go'
     const invalidPrSnippet = 'Invalid PR title — please follow the template'
     const quotedSnippet =
@@ -289,7 +292,7 @@ describe('synthesizeMission — remaining branch coverage', () => {
     expect(result).not.toBeNull()
 
     const promptText = capturedBody.messages.find((m) => m.role === 'user').content
-    expect(promptText).toContain('kubectl get pods -n default')
+    expect(promptText).toContain('kubectl get pods -A --sort-by=.status.startTime | head -20')
     // Each garbage marker must have been filtered out of the prompt.
     expect(promptText).not.toContain('diff --git')
     expect(promptText).not.toContain('Invalid PR title')
