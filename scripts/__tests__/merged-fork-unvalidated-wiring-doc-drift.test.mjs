@@ -306,9 +306,37 @@ describe('merged-fork-unvalidated-count wiring doc drift', () => {
   })
 
   it('the slo.md instance count carries the third instance and its first-catch reading', () => {
-    expect(entry).toContain('three')
+    expect(entry).toContain('five')
     expect(entry).toContain('#4324')
     expect(entry).toContain('first live catch')
+    // issue #4536's pair: the two 2026-12-28 instances the
+    // created-keyed window missed (the flip-keyed window's reason)
+    expect(entry).toContain('#4479')
+    expect(entry).toContain('#4483')
+    expect(entry).toContain('#4536')
+  })
+
+  // Issue #4536's window re-key: the fetch bound widens to 96h
+  // while the real window stays 26h, and the client-side filter
+  // restores the real window on each row's `updated_at`. The drift
+  // pins below hold the lib's new exports, the projection's new
+  // column, and the docs' description of the staged query to the
+  // same change (the #25697 recorded-broken-state convention).
+  it('the lib carries the flip-keyed window helpers and the projection carries the updated_at column (issue #4536)', () => {
+    expect(lib).toContain('export const DEFAULT_UNVALIDATED_FETCH_WINDOW_HOURS')
+    expect(lib).toContain('export function unvalidatedFetchCutoff')
+    expect(lib).toContain('export function filterUnvalidatedCandidatesToWindow')
+    expect(lib).toContain('DEFAULT_UNVALIDATED_FETCH_WINDOW_HOURS = 96')
+    expect(lib).toContain('.updated_at // ""')
+  })
+
+  it('both docs describe the widened fetch and the client-side flip filter (issue #4536)', () => {
+    expect(detection).toContain('DEFAULT_UNVALIDATED_FETCH_WINDOW_HOURS')
+    expect(detection).toMatch(/restored client-side on\s+each row's `updated_at`/)
+    expect(detection).toContain('#4479')
+    expect(detection).toContain('#4483')
+    expect(entry).toContain('DEFAULT_UNVALIDATED_FETCH_WINDOW_HOURS')
+    expect(entry).toMatch(/restored client-side on each row's `updated_at`/)
   })
 
   it('the record the docs describe carries the unvalidated_action leg with the unknown-never-none default', () => {

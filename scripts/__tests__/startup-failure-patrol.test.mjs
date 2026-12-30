@@ -75,6 +75,9 @@ import {
   DEFAULT_STUCK_THRESHOLD_HOURS,
   DEFAULT_STUCK_INPROGRESS_THRESHOLD_HOURS,
   DEFAULT_UNVALIDATED_WINDOW_HOURS,
+  DEFAULT_UNVALIDATED_FETCH_WINDOW_HOURS,
+  unvalidatedFetchCutoff,
+  filterUnvalidatedCandidatesToWindow,
   PAGE_RUNS_PREFIX,
 } from '../lib/startup-failure-patrol.mjs'
 
@@ -2889,16 +2892,19 @@ describe('merged-fork-unvalidated-count (stubbed gh)', { timeout: 30_000 }, () =
 
   // A stub gh for the mode's query stages: the candidates query
   // returns a page with the given runs (id, head_branch, head_repo,
-  // head_sha, html_url TSV lines plus the marker lines), each run's
-  // jobs query returns the jobs count mapped from its id, and the PR
-  // resolution stages answer from pullsBySha (the commits-association
-  // stage, keyed by head sha) and pullsByHead (the fork recovery,
-  // keyed by `owner:branch`). jobsById keys are ids, values the
-  // printed total_count. exitCode applies to the candidates query
-  // only (the dead-first-stage path). The stub distinguishes the
-  // stages by the URL: an argv with a /jobs segment is the jobs
-  // stage, one with /commits/<sha>/pulls or /pulls?head= is a PR
-  // resolution stage.
+  // head_sha, html_url, updated_at TSV lines plus the marker lines),
+  // each run's jobs query returns the jobs count mapped from its id,
+  // and the PR resolution stages answer from pullsBySha (the
+  // commits-association stage, keyed by head sha) and pullsByHead
+  // (the fork recovery, keyed by `owner:branch`). jobsById keys are
+  // ids, values the printed total_count. A run's `updated_at`
+  // defaults to the fixture clock NOW (inside the 26h real window)
+  // so the client-side window filter keeps it unless a test pins an
+  // older flip time (the issue #4536 shapes). exitCode applies to
+  // the candidates query only (the dead-first-stage path). The stub
+  // distinguishes the stages by the URL: an argv with a /jobs
+  // segment is the jobs stage, one with /commits/<sha>/pulls or
+  // /pulls?head= is a PR resolution stage.
   function makeFakeUnvalidatedGh(dir, runs, jobsById, exitCode = 0, pullsBySha = {}, pullsByHead = {}) {
     const ghPath = join(dir, 'patrol-unvalidated-gh.tmp.mjs')
     const candidatesArgvPath = join(dir, 'gh.candidates-argv')
@@ -2924,6 +2930,7 @@ describe('merged-fork-unvalidated-count (stubbed gh)', { timeout: 30_000 }, () =
           r.head_repo || 'kubestellar/console-kb',
           r.head_sha || '',
           r.html_url || '',
+          r.updated_at ?? NOW.toISOString().replace(/\.\d{3}Z$/, 'Z'),
         ].join('\t'),
       ),
       '',
@@ -3020,11 +3027,14 @@ process.exit(${exitCode})
   }
 
   // The spawn shape: separated stdout/stderr so the
-  // no-count-line-on-a-dead-query contract is under assertion.
+  // no-count-line-on-a-dead-query contract is under assertion. NOW
+  // defaults to the suite's pinned clock so the stub's default
+  // `updated_at` (the same clock) falls inside the real window - an
+  // explicit NOW in `env` overrides it.
   function runUnvalidatedCli(gh, env) {
     return spawnSync(process.execPath, [CLI, 'merged-fork-unvalidated-count'], {
       encoding: 'utf8',
-      env: { ...process.env, GH: gh, ...env },
+      env: { ...process.env, GH: gh, NOW: NOW.toISOString(), ...env },
     })
   }
 
@@ -3346,19 +3356,108 @@ process.exit(${exitCode})
     expect(res.stderr || '').toMatch(/invalid UNVALIDATED_WINDOW_HOURS 'not-a-number'/)
   })
 
-  it('UNVALIDATED_WINDOW_HOURS is honored (the window rides the created= bound)', () => {
+  it('UNVALIDATED_WINDOW_HOURS is honored (the window rides the created= bound once it is wider than the fetch slack)', () => {
     const dir = mkdtempSync(join(tmpdir(), 'patrol-unvalidated-window-'))
     try {
       const gh = makeFakeUnvalidatedGh(dir, [], {})
       const res = runUnvalidatedCli(gh, {
         REPOSITORY: 'kubestellar/console-kb',
-        UNVALIDATED_WINDOW_HOURS: '5',
+        UNVALIDATED_WINDOW_HOURS: '200',
         NOW: NOW.toISOString(),
       })
       expect(res.status).toBe(0)
       const argv = readFileSync(join(dir, 'gh.candidates-argv'), 'utf8')
-      // 5h before the pinned clock (2026-12-06T12:00:00Z)
-      expect(argv).toContain('created=2026-12-06T07:00:00Z..*')
+      // 200h before the pinned clock (2026-12-06T12:00:00Z): wider
+      // than the 96h fetch slack, so the fetch bound moves with the
+      // window (the fetch never sits inside the real window)
+      expect(argv).toContain('created=2026-11-28T04:00:00Z..*')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  // Issue #4536: the fetch bound widens to 96h while the real window
+  // stays 26h, and the client-side filter restores the real window on
+  // the row's `updated_at`. The two shapes below pin both halves: a
+  // run pushed (created) 51.5h before the clock whose flip
+  // (updated_at) sits inside the window COUNTS (the exact #4479/#4483
+  // blind spot - invisible before the fix), and one whose flip sits
+  // outside the window does not (the wider fetch must not widen the
+  // count).
+  it('a run pushed outside the 26h window but flipped inside it COUNTS (issue #4536: the 51.5h push-to-merge blind spot)', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'patrol-unvalidated-flip-inside-'))
+    try {
+      const gh = makeFakeUnvalidatedGh(
+        dir,
+        [
+          // PR #4479's shape: created at push 51.5h before the clock,
+          // flipped to failure (merged) 12h before it
+          {
+            id: '52000770224',
+            head_branch: 'update-argo-Workflows-chart-mission',
+            head_repo: 'epangar/console-kb',
+            head_sha: 'aabbccdd00000000000000000000000000000000',
+            html_url: 'https://example/run',
+            updated_at: '2026-12-06T00:19:43Z',
+          },
+        ],
+        { '52000770224': 0 },
+        0,
+        {},
+        {
+          'epangar:update-argo-Workflows-chart-mission': [
+            { number: '4483', head_sha: 'aabbccdd00000000000000000000000000000000', merged_at: '2026-12-06T00:19:43Z' },
+          ],
+        },
+      )
+      const res = runUnvalidatedCli(gh, {
+        REPOSITORY: 'kubestellar/console-kb',
+        NOW: NOW.toISOString(),
+      })
+      expect(res.status).toBe(0)
+      expect((res.stdout || '').trim()).toBe('run_count=1\nstatus=detected')
+      // and the fetch bound the query actually used is the 96h one
+      const argv = readFileSync(join(dir, 'gh.candidates-argv'), 'utf8')
+      expect(argv).toContain('created=2026-12-02T12:00:00Z..*')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('a run whose flip time sits OUTSIDE the window does not count (the wider fetch must not widen the count)', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'patrol-unvalidated-flip-outside-'))
+    try {
+      const gh = makeFakeUnvalidatedGh(
+        dir,
+        [
+          // created inside the 96h fetch bound but flipped 60h before
+          // the clock - the old server-side window would have counted
+          // it only via a same-window push, and the new client-side
+          // filter must exclude it on the flip time
+          {
+            id: '52000770225',
+            head_branch: 'update-argo-Workflows-chart-mission',
+            head_repo: 'epangar/console-kb',
+            head_sha: 'aabbccdd00000000000000000000000000000000',
+            html_url: 'https://example/run',
+            updated_at: '2026-12-03T20:00:00Z',
+          },
+        ],
+        { '52000770225': 0 },
+        0,
+        {},
+        {
+          'epangar:update-argo-Workflows-chart-mission': [
+            { number: '4483', head_sha: 'aabbccdd00000000000000000000000000000000', merged_at: '2026-12-03T20:00:00Z' },
+          ],
+        },
+      )
+      const res = runUnvalidatedCli(gh, {
+        REPOSITORY: 'kubestellar/console-kb',
+        NOW: NOW.toISOString(),
+      })
+      expect(res.status).toBe(0)
+      expect((res.stdout || '').trim()).toBe('run_count=0\nstatus=clean')
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
@@ -3544,6 +3643,65 @@ describe('merged-fork-unvalidated-count lib helpers', () => {
     // segment the fork recovery's owner:branch ref needs
     expect(UNVALIDATED_CANDIDATES_JQ).toContain('.head_sha')
     expect(UNVALIDATED_CANDIDATES_JQ).toContain('.head_repository.full_name')
+  })
+
+  // The fetch-bound re-key (issue #4536): the class's runs conclude
+  // `failure` at merge time while `created=` keys on push time and
+  // the endpoint has no server-side `updated=` filter, so the fetch
+  // widens and the real window is restored client-side on
+  // `updated_at`. These pins hold both halves of that contract.
+  it('the default fetch window is 96h, wider than the real window (the push-to-merge gap the fetch must cover)', () => {
+    expect(DEFAULT_UNVALIDATED_FETCH_WINDOW_HOURS).toBe(96)
+    // above the longest observed never-approved fork-PR gap (51.5h,
+    // PR #4479) plus patrol slack, and strictly wider than the real
+    // window the client-side filter restores
+    expect(DEFAULT_UNVALIDATED_FETCH_WINDOW_HOURS).toBeGreaterThan(51.5)
+    expect(DEFAULT_UNVALIDATED_FETCH_WINDOW_HOURS).toBeGreaterThan(DEFAULT_UNVALIDATED_WINDOW_HOURS)
+  })
+
+  it('unvalidatedFetchCutoff pushes the fetch bound back 96h from now at the default window (issue #4536)', () => {
+    const now = new Date('2026-12-30T08:21:10Z')
+    // 96h before the clock: the wider `created=` bound the fetch reads
+    expect(unvalidatedFetchCutoff(26, now)).toBe('2026-12-26T08:21:10Z')
+  })
+
+  it('unvalidatedFetchCutoff never sits INSIDE the real window (a wide override moves the fetch bound with it)', () => {
+    const now = new Date('2026-12-30T08:21:10Z')
+    // a 120h window override: the fetch bound widens with it (the
+    // fetch must always reach at least as far back as the window)
+    expect(unvalidatedFetchCutoff(120, now)).toBe('2026-12-25T08:21:10Z')
+    // and a custom fetch slack overrides the default
+    expect(unvalidatedFetchCutoff(26, now, 48)).toBe('2026-12-28T08:21:10Z')
+  })
+
+  it('filterUnvalidatedCandidatesToWindow keeps only rows whose flip time falls inside the real window (issue #4536)', () => {
+    const now = new Date('2026-12-30T08:21:10Z')
+    const row = (id, updated_at) => ({
+      id, head_branch: 'b', head_repo: 'kubestellar/console-kb', head_sha: 'a', html_url: '', updated_at,
+    })
+    const rows = [
+      row('inside', '2026-12-30T01:00:00Z'), // flipped 7.4h ago: inside the 26h window
+      row('outside-old', '2026-12-29T00:00:00Z'), // flipped 32.4h ago: outside
+      row('outside-ancient', '2026-12-26T10:00:00Z'), // flipped 4 days ago: outside
+    ]
+    const kept = filterUnvalidatedCandidatesToWindow(rows, 26, now)
+    expect(kept.map((r) => r.id)).toEqual(['inside'])
+  })
+
+  it('filterUnvalidatedCandidatesToWindow KEEPS a row whose updated_at is missing or unparsable (an unknown never excludes)', () => {
+    const now = new Date('2026-12-30T08:21:10Z')
+    const row = (updated_at) => ({
+      id: 'x', head_branch: 'b', head_repo: 'kubestellar/console-kb', head_sha: 'a', html_url: '', updated_at,
+    })
+    // the wider fetch surfaced these rows; a dropped row would read
+    // as a clean window, so missing/unparsable flip times count
+    expect(filterUnvalidatedCandidatesToWindow([row('')], 26, now)).toHaveLength(1)
+    expect(filterUnvalidatedCandidatesToWindow([row('not-a-date')], 26, now)).toHaveLength(1)
+    expect(filterUnvalidatedCandidatesToWindow('not-an-array', 26, now)).toEqual([])
+  })
+
+  it('the candidates projection carries updated_at, the column the client-side window filter reads (issue #4536)', () => {
+    expect(UNVALIDATED_CANDIDATES_JQ).toContain('.updated_at')
   })
 
   it('buildCommitPullsUrl targets the commits-association endpoint for the run head', () => {

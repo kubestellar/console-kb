@@ -474,6 +474,8 @@ import {
   buildUnvalidatedCandidatesUrl,
   buildRunJobsCountUrl,
   lookbackCutoff,
+  unvalidatedFetchCutoff,
+  filterUnvalidatedCandidatesToWindow,
   filterRunsToWindow,
   resolvePolicyCutoffMs,
   stripPageMarkers,
@@ -509,6 +511,7 @@ import {
   DEFAULT_STUCK_THRESHOLD_HOURS,
   DEFAULT_STUCK_INPROGRESS_THRESHOLD_HOURS,
   DEFAULT_UNVALIDATED_WINDOW_HOURS,
+  DEFAULT_UNVALIDATED_FETCH_WINDOW_HOURS,
   DEFAULT_EVENT_CALLER_WINDOW_HOURS,
   EVENT_CALLER_MAX_PAGES,
   MAX_PAGES,
@@ -685,13 +688,28 @@ function queryRunCount({ ghBin, url, mode, context }) {
 /**
  * Fetches the window's candidate runs for the
  * `merged-fork-unvalidated-count` mode (the port of docs' #7929):
- * `pull_request` runs concluded `failure` created inside the window,
- * projected server-side to `id\thead_branch\thead_repo\thead_sha\thtml_url`
- * TSV lines (plus the page/window marker lines, stripped here). The
+ * `pull_request` runs concluded `failure`, projected server-side to
+ * `id\thead_branch\thead_repo\thead_sha\thtml_url\tupdated_at` TSV
+ * lines (plus the page/window marker lines, stripped here). The
  * head columns are the #4213 classifier's inputs: the class is
  * defined on the runs at the PR's head, so each candidate row must
  * carry the sha it ran at and the head repository the fork recovery
- * needs. Paginates under MAX_PAGES; a capped walk is fatal, never
+ * needs.
+ *
+ * The fetch bound (issue #4536) is WIDER than the mode's real
+ * window - `fetchSinceIso`, now minus
+ * DEFAULT_UNVALIDATED_FETCH_WINDOW_HOURS - because the class's
+ * `failure` conclusion only arrives at merge time while `created=`
+ * keys on push time and the endpoint has no server-side `updated=`
+ * filter. The real window is restored client-side on each row's
+ * `updated_at` (the flip instant, merge time to the second for the
+ * zero-job class) by filterUnvalidatedCandidatesToWindow, so the
+ * mode's semantics stay "merged within the window". A row with a
+ * missing or unparsable `updated_at` is kept by that filter (an
+ * unknown never excludes), so the fetch widening cannot silently
+ * drop a candidate the wider fetch surfaced.
+ *
+ * Paginates under MAX_PAGES; a capped walk is fatal, never
  * silently truncated (the same rule list-runs carries). A dead query
  * exits 1: the mode must never read as a clean window.
  *
@@ -702,28 +720,31 @@ function queryRunCount({ ghBin, url, mode, context }) {
  * @param {object} args
  * @param {string} args.ghBin
  * @param {string} args.repository
- * @param {string} args.sinceIso - the window's lower bound
+ * @param {string} args.fetchSinceIso - the FETCH window's lower bound
+ *   (the real window pushed back by the fetch slack)
+ * @param {number} args.windowHours - the mode's real window hours
+ * @param {Date} args.now - the mode's clock
  * @param {object} args.env - the caller's env (unused now; kept for
  *   symmetry with the CLI's other query helpers' future overrides)
- * @returns {Array<{id: string, head_branch: string, head_repo: string, head_sha: string, html_url: string}>}
+ * @returns {Array<{id: string, head_branch: string, head_repo: string, head_sha: string, html_url: string, updated_at: string}>}
  */
-function queryUnvalidatedCandidates({ ghBin, repository, sinceIso, env }) {
+function queryUnvalidatedCandidates({ ghBin, repository, fetchSinceIso, windowHours, now, env }) {
   const rows = []
   for (let page = 1; page <= MAX_PAGES; page++) {
-    const url = buildUnvalidatedCandidatesUrl(repository, sinceIso, page)
+    const url = buildUnvalidatedCandidatesUrl(repository, fetchSinceIso, page)
     let text
     try {
       text = fetchActions(ghBin, url, MAX_BUFFER_BYTES, UNVALIDATED_CANDIDATES_JQ)
     } catch (err) {
       process.stderr.write(
-        `startup-failure-patrol.mjs: merged-fork-unvalidated-count: gh api failed for repo=${repository} status=failure event=pull_request window=${sinceIso}..* (page ${page}): ${err.message}\n`,
+        `startup-failure-patrol.mjs: merged-fork-unvalidated-count: gh api failed for repo=${repository} status=failure event=pull_request fetch_window=${fetchSinceIso}..* (page ${page}): ${err.message}\n`,
       )
       process.exit(1)
     }
     let pageRows = 0
     for (const line of text.split('\n')) {
       if (line === '' || line.startsWith('#')) continue
-      const [id, head_branch, head_repo, head_sha, html_url] = line.split('\t')
+      const [id, head_branch, head_repo, head_sha, html_url, updated_at] = line.split('\t')
       if (id === undefined) continue
       rows.push({
         id,
@@ -731,16 +752,17 @@ function queryUnvalidatedCandidates({ ghBin, repository, sinceIso, env }) {
         head_repo: head_repo ?? repository,
         head_sha: head_sha ?? '',
         html_url: html_url ?? '',
+        updated_at: updated_at ?? '',
       })
       pageRows++
     }
-    if (pageRows < PER_PAGE) return rows
+    if (pageRows < PER_PAGE) return filterUnvalidatedCandidatesToWindow(rows, windowHours, now)
   }
   // Capped walk: the window holds more candidate rows than MAX_PAGES
   // pages. Never silently truncate (a partial count could read as a
   // smaller detection or, worse, as clean): fail the mode loudly.
   process.stderr.write(
-    `startup-failure-patrol.mjs: merged-fork-unvalidated-count: page cap (${MAX_PAGES}) exhausted for repo=${repository} window=${sinceIso}..* - refusing to report a partial count\n`,
+    `startup-failure-patrol.mjs: merged-fork-unvalidated-count: page cap (${MAX_PAGES}) exhausted for repo=${repository} fetch_window=${fetchSinceIso}..* - refusing to report a partial count\n`,
   )
   process.exit(1)
 }
@@ -1574,12 +1596,23 @@ export function main(mode, env = process.env, stdout = process.stdout) {
       const repository = requireEnv('REPOSITORY', env)
       const windowHours = unvalidatedWindowHours(env)
       const now = envNow(env)
+      // The real window's lower bound (kept for the record and the
+      // client-side filter's semantics) and the FETCH bound (issue
+      // #4536): the class's runs conclude `failure` at merge time
+      // while the server-side `created=` filter keys on push time,
+      // and the endpoint has no `updated=` filter, so the fetch
+      // widens to DEFAULT_UNVALIDATED_FETCH_WINDOW_HOURS (or the
+      // window itself, whichever is larger) and the real window is
+      // restored client-side on each row's `updated_at`.
       const sinceIso = lookbackCutoff(windowHours, now)
+      const fetchSinceIso = unvalidatedFetchCutoff(windowHours, now)
       const ghBin = env.GH || 'gh'
       const candidates = queryUnvalidatedCandidates({
         ghBin,
         repository,
-        sinceIso,
+        fetchSinceIso,
+        windowHours,
+        now,
         env,
       })
       const count = countZeroJobRuns({
