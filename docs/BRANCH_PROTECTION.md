@@ -2,6 +2,8 @@
 
 This document records the recommended branch protection settings for the `master` branch of `kubestellar/console-kb`.
 
+> **Status (issue [#4365](https://github.com/kubestellar/console-kb/issues/4365))**: the ruleset below is the maintainer-approved draft ("mirror kubestellar/console: require PR reviews + status checks", 2026-12-30). The actual protection toggle is an org-owner action no PR can perform; the apply section at the end carries the exact one-call payload. Until it is applied, `master` remains unprotected (`gh api -R kubestellar/console-kb branches/master --jq .protected` returns `false`) and the weekly OpenSSF Scorecard keeps flagging `BranchProtectionID` 0/10.
+
 ## Recommended Settings
 
 Enable these rules in **Settings → Branches → Branch protection rules** for `master`:
@@ -10,11 +12,13 @@ Enable these rules in **Settings → Branches → Branch protection rules** for 
 |---------|-------------------|
 | Require pull request reviews before merging | ✅ Enabled — at least 1 approving review |
 | Dismiss stale reviews on new commits | ✅ Enabled |
-| Require status checks to pass before merging | ✅ Enabled (CodeQL, actionlint, `Mission Safety Scan`, `Validate Mission Schema`, `KB Quality Enforcement`, `Mission Content Validation`, `Scripts Tests`) |
+| Require status checks to pass before merging | ✅ Enabled (the seven check-run names below) |
 | Require conversation resolution before merging | ✅ Enabled |
 | Restrict force pushes | ✅ Disabled for all non-admins |
 | Require signed commits | ⚠️ Recommended but optional |
 | Allow bypassing rules for admins | ❌ Not recommended |
+
+The ruleset form of the same settings (Settings → Rules → Rulesets) is the preferred vehicle: rulesets can be applied via the API in one call, carry the same rules, and support actor-level bypass lists. The check names below are the check-run names GitHub reports on real PR heads, not the workflow filenames - branch protection matches on the reported check name, so a rename of the workflow's `name:` field silently orphans the required-check entry.
 
 ## Why This Matters
 
@@ -97,9 +101,84 @@ At minimum one human reviewer must approve each PR before it merges. This addres
 
 For bot-generated content committed directly to `master` by CI workflows, consider routing commits through a `generated/` branch merged to `master` via reviewed PRs.
 
+## Applying the ruleset (owner action)
+
+The maintainer-approved ruleset (issue [#4365](https://github.com/kubestellar/console-kb/issues/4365), decision 2026-12-30: mirror kubestellar/console's require-PR-reviews + required-checks posture) in one org-owner `gh api` call. Run it from any directory:
+
+```bash
+gh api -X POST repos/kubestellar/console-kb/rulesets \
+  -R kubestellar/console-kb \
+  --input - <<'JSON'
+{
+  "name": "master branch protection (PR reviews + required checks)",
+  "target": "branch",
+  "enforcement": "active",
+  "conditions": {
+    "ref_name": {
+      "include": ["~DEFAULT_BRANCH"],
+      "exclude": []
+    }
+  },
+  "rules": [
+    {
+      "type": "pull_request",
+      "parameters": {
+        "required_approving_review_count": 1,
+        "dismiss_stale_reviews_on_push": true,
+        "require_code_owner_review": true,
+        "require_last_push_approval": false,
+        "require_review_thread_resolution": true
+      }
+    },
+    {
+      "type": "required_status_checks",
+      "parameters": {
+        "strict_required_status_checks_policy": true,
+        "required_status_checks": [
+          { "context": "Run scripts/ unit tests" },
+          { "context": "verify" },
+          { "context": "Analyze JavaScript/TypeScript" },
+          { "context": "safety-scan" },
+          { "context": "quality-check" },
+          { "context": "validate" },
+          { "context": "validate-content" }
+        ]
+      }
+    },
+    { "type": "non_fast_forward" },
+    { "type": "deletion" }
+  ],
+  "bypass_actors": [
+    {
+      "actor_id": 41898282,
+      "actor_type": "Integration"
+    }
+  ]
+}
+JSON
+```
+
+Why these values (all read from the repository's live state):
+
+- **Check names, not workflow filenames.** The seven `context` values are the check-run names GitHub reports on real PR heads. Four are path-filtered (`safety-scan`, `quality-check`, `validate`, `validate-content` only run on `fixes/**`/`runbooks/**` PRs), and GitHub's required-check semantics skip a check a path filter omits - each PR waits on exactly the gates its paths trigger, and no scripts-only PR deadlocks waiting for a mission-content check that never reports. `Run scripts/ unit tests`, `verify` (PR Verifier) and `Analyze JavaScript/TypeScript` (CodeQL) run on every PR.
+- **`actionlint` is deliberately not listed**: it only reports on `.github/workflows/**` PRs, and listing it would leave every mission-content PR waiting on a check that never reports. Workflow-file PRs are still gated by CodeQL and the scripts tests.
+- **1 approving review, dismiss stale, require thread resolution** mirrors `docs/security/code-review-policy.md` and the Prow `/lgtm` + `/approve` flow on OWNERS.
+- **`strict_required_status_checks_policy: true`** (branches up to date before merging) mirrors console's documented "Require branches to be up to date before merging".
+- **The bypass list holds exactly `github-actions[bot]`** (integration ID 41898282), because two workflows push `master` directly: `Build Mission Index` (`fixes/index.json` regeneration) and `CNCF Mission Generation` (`search-state.json`). Every other change on `master` arrives through PR merges, and a PR merge satisfies the ruleset by construction - `kubestellar-prow[bot]` needs no bypass. If the two generators should be gated too, drop the `bypass_actors` block and port them to a PR-publish shape (the console `adoption-metrics-ga4.yml` pattern, console PR #25880).
+- **Rulesets combine**: the existing `Copilot review for default branch` ruleset (enforcement `active`, rules `deletion`/`non_fast_forward`/`copilot_code_review`) keeps working alongside this one.
+
+Verification after applying (one line, from any directory):
+
+```bash
+gh api -R kubestellar/console-kb branches/master --jq .protected   # must read true
+```
+
+and the next weekly OpenSSF Scorecard run drops the `BranchProtectionID` finding (the only alert the current run carries).
+
 ## References
 
 - [GitHub Docs: About protected branches](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches)
+- [GitHub Docs: Rulesets](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rules/about-rulesets)
 - OpenSSF Scorecard `Branch-Protection` check (alert #1)
 - OpenSSF Scorecard `Code-Review` check (alert #58)
-- Issues: [#2794](https://github.com/kubestellar/console-kb/issues/2794), [#2795](https://github.com/kubestellar/console-kb/issues/2795)
+- Issues: [#2794](https://github.com/kubestellar/console-kb/issues/2794), [#2795](https://github.com/kubestellar/console-kb/issues/2795), [#4365](https://github.com/kubestellar/console-kb/issues/4365)
