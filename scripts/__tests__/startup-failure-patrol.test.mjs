@@ -678,9 +678,13 @@ describe('CLI patrol-summary', () => {
     // never none, the measured did-nothing word - and the
     // unvalidated legs and the unvalidated arm's action carry the
     // same absent-measurement polarity (the console #25737/#25768
-    // landed shapes, the docs #7930 shape, one window later).
+    // landed shapes, the docs #7930 shape, one window later). The
+    // stuck-inprogress legs (issue #4532, the #4529 workflow half's
+    // record half) carry the same absent-measurement polarity - the
+    // finished-jobs residue window sits between the stuck-queued and
+    // unvalidated legs, matching the workflow's step order.
     expect(out).toBe(
-      '{"event":"startup-failure-patrol-summary","level":"info","status":"pass","run_count":"0","stuck_status":"unknown","stuck_run_count":"unknown","stuck_action":"unknown","unvalidated_status":"unknown","unvalidated_run_count":"unknown","unvalidated_action":"unknown","event_caller_status":"unknown","event_caller_run_count":"unknown","event_caller_action":"unknown","lookback_hours":26,"action":"none"}\n',
+      '{"event":"startup-failure-patrol-summary","level":"info","status":"pass","run_count":"0","stuck_status":"unknown","stuck_run_count":"unknown","stuck_action":"unknown","stuck_inprogress_status":"unknown","stuck_inprogress_run_count":"unknown","stuck_inprogress_action":"unknown","unvalidated_status":"unknown","unvalidated_run_count":"unknown","unvalidated_action":"unknown","event_caller_status":"unknown","event_caller_run_count":"unknown","event_caller_action":"unknown","lookback_hours":26,"action":"none"}\n',
     )
   })
 
@@ -1452,6 +1456,9 @@ describe('buildPatrolSummaryRecord', () => {
       stuck_status: 'unknown',
       stuck_run_count: 'unknown',
       stuck_action: 'unknown',
+      stuck_inprogress_status: 'unknown',
+      stuck_inprogress_run_count: 'unknown',
+      stuck_inprogress_action: 'unknown',
       unvalidated_status: 'unknown',
       unvalidated_run_count: 'unknown',
       unvalidated_action: 'unknown',
