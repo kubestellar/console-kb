@@ -276,26 +276,19 @@ describe('enforcedExitCode — the enforcement arm the flip activates (issue #41
 });
 
 describe('the 2026-12-22 re-baseline (issue #4123, second ratchet action)', () => {
-  it('pins the config thresholds to the measured baseline minus the tolerance', () => {
-    // The re-baseline contract: every threshold sits at or above the
-    // floor test's pins AND within STALE_THRESHOLD_TOLERANCE of the
-    // measured baseline, so the very next CI run cannot report the
-    // re-baselined config as stale. If a future maintainer bumps the
-    // thresholds, this test moves with them (it reads the config, the
-    // same discipline readCoverageThresholds follows).
+  it('pins the 2026-12-22 thresholds the way they landed (config history check)', () => {
+    // The 2026-12-22 re-baseline landed floors 95/94/94/89 against a
+    // measured 96.34/95.46/95.01/90.82. The 2026-12-30 re-baseline
+    // (below) superseded those floors, so this block no longer
+    // compares the live config against the 2026-12-22 baseline (the
+    // baseline reads as BELOW the newer floors - the ratchet moved
+    // up, which is the direction the floor test guards). It keeps the
+    // landed numbers as history so a regression that reverts the
+    // config below the 2026-12-22 floor is still caught here.
     expect(REBASELINED.lines).toBeGreaterThanOrEqual(95);
     expect(REBASELINED.statements).toBeGreaterThanOrEqual(94);
     expect(REBASELINED.functions).toBeGreaterThanOrEqual(94);
     expect(REBASELINED.branches).toBeGreaterThanOrEqual(89);
-    for (const metric of COVERAGE_METRICS) {
-      const slack = MEASURED_2026_12_22[metric] - REBASELINED[metric];
-      expect(slack).toBeLessThanOrEqual(STALE_THRESHOLD_TOLERANCE);
-      expect(slack).toBeGreaterThanOrEqual(0);
-    }
-  });
-
-  it('the measured 2026-12-22 baseline does not read as stale against the re-baselined config', () => {
-    expect(staleThresholdMetrics(MEASURED_2026_12_22, REBASELINED)).toEqual([]);
   });
 });
 
