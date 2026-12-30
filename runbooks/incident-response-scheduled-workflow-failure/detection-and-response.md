@@ -21,21 +21,22 @@
 
 An auto-filed `kind/bug` issue titled `Workflow failure: <name>` (see
 "Prevention" above) is the primary signal and normally arrives before any
-manual check below is needed - except on the patrol's detection path,
-where that issue can be a false twin: `Startup Failure Patrol`'s three
-detector alarm steps file their class tracker and then `exit 1` by
-design so a detected window reds the patrol job, and the alert files
-on the red (first live firing 2026-12-19:
+manual check below is needed. A `Workflow failure: Startup Failure
+Patrol` issue is now always a broken patrol: until
+[#4360](https://github.com/kubestellar/console-kb/issues/4360) (the
+[#4355](https://github.com/kubestellar/console-kb/issues/4355)
+workflow half) the patrol's detector alarm steps filed their class
+tracker and then `exit 1` by design, so a detected window also redded
+the patrol job and the alert filed a false twin on the red (first
+live firing 2026-12-19:
 [#4350](https://github.com/kubestellar/console-kb/issues/4350), 29
 seconds after the real tracker
-[#4349](https://github.com/kubestellar/console-kb/issues/4349)). Read
-the run's own `startup-failure-patrol-summary` outcome record before
-treating a `Workflow failure: Startup Failure Patrol` issue as a
-broken patrol: `status: pass` with a detected window leg is the patrol
-succeeding - the real incident is the class tracker the same run
-filed, and the exception's mechanism and fix live on the finding
-issue
-[#4355](https://github.com/kubestellar/console-kb/issues/4355). Use
+[#4349](https://github.com/kubestellar/console-kb/issues/4349)); the
+alarm steps now conclude `success` on a detected window, the class
+tracker the same run filed is the incident, and the run's own
+`startup-failure-patrol-summary` outcome record names the detection
+in its `stuck_status`/`stuck_inprogress_status`/`unvalidated_status`/
+`event_caller_status` legs. Use
 the manual history check as a fallback —
 to corroborate an auto-filed issue, to catch a failure in
 `mission-safety-scan.yml` (not covered by the automated alert), or to
@@ -250,9 +251,12 @@ One further class sits outside that alert's reach:
   the stable tracker title
   `Workflow failure: run stuck in queued and never started`, dedup
   through the tested `select-tracker` mode, and the alarm branch's
-  `exit 1`) runs on every patrol whose list step succeeded, so a
-  detected zombie reds the patrol job and files or comments on the
-  deduplicated tracker. Between patrol runs, the manual backstop is
+  filing) runs on every patrol whose list step succeeded, so a
+  detected zombie files or comments on the
+  deduplicated tracker while the run concludes `success` - the
+  outcome record's `stuck_status` leg carries the detection (the
+  `exit 1` the branch used to end in is dropped, issue #4360).
+  Between patrol runs, the manual backstop is
   the by-hand count:
 
   ```bash
@@ -404,7 +408,9 @@ One further class sits outside that alert's reach:
   step's twin (the `id: stuck-inprogress` outputs capture, the
   count/status/action writes on every non-error exit path, dedup
   onto a stable tracker title through the tested `select-tracker`
-  mode, and `exit 1` on a detected window), runs beside the queued
+  mode; its detected window files and concludes `success`, the
+  `exit 1` dropped with the queued twin's in issue #4360), runs
+  beside the queued
   twin on every patrol. The `patrol-summary` record carries the
   `stuck_inprogress_*` legs (issue
   [#4532](https://github.com/kubestellar/console-kb/issues/4532)):
@@ -663,7 +669,8 @@ One further class sits outside that alert's reach:
   18) runs on every patrol whose list step succeeded, dedups onto
   the stable tracker title `Workflow failure: event-triggered
   workflow failing at startup` through the tested `select-tracker`
-  mode, and exits 1 on a detected window. The watch table is pinned
+  mode, and files on a detected window (concluding `success`; the
+  `exit 1` is dropped, issue #4360). The watch table is pinned
   to the repository's workflow state in both directions by
   `scripts/__tests__/event-caller-watch-table-drift.test.mjs`: a
   deleted workflow file leaves a stale entry, and a sixth

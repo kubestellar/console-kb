@@ -12,36 +12,38 @@
  *
  * The failure monitor (`scheduled-workflow-failure-issue.yml`) watches
  * `Startup Failure Patrol` on `conclusion == 'failure'` for scheduled
- * runs, but the patrol's detection-success path IS a red run: its
- * three detector alarm steps (`Check for stuck queued runs`,
+ * runs, and until #4360 (the #4355 workflow half) the patrol's
+ * detection-success path WAS a red run: its detector alarm steps
+ * (`Check for stuck queued runs`, `Check for stuck in-progress runs`,
  * `Check for merged-without-validation runs`, `Check for
- * event-caller startup failures`) file their class tracker and then
- * exit 1 by design ("so a detected window reds the patrol job"), so
- * every real detection also files a false `Workflow failure: Startup
+ * event-caller startup failures`) filed their class tracker and then
+ * exited 1 by design ("so a detected window reds the patrol job"), so
+ * every real detection also filed a false `Workflow failure: Startup
  * Failure Patrol` twin seconds later. The monitor's `workflow_run`
  * payload carries the run's conclusion, not its steps' outcomes, so
- * no gate-side discrimination is possible without changing what the
- * run itself concludes - the workflow-side fix (dropping the
- * by-design exit 1) is parked on the finding issue for a
- * workflows-capable lane. What CAN land repo-side is the DOC half:
- * the two runbook surfaces that state the monitor watches the patrol
- * must also state the exception, so a triager landing on a false twin
- * can tell a detected window from a broken patrol from the repo
- * itself - the run's own `startup-failure-patrol-summary` record is
- * the tell (`status: pass` with a detected window leg).
+ * no gate-side discrimination was possible without changing what the
+ * run itself concludes - which is what the landed fix did: the
+ * alarm steps now conclude success on a detected window and the
+ * record step carries the verdict (`*_status`/`*_action` legs). A
+ * red patrol run once again means only "the patrol is broken".
  *
  * Both directions (the family's standard shape, from the
  * stuck-queued/merged-fork/event-caller wiring suites): while the
  * patrol workflow keeps the exit-1 alarm-step contract, the doc
  * surfaces must keep the exception wording; the moment a workflows
- * lane drops the by-design exit 1 (the finding's preferred fix),
- * these same pins fail until the wording flips in the same change -
- * so neither half can silently drift from the other.
+ * lane drops the by-design exit 1 (the finding's preferred fix,
+ * landed as #4360), these same pins fail until the wording flips in
+ * the same change - so neither half can silently drift from the
+ * other. The flip has landed: the mirror arm below now owns the
+ * wording and holds the exception OUT of the runbook while the
+ * alarm steps stay green-on-detection.
  *
  * Pure filesystem reads: no network, no GitHub API calls, no
  * workflow changes (this lane's token cannot push workflow files,
  * which is why the exception wording rather than the workflow fix is
- * what this suite pins).
+ * what this suite pins; the workflow half landed through the
+ * workflows-capable scanner lane, so this suite now pins the
+ * landed green-on-detection contract from the repo side).
  */
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
@@ -63,14 +65,17 @@ const PATROL_WORKFLOW = join(
 )
 
 /**
- * The three alarm steps whose exit-1-by-design contract is the false
- * twin's mechanism. The names are the workflow's own step names, so a
- * rename fails the guard-on-the-guard below first rather than
- * silently unpinning the doc (the same honesty arm the
+ * The four alarm steps whose exit-1-by-design contract WAS the false
+ * twin's mechanism (the stuck-inprogress step joined the family in
+ * #4528, after #4355 named the original three; #4360 dropped the
+ * executed `exit 1` from all four). The names are the workflow's own
+ * step names, so a rename fails the guard-on-the-guard below first
+ * rather than silently unpinning the doc (the same honesty arm the
  * merged-fork-unvalidated wiring suite carries for its step names).
  */
 const ALARM_STEPS = [
   'Check for stuck queued runs',
+  'Check for stuck in-progress runs',
   'Check for merged-without-validation runs',
   'Check for event-caller startup failures',
 ]

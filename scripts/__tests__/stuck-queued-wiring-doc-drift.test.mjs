@@ -174,9 +174,13 @@ describe('stuck-queued-count wiring doc drift', () => {
       expect(text, `${wf} invokes the stuck-queued mode`).toMatch(
         /stuck-queued-count/,
       )
-      // the alarm branch: a stuck count must red the calling job, not
-      // just log
-      expect(text).toMatch(/exit 1/)
+      // the alarm branch: a stuck count must file (issue or comment)
+      // and record its action, not just log. Since #4360 (the #4355
+      // workflow half) the branch no longer ends in `exit 1` - a
+      // detected window concludes success and the record step
+      // carries the verdict - so the pin holds the filing writes
+      // that make a detection visible.
+      expect(text).toMatch(/stuck_action=(comment|issue)/)
     }
   })
 

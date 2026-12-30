@@ -56,27 +56,27 @@ below). The enumeration is pinned to the live list in both directions
 by `scripts/__tests__/scheduled-fleet-inventory-drift.test.mjs` (issue
 [#4379](https://github.com/kubestellar/console-kb/issues/4379)).
 A red run is therefore no longer visible only via the Actions tab; it
-produces a tracked GitHub issue within minutes - with one known
-exception, on the patrol's own detection path: **the alert cannot tell
-a detected window from a broken patrol**, because the patrol's three
-detector alarm steps (`Check for stuck queued runs`,
+produces a tracked GitHub issue within minutes. The patrol's own
+detection path used to be the one exception - its detector alarm
+steps (`Check for stuck queued runs`,
+`Check for stuck in-progress runs`,
 `Check for merged-without-validation runs`,
-`Check for event-caller startup failures`) file their class tracker
-and then `exit 1` by design so a detected window reds the patrol job,
-so every real detection the patrol makes also files a false
-`Workflow failure: Startup Failure Patrol` twin seconds later beside
-the real tracker (first live firing 2026-12-19:
+`Check for event-caller startup failures`) filed their class tracker
+and then `exit 1` by design, so every real detection also filed a
+false `Workflow failure: Startup Failure Patrol` twin seconds later
+beside the real tracker (first live firing 2026-12-19:
 [#4349](https://github.com/kubestellar/console-kb/issues/4349) and
 [#4350](https://github.com/kubestellar/console-kb/issues/4350), born
-29 seconds apart of the same patrol run; the finding and the
-workflow-side fix live on
-[#4355](https://github.com/kubestellar/console-kb/issues/4355)). When
-triaging a `Workflow
-failure: Startup Failure Patrol` issue, read the run's own
-`startup-failure-patrol-summary` outcome record first: `status: pass`
-with a detected `stuck_status`/`unvalidated_status`/
-`event_caller_status` window is the patrol succeeding, not failing -
-the real incident is the class tracker the same run filed. This
+29 seconds apart of the same patrol run). That contract is closed:
+[#4360](https://github.com/kubestellar/console-kb/issues/4360) (the
+[#4355](https://github.com/kubestellar/console-kb/issues/4355)
+workflow half) dropped the alarm steps' by-design `exit 1`, so a
+detected window now concludes `success` while the run's
+`startup-failure-patrol-summary` outcome record carries the verdict
+in its `stuck_status`/`stuck_inprogress_status`/`unvalidated_status`/
+`event_caller_status` legs and the class tracker the same run filed
+remains the incident. A red `Startup Failure Patrol` run now means
+only that the patrol itself is broken. This
 runbook's manual
 detection steps below remain useful as a fallback (e.g. to corroborate an
 auto-filed issue, or if the alerting workflow itself silently fails — it

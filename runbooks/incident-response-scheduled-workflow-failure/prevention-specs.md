@@ -946,7 +946,9 @@ measured-clean branch:
           fi
 ```
 
-and on the alarm branch's two filings:
+and on the alarm branch's two filings (the branch no longer ends in
+`exit 1` - issue #4360 dropped the by-design red so a detected
+window concludes `success` and the record carries the verdict):
 
 ```yaml
           if [ -n "$EXISTING" ]; then
@@ -960,7 +962,6 @@ and on the alarm branch's two filings:
             gh issue create --repo "$REPOSITORY" --title "$SEARCH_TITLE" \
               --label "workflow-failure,kind/bug,lifecycle/frozen" --body "$BODY"
           fi
-          exit 1
 ```
 
 Second, in this step's `env:` map, beside the two stuck-leg
@@ -1638,7 +1639,9 @@ workflow half):
 `Check for stuck queued runs` step exactly as the spec's shape
 prescribes - the count read through the mode's `run_count=` line,
 the stable tracker title, dedup through the tested
-`select-tracker` mode, and the alarm branch's `exit 1` - with one
+`select-tracker` mode, and the alarm branch's filing (its `exit 1`
+is dropped, issue #4360, the #4355 workflow half: a detected window
+concludes `success` and the record carries the verdict) - with one
 #4188 change over the original landing: the step now sits before the
 "Write patrol outcome record" step (not after the close-audit step),
 carries `id: stuck`, and publishes its measured `count=`/`status=`
@@ -1741,7 +1744,9 @@ window held:
             gh issue create --repo "$REPOSITORY" --title "$SEARCH_TITLE" \
               --label "workflow-failure,kind/bug,lifecycle/frozen" --body "$BODY"
           fi
-          exit 1
+          # No exit 1 (issue #4360, the #4355 workflow half): a
+          # detected window concludes success; the record step
+          # carries the verdict and the class tracker the filing.
 ```
 
 Notes for the applier:
@@ -1783,7 +1788,9 @@ closing issue #4216):
 spec's shape prescribes - the count read through the mode's
 `run_count=` line via the one-pass capture, the stable tracker
 title, dedup through the tested `select-tracker` mode, and the alarm
-branch's `exit 1` - sitting after the stuck step and before the
+branch's filing (its `exit 1` is dropped, issue #4360, the #4355
+workflow half: a detected window concludes `success` and the record
+carries the verdict) - sitting after the stuck step and before the
 "Write patrol outcome record" step, with `id: unvalidated` and the
 record step's `UNVALIDATED_STATUS`/`UNVALIDATED_RUN_COUNT` env
 bindings landed in the same change. The tested script half exists on
@@ -1860,7 +1867,9 @@ same shape the stuck step carries:
         # pass (a second invocation would re-query the Actions API)
         # and writes count/status to $GITHUB_OUTPUT before any alarm
         # branch, so the record step's unvalidated legs survive this
-        # step's exit 1 on a detected window.
+        # step's detected window (a detected window no longer exits
+        # 1, issue #4360; the write-ahead still holds for the
+        # query_error path).
         if: always() && steps.list.outcome == 'success'
         id: unvalidated
         env:
@@ -1884,7 +1893,9 @@ same shape the stuck step carries:
           # status= back to back, so capture the whole output once
           # and read each line out of it. Written to $GITHUB_OUTPUT
           # before any alarm branch so the record step's unvalidated
-          # legs survive a detected window's exit 1 below; a dead
+          # legs survive the step's detected window (issue #4360
+          # dropped the detected-window exit 1; the write-ahead
+          # still holds for the query_error path); a dead
           # query exits 1 before any output, which leaves both legs
           # at their safe 'unknown' default (never clean) in the
           # record.
@@ -1919,7 +1930,9 @@ same shape the stuck step carries:
             gh issue create --repo "$REPOSITORY" --title "$SEARCH_TITLE" \
               --label "workflow-failure,kind/bug,lifecycle/frozen" --body "$BODY"
           fi
-          exit 1
+          # No exit 1 (issue #4360, the #4355 workflow half): a
+          # detected window concludes success; the record step
+          # carries the verdict and the class tracker the filing.
 ```
 
 Notes for the applier:
@@ -2490,7 +2503,9 @@ unvalidated steps' shape one window later: the count read through
 the mode's `run_count=` line in one pass, the measured `count=`/
 `status=` published to `$GITHUB_OUTPUT` before the alarm branch, the
 stable tracker title, dedup through the tested `select-tracker`
-mode, and the alarm branch's `exit 1`. The record step's env map
+mode, and the alarm branch's filing (its `exit 1` is dropped, issue
+#4360, the #4355 workflow half: a detected window concludes
+`success` and the record carries the verdict). The record step's env map
 binds `EVENT_CALLER_STATUS`, `EVENT_CALLER_RUN_COUNT` and
 `EVENT_CALLER_ACTION` from the step's `id: event-caller` outputs
 with `|| 'unknown'` arms, so every patrol run whose list step
@@ -2547,7 +2562,9 @@ The step's YAML, the landed shape:
             gh issue create --repo "$REPOSITORY" --title "$SEARCH_TITLE" \
               --label "workflow-failure,kind/bug,lifecycle/frozen" --body "$BODY"
           fi
-          exit 1
+          # No exit 1 (issue #4360, the #4355 workflow half): a
+          # detected window concludes success; the record step
+          # carries the verdict and the class tracker the filing.
 ```
 
 Operational notes:
@@ -3242,9 +3259,10 @@ record of what runs; the contract it holds is pinned in both
 directions by
 `scripts/__tests__/stuck-inprogress-wiring-doc-drift.test.mjs` (the
 landed arm asserts the invoking workflow carries the alarm branch's
-`exit 1` and that the not-yet wording is gone from `docs/slo.md` and
+filing writes and that the not-yet wording is gone from `docs/slo.md` and
 the detection section, in the same PR that landed the step - the
-condition this landing satisfied).
+condition this landing satisfied; the branch's `exit 1` is dropped
+in issue #4360, the #4355 workflow half).
 
 ```yaml
       - name: Check for stuck in-progress runs
@@ -3340,7 +3358,9 @@ condition this landing satisfied).
             gh issue create --repo "$REPOSITORY" --title "$SEARCH_TITLE" \
               --label "workflow-failure,kind/bug,lifecycle/frozen" --body "$BODY"
           fi
-          exit 1
+          # No exit 1 (issue #4360, the #4355 workflow half): a
+          # detected window concludes success; the record step
+          # carries the verdict and the class tracker the filing.
 ```
 
 Why the step is owed: a run whose jobs ran and completed while the
