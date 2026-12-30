@@ -67,7 +67,7 @@ describe('isGarbageSnippet single-filter invariant (post #4542)', () => {
     // Behavior-level pin on the consolidated path: buildPrompt's
     // Relevant Code/Config filter must now reject the three input
     // classes the finding verified passed through the subset copy.
-    const { buildPrompt } = await import('../llm-synthesizer/prompt.mjs')
+    const { buildPrompt } = await import('../../sources/llm-synthesizer/prompt.mjs')
     const keep = 'helm upgrade --install my-release ./charts/app --set image.tag=v1.2.3'
     const prompt = buildPrompt({
       projectName: 'p',
