@@ -36,8 +36,9 @@ branch ratio from 84.11% (merge `d202e47e`, green) to 83.97%, and all
 four push runs on the next two master merges failed the vitest gate with
 `ERROR: Coverage for branches (83.97%) does not meet global threshold
 (84%)` - the branch floor at the time; it was re-baselined to 87% on
-2026-12-09, then to 89% on 2026-12-22 (issue #4123's staleness
-ratchet, measured baseline minus the stale-tolerance slack). The PR's
+2026-12-09, then to 89% on 2026-12-22, then to 91% on 2026-12-30 (issue
+#4123's staleness ratchet, measured baseline minus the
+stale-tolerance slack; the 2026-12-30 re-baseline is issue #4539). The PR's
 own checks never ran (see the detection note below), so
 nothing caught the dip before it reached `master`. The third merge
 (`65f7b7a8`, PR #4024's in-process test additions) lifted the ratio back
@@ -127,9 +128,10 @@ vitest global coverage gate instead (`ERROR: Coverage for branches
 the time of the run), with all 2,467 tests
 passing and the full coverage table printed in the log - the suite is
 healthy, the aggregate ratio is not. The floor has since been
-re-baselined twice by the #4123 staleness ratchet: 87% on 2026-12-09,
+re-baselined three times by the #4123 staleness ratchet: 87% on 2026-12-09,
 89% on 2026-12-22 (measured 90.82% on `5910e79`, Scripts Tests run
-51113793119). The cause-C row failed the two
+51113793119), 91% on 2026-12-30 (measured 92.05% on `4cc3fd53`, Scripts
+Tests run 52789045175; issue #4539). The cause-C row failed the two
 ledger ratchet tests (`check-exec-sites-ledger.test.mjs`'s real-tree
 assertions) plus the `scripts/ exec-site ledger` job, with the ledger's
 own `2 missing, 2 stale` report as the discriminator - the suite is
