@@ -31,23 +31,26 @@
  *   node scripts/startup-failure-patrol.mjs patrol-summary
  *     Emits the single-line structured outcome record
  *     `startup-failure-patrol-summary` (level, status, run_count,
- *     stuck_status, stuck_run_count, stuck_action, unvalidated_status,
+ *     stuck_status, stuck_run_count, stuck_action,
+ *     stuck_inprogress_status, stuck_inprogress_run_count,
+ *     stuck_inprogress_action, unvalidated_status,
  *     unvalidated_run_count, unvalidated_action, event_caller_status,
  *     event_caller_run_count, event_caller_action, lookback_hours,
  *     action) via lib/logger.mjs's summary() helper - level being
  *     the derived error/info severity the logger computes from the
- *     four windows' query_error states - plus the
+ *     five windows' query_error states - plus the
  *     $GITHUB_STEP_SUMMARY table when that variable is set.
  *     Meant for the workflow's final `if: always()` step so the
  *     record appears on every exit path: the patrol is the only
  *     detector for its class, so its own outcome record is the one
  *     place a silently skipped or failing patrol would otherwise
  *     leave nothing grep-able behind. One patrol-summary record
- *     measures four detector windows - the burst window (the
+ *     measures five detector windows - the burst window (the
  *     list step's PATROL_STATUS/RUN_COUNT pair), the stuck-queued
  *     window (the stuck legs, issue #4188/#4197), the
- *     merged-without-validation window (the unvalidated legs, the
- *     docs #7929 port) and the event-caller window (the
+ *     stuck-inprogress window (the stuck-inprogress legs, issue
+ *     #4532), the merged-without-validation window (the unvalidated
+ *     legs, the docs #7929 port) and the event-caller window (the
  *     event-caller legs, issue #4311) - each carrying its status,
  *     run count and arm action beside the run-wide action leg.
  *   node scripts/startup-failure-patrol.mjs stuck-queued-count
@@ -242,6 +245,47 @@
  *                     A set value outside the vocabulary exits 1
  *                     before any emission, the same fail-fast
  *                     contract STUCK_STATUS carries.
+ *   STUCK_INPROGRESS_STATUS - patrol-summary only: the
+ *                     "Check for stuck in-progress runs" step's
+ *                     finished-jobs-residue window verdict ("clean",
+ *                     "stuck", or "query_error"; issue #4532, the
+ *                     fifth window). Optional - an unbound or empty
+ *                     value reads as the literal "unknown", never
+ *                     "clean", so an absent measurement cannot read
+ *                     as a measured clean window. A bound value
+ *                     outside the vocabulary exits 1 before any
+ *                     emission; the unknown status pairs only with
+ *                     the unknown count (a half-bound leg set is a
+ *                     broken binding, the same contract STUCK_STATUS
+ *                     carries).
+ *   STUCK_INPROGRESS_RUN_COUNT - patrol-summary only: the
+ *                     stuck-inprogress window's run_count output,
+ *                     cross-checked against STUCK_INPROGRESS_STATUS
+ *                     (clean pairs with 0, stuck with a digit-only
+ *                     positive integer - a fractional or negative
+ *                     value is a broken capture, not a measurement,
+ *                     since queryRunCount emits digit-only counts -
+ *                     and query_error with the literal "unknown");
+ *                     a disagreeing pair exits 1, including an
+ *                     unknown status riding a numeric count - a
+ *                     pair the stuck-inprogress step itself can
+ *                     never produce, since a successful query
+ *                     prints clean|stuck and a dead query exits
+ *                     before any output (the same contract
+ *                     STUCK_RUN_COUNT carries). Defaults to
+ *                     "unknown"
+ *   STUCK_INPROGRESS_ACTION - patrol-summary only: what the
+ *                     stuck-inprogress arm's alarm branch did about
+ *                     the window the stuck-inprogress legs measured
+ *                     ("none" a MEASURED clean window, "issue"/
+ *                     "comment" the alarm branch's filing,
+ *                     "cancel_clean" reserved for a cancel sweep,
+ *                     "unknown" no stuck-inprogress action bound -
+ *                     never "none" - in this run's wiring; issue
+ *                     #4532, the #4197 STUCK_ACTION shape applied to
+ *                     the fifth window). A set value outside the
+ *                     vocabulary exits 1 before any emission, the
+ *                     same fail-fast contract STUCK_ACTION carries.
  *   STUCK_THRESHOLD_HOURS - stuck-queued-count only: how old a run
  *                     still in `queued` must be before it counts as
  *                     stuck (default 6; this repository's queue
@@ -438,6 +482,7 @@ import {
   buildPatrolSummaryRecord,
   PATROL_SUMMARY_ROWS,
   STUCK_ACTION_VOCABULARY,
+  STUCK_INPROGRESS_ACTION_VOCABULARY,
   UNVALIDATED_ACTION_VOCABULARY,
   EVENT_CALLER_ACTION_VOCABULARY,
   PATROL_ACTION_VOCABULARY,
@@ -1088,6 +1133,65 @@ export function main(mode, env = process.env, stdout = process.stdout) {
         )
         process.exit(1)
       }
+      // The stuck-inprogress legs (issue #4532, the #4188/#4224 shape
+      // applied to the fifth window - the finished-jobs residue class
+      // the #4529 workflow half landed the step for):
+      // STUCK_INPROGRESS_STATUS and STUCK_INPROGRESS_RUN_COUNT come
+      // from the "Check for stuck in-progress runs" step's outputs.
+      // Both are optional so a caller that measures no
+      // stuck-inprogress window still gets a record - with unknown
+      // legs, never clean ones. A bound STUCK_INPROGRESS_STATUS is
+      // validated against stuckInprogressStatus's vocabulary and
+      // cross-checked against its count for the same reasons the
+      // stuck legs are: only the fallback pair unknown/unknown reads
+      // as an absent measurement (a successful query prints
+      // clean|stuck and a dead query exits before any output, so an
+      // unknown status riding a numeric count is a broken binding),
+      // and a stuck status requires a digit-only count.
+      const stuckInprogressStatusLeg = env.STUCK_INPROGRESS_STATUS === undefined || env.STUCK_INPROGRESS_STATUS === '' ? 'unknown' : env.STUCK_INPROGRESS_STATUS
+      const stuckInprogressRunCount = env.STUCK_INPROGRESS_RUN_COUNT === undefined || env.STUCK_INPROGRESS_RUN_COUNT === '' ? 'unknown' : env.STUCK_INPROGRESS_RUN_COUNT
+      if (stuckInprogressStatusLeg === 'unknown') {
+        if (stuckInprogressRunCount !== 'unknown') {
+          process.stderr.write(
+            `startup-failure-patrol.mjs: STUCK_INPROGRESS_RUN_COUNT '${stuckInprogressRunCount}' does not match STUCK_INPROGRESS_STATUS 'unknown' (expected unknown)\n`,
+          )
+          process.exit(1)
+        }
+      } else {
+        const normalizedStuckInprogress = stuckInprogressStatus(stuckInprogressStatusLeg === 'clean' ? 0 : stuckInprogressStatusLeg === 'stuck' ? 1 : 'unknown')
+        if (normalizedStuckInprogress !== stuckInprogressStatusLeg) {
+          process.stderr.write(
+            `startup-failure-patrol.mjs: invalid STUCK_INPROGRESS_STATUS '${stuckInprogressStatusLeg}' (expected clean|stuck|query_error)\n`,
+          )
+          process.exit(1)
+        }
+        const normalizedStuckInprogressCount = stuckInprogressStatus(stuckInprogressRunCount)
+        const stuckInprogressCountIsInteger = /^\d+$/.test(stuckInprogressRunCount)
+        if (normalizedStuckInprogressCount !== stuckInprogressStatusLeg || (stuckInprogressStatusLeg === 'stuck' && !stuckInprogressCountIsInteger)) {
+          process.stderr.write(
+            `startup-failure-patrol.mjs: STUCK_INPROGRESS_RUN_COUNT '${stuckInprogressRunCount}' does not match STUCK_INPROGRESS_STATUS '${stuckInprogressStatusLeg}' (expected ${stuckInprogressStatusLeg === 'clean' ? '0' : stuckInprogressStatusLeg === 'stuck' ? 'a positive integer' : 'unknown'})\n`,
+          )
+          process.exit(1)
+        }
+      }
+      // The stuck-inprogress arm's action leg (issue #4532): what the
+      // stuck-inprogress step's alarm branch did about the window the
+      // stuck-inprogress legs measured. Optional like they are - unset
+      // means no stuck-inprogress action was bound, and the record
+      // carries "unknown", never "none" (an absent binding must not
+      // read as the measured did-nothing; "none" is the measured clean
+      // window's word). A bound value is validated against the
+      // STUCK_INPROGRESS_ACTION_VOCABULARY for the same reason the
+      // other arm action legs are: a typo in the workflow's env
+      // wiring fails the step instead of emitting a record nothing can
+      // interpret.
+      const stuckInprogressActionLeg = env.STUCK_INPROGRESS_ACTION === undefined || env.STUCK_INPROGRESS_ACTION === '' ? 'unknown' : env.STUCK_INPROGRESS_ACTION
+      if (!STUCK_INPROGRESS_ACTION_VOCABULARY.includes(stuckInprogressActionLeg)) {
+        process.stderr.write(
+          `startup-failure-patrol.mjs: invalid STUCK_INPROGRESS_ACTION '${stuckInprogressActionLeg}' (expected ${STUCK_INPROGRESS_ACTION_VOCABULARY.join('|')})\n`,
+        )
+        process.exit(1)
+      }
       // The unvalidated legs (the port of docs' #7929, the same shape
       // the stuck legs carry): UNVALIDATED_STATUS and
       // UNVALIDATED_RUN_COUNT come from the patrol's "Check for
@@ -1307,6 +1411,9 @@ export function main(mode, env = process.env, stdout = process.stdout) {
         stuckStatus,
         stuckRunCount,
         stuckAction,
+        stuckInprogressStatus: stuckInprogressStatusLeg,
+        stuckInprogressRunCount,
+        stuckInprogressAction: stuckInprogressActionLeg,
         unvalidatedStatus: unvalidatedStatusLeg,
         unvalidatedRunCount,
         unvalidatedAction,
@@ -1325,6 +1432,9 @@ export function main(mode, env = process.env, stdout = process.stdout) {
         stuck_status: record.stuck_status,
         stuck_run_count: record.stuck_run_count,
         stuck_action: record.stuck_action,
+        stuck_inprogress_status: record.stuck_inprogress_status,
+        stuck_inprogress_run_count: record.stuck_inprogress_run_count,
+        stuck_inprogress_action: record.stuck_inprogress_action,
         unvalidated_status: record.unvalidated_status,
         unvalidated_run_count: record.unvalidated_run_count,
         unvalidated_action: record.unvalidated_action,
@@ -1355,6 +1465,12 @@ export function main(mode, env = process.env, stdout = process.stdout) {
       // belongs to the stuck step that filed the tracker.
       if (record.status !== 'pass' && record.status !== 'burst') process.exit(1)
       if (stuckStatus === 'query_error') process.exit(1)
+      // The stuck-inprogress legs carry the identical rule (issue
+      // #4532): a dead stuck-inprogress query re-reds this if:
+      // always() step (it can wash a red out), while a detected
+      // window stays an info-level incident marker whose alarm exit
+      // belongs to the step that filed the tracker.
+      if (stuckInprogressStatusLeg === 'query_error') process.exit(1)
       // The unvalidated legs carry the identical rule: a dead
       // unvalidated query re-reds this if: always() step (it can wash
       // a red out), while a detected window stays an info-level

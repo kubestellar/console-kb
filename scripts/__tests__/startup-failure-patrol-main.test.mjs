@@ -540,6 +540,11 @@ describe('startup-failure-patrol.mjs main() — patrol-summary', () => {
       // and the unvalidated arm's action (issue #4234): unbound
       // reads unknown, never the measured did-nothing "none"
       unvalidated_action: 'unknown',
+      // and the fifth window's legs (issue #4532): unbound
+      // stuck-inprogress legs read unknown, never clean
+      stuck_inprogress_status: 'unknown',
+      stuck_inprogress_run_count: 'unknown',
+      stuck_inprogress_action: 'unknown',
       lookback_hours: 26,
       action: 'clean_window',
     })
@@ -844,6 +849,219 @@ describe('startup-failure-patrol.mjs main() — patrol-summary', () => {
     const errText = stderrSpy.mock.calls.map(([chunk]) => String(chunk)).join('')
     expect(errText).toContain(
       "invalid STUCK_ACTION 'filed' (expected none|issue|comment|cancel_clean|unknown)",
+    )
+  })
+
+  // ── the stuck-inprogress legs of the record, in-process (issue
+  // #4532, the fifth window; the spawn suite holds the same
+  // contracts through a real child process - these are the lines the
+  // per-file coverage floor measures) ─────────────────────────────
+  it('carries bound STUCK_INPROGRESS_STATUS/STUCK_INPROGRESS_RUN_COUNT legs in the record', async () => {
+    const cap = capturedStdout()
+    const { main } = await loadModule()
+    const code = main(
+      'patrol-summary',
+      {
+        ...BASE_ENV,
+        PATROL_STATUS: 'pass',
+        RUN_COUNT: '0',
+        STUCK_INPROGRESS_STATUS: 'stuck',
+        STUCK_INPROGRESS_RUN_COUNT: '3',
+      },
+      cap.stdout,
+    )
+
+    // a detection is an incident marker, not a patrol failure: exit 0
+    expect(code).toBe(0)
+    const stdoutCalls = process.stdout.write.mock.calls.map(([chunk]) => String(chunk))
+    const recordLine = stdoutCalls.find((l) => l.includes('startup-failure-patrol-summary'))
+    const record = JSON.parse(recordLine)
+    expect(record).toMatchObject({
+      stuck_inprogress_status: 'stuck',
+      stuck_inprogress_run_count: '3',
+      level: 'info',
+    })
+  })
+
+  it('exits 1 for a stuck-inprogress query_error leg even on a healthy burst window', async () => {
+    // The summary step runs if: always(), so it is the step that can
+    // wash the stuck-inprogress step's own red out; the exit must not
+    // let it.
+    const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => undefined)
+    const { main } = await loadModule()
+    main(
+      'patrol-summary',
+      {
+        ...BASE_ENV,
+        PATROL_STATUS: 'pass',
+        RUN_COUNT: '0',
+        STUCK_INPROGRESS_STATUS: 'query_error',
+        STUCK_INPROGRESS_RUN_COUNT: 'unknown',
+      },
+      capturedStdout().stdout,
+    )
+
+    const stdoutCalls = process.stdout.write.mock.calls.map(([chunk]) => String(chunk))
+    const recordLine = stdoutCalls.find((l) => l.includes('startup-failure-patrol-summary'))
+    const record = JSON.parse(recordLine)
+    expect(record).toMatchObject({
+      stuck_inprogress_status: 'query_error',
+      level: 'error',
+    })
+    expect(exitSpy).toHaveBeenCalledWith(1)
+  })
+
+  it('exits 1 on an invalid STUCK_INPROGRESS_STATUS before any emission', async () => {
+    const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => undefined)
+    const { main } = await loadModule()
+    main(
+      'patrol-summary',
+      {
+        ...BASE_ENV,
+        PATROL_STATUS: 'pass',
+        RUN_COUNT: '0',
+        STUCK_INPROGRESS_STATUS: 'green',
+        STUCK_INPROGRESS_RUN_COUNT: '3',
+      },
+      capturedStdout().stdout,
+    )
+
+    expect(exitSpy).toHaveBeenCalledWith(1)
+    const errText = stderrSpy.mock.calls.map(([chunk]) => String(chunk)).join('')
+    expect(errText).toContain("invalid STUCK_INPROGRESS_STATUS 'green'")
+  })
+
+  it('exits 1 on a STUCK_INPROGRESS_RUN_COUNT that disagrees with STUCK_INPROGRESS_STATUS', async () => {
+    const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => undefined)
+    const { main } = await loadModule()
+    main(
+      'patrol-summary',
+      {
+        ...BASE_ENV,
+        PATROL_STATUS: 'pass',
+        RUN_COUNT: '0',
+        STUCK_INPROGRESS_STATUS: 'clean',
+        STUCK_INPROGRESS_RUN_COUNT: '7',
+      },
+      capturedStdout().stdout,
+    )
+
+    expect(exitSpy).toHaveBeenCalledWith(1)
+    const errText = stderrSpy.mock.calls.map(([chunk]) => String(chunk)).join('')
+    expect(errText).toContain("STUCK_INPROGRESS_RUN_COUNT '7' does not match STUCK_INPROGRESS_STATUS 'clean'")
+  })
+
+  it('exits 1 on an unknown STUCK_INPROGRESS_STATUS riding a numeric STUCK_INPROGRESS_RUN_COUNT', async () => {
+    // The one pair the mode itself can never produce (a successful
+    // stuck-inprogress query prints status=clean|stuck, a dead query
+    // exits before any output), so its only source is a broken
+    // binding - the same class the fail-fast rule exists for.
+    const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => undefined)
+    const { main } = await loadModule()
+    main(
+      'patrol-summary',
+      {
+        ...BASE_ENV,
+        PATROL_STATUS: 'pass',
+        RUN_COUNT: '0',
+        STUCK_INPROGRESS_STATUS: 'unknown',
+        STUCK_INPROGRESS_RUN_COUNT: '3',
+      },
+      capturedStdout().stdout,
+    )
+
+    expect(exitSpy).toHaveBeenCalledWith(1)
+    const errText = stderrSpy.mock.calls.map(([chunk]) => String(chunk)).join('')
+    expect(errText).toContain("STUCK_INPROGRESS_RUN_COUNT '3' does not match STUCK_INPROGRESS_STATUS 'unknown' (expected unknown)")
+  })
+
+  it('records the unknown/unknown fallback pair as the absent measurement', async () => {
+    // The workflow binding's own fallback arms (`|| 'unknown'` on
+    // both legs when the stuck-inprogress step was skipped or died
+    // before publishing) must read exactly like leaving both unbound.
+    const cap = capturedStdout()
+    const { main } = await loadModule()
+    const code = main(
+      'patrol-summary',
+      {
+        ...BASE_ENV,
+        PATROL_STATUS: 'pass',
+        RUN_COUNT: '0',
+        STUCK_INPROGRESS_STATUS: 'unknown',
+        STUCK_INPROGRESS_RUN_COUNT: 'unknown',
+      },
+      cap.stdout,
+    )
+
+    expect(code).toBe(0)
+    const stdoutCalls = process.stdout.write.mock.calls.map(([chunk]) => String(chunk))
+    const recordLine = stdoutCalls.find((l) => l.includes('startup-failure-patrol-summary'))
+    const record = JSON.parse(recordLine)
+    expect(record).toMatchObject({
+      stuck_inprogress_status: 'unknown',
+      stuck_inprogress_run_count: 'unknown',
+      level: 'info',
+    })
+  })
+
+  // ── the stuck-inprogress arm's action leg, in-process (issue
+  // #4532; the spawn suite holds the same contracts through a real
+  // child process - these are the lines the per-file coverage floor
+  // measures) ─────────────────────────────────────────────────────
+  it('carries a bound STUCK_INPROGRESS_ACTION in the record beside the stuck-inprogress measurements', async () => {
+    const cap = capturedStdout()
+    const { main } = await loadModule()
+    const code = main(
+      'patrol-summary',
+      {
+        ...BASE_ENV,
+        PATROL_STATUS: 'pass',
+        RUN_COUNT: '0',
+        PATROL_ACTION: 'none',
+        STUCK_INPROGRESS_STATUS: 'stuck',
+        STUCK_INPROGRESS_RUN_COUNT: '2',
+        STUCK_INPROGRESS_ACTION: 'issue',
+      },
+      cap.stdout,
+    )
+
+    // a filing run stays exit 0 (the alarm exit belongs to the
+    // stuck-inprogress step that filed the tracker); the record
+    // names the filing
+    expect(code).toBe(0)
+    const stdoutCalls = process.stdout.write.mock.calls.map(([chunk]) => String(chunk))
+    const recordLine = stdoutCalls.find((l) => l.includes('startup-failure-patrol-summary'))
+    const record = JSON.parse(recordLine)
+    expect(record).toMatchObject({
+      stuck_inprogress_action: 'issue',
+      stuck_inprogress_status: 'stuck',
+      stuck_inprogress_run_count: '2',
+      // the burst arm's own action stays the burst word it was
+      action: 'none',
+      level: 'info',
+    })
+  })
+
+  it('exits 1 on an invalid STUCK_INPROGRESS_ACTION before any emission', async () => {
+    const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => undefined)
+    const { main } = await loadModule()
+    main(
+      'patrol-summary',
+      {
+        ...BASE_ENV,
+        PATROL_STATUS: 'pass',
+        RUN_COUNT: '0',
+        STUCK_INPROGRESS_STATUS: 'stuck',
+        STUCK_INPROGRESS_RUN_COUNT: '2',
+        STUCK_INPROGRESS_ACTION: 'filed',
+      },
+      capturedStdout().stdout,
+    )
+
+    expect(exitSpy).toHaveBeenCalledWith(1)
+    const errText = stderrSpy.mock.calls.map(([chunk]) => String(chunk)).join('')
+    expect(errText).toContain(
+      "invalid STUCK_INPROGRESS_ACTION 'filed' (expected none|issue|comment|cancel_clean|unknown)",
     )
   })
 

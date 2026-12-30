@@ -266,7 +266,8 @@ export const KNOWN_EVENTS = {
     fields: PATROL_SUMMARY_ROWS,
     // `burst` is the patrol detecting its class - the incident the
     // tracker issue carries, not a patrol failure; `query_error` in
-    // ANY window (burst `status`, `stuck_status`, the #7929-port
+    // ANY window (burst `status`, `stuck_status`, the #4532
+    // stuck-inprogress `stuck_inprogress_status`, the #7929-port
     // `unvalidated_status`, or the #4311 event-caller
     // `event_caller_status`) is a patrol query failing and must never
     // read as the clean `pass` window (that window's count is the
@@ -279,10 +280,12 @@ export const KNOWN_EVENTS = {
     result: s =>
       (s.status === 'query_error' ? '❌ query_error'
         : s.stuck_status === 'query_error' ? '❌ stuck query_error'
+        : s.stuck_inprogress_status === 'query_error' ? '❌ stuck-inprogress query_error'
         : s.unvalidated_status === 'query_error' ? '❌ unvalidated query_error'
         : s.event_caller_status === 'query_error' ? '❌ event-caller query_error'
         : s.status === 'burst' ? '🚨 burst'
         : s.stuck_status === 'stuck' ? '🚨 stuck'
+        : s.stuck_inprogress_status === 'stuck' ? '🚨 stuck-inprogress'
         : s.unvalidated_status === 'detected' ? '🚨 unvalidated'
         : s.event_caller_status === 'detected' ? '🚨 event-caller'
         : '✅ pass'),

@@ -1047,6 +1047,25 @@ export const UNVALIDATED_ACTION_VOCABULARY = ['none', 'issue', 'comment', 'cance
 export const EVENT_CALLER_ACTION_VOCABULARY = ['none', 'issue', 'comment', 'cancel_clean', 'unknown']
 
 /**
+ * The closed vocabulary of the record's `stuck_inprogress_action`
+ * leg (issue #4532): what the stuck-inprogress arm did about the
+ * window it measured - the #4197 `stuck_action` shape applied to
+ * the fifth window (the finished-jobs residue class the #4529
+ * workflow half landed the step for; the step already writes
+ * `stuck_inprogress_action` outputs on its non-error exit paths;
+ * nothing read them until this leg). The same five words the other
+ * arm legs carry, for the same reasons: `none` is a MEASURED clean
+ * window, never an absent measurement (that is `unknown`),
+ * `issue`/`comment` name the alarm branch's two filings, and
+ * `cancel_clean` is reserved vocabulary (a sweep that cancelled
+ * every stuck run it measured, so the alarm branch never ran -
+ * nothing is wired here yet). Kept as a constant beside the other
+ * arm vocabularies so the CLI's validation and the tests'
+ * vocabulary assertions cannot drift apart.
+ */
+export const STUCK_INPROGRESS_ACTION_VOCABULARY = ['none', 'issue', 'comment', 'cancel_clean', 'unknown']
+
+/**
  * The closed vocabulary of the record's run-wide `action` leg (issue
  * #4238, the burst arm's filings - the tap sibling's #1028 class,
  * wired here): what the burst arm did about the window it measured.
@@ -1079,14 +1098,18 @@ export const PATROL_ACTION_VOCABULARY = ['none', 'issue', 'comment', 'clean_wind
  * literal `unknown` (a failed query) can never be parsed as a clean
  * `0` by anything reading the record numerically.
  *
- * A patrol run measures THREE windows (issue #4188, the console #25737
- * landed shape; the third leg is the port of docs' #7929): the
+ * A patrol run measures FIVE windows (issue #4188, the console #25737
+ * landed shape; the third leg is the port of docs' #7929, the fifth
+ * the finished-jobs residue window issue #4532 adopted): the
  * `pull_request_target` `startup_failure` burst window (`list-runs`,
  * the `status`/`run_count` legs), the run-that-never-starts window
  * (`stuck-queued-count`, the `stuck_status`/`stuck_run_count` legs),
- * and the merged-without-validation window
+ * the finished-jobs residue window (`stuck-inprogress-count`, the
+ * `stuck_inprogress_status`/`stuck_inprogress_run_count` legs), and
+ * the merged-without-validation window
  * (`merged-fork-unvalidated-count`, the
- * `unvalidated_status`/`unvalidated_run_count` legs). The stuck and
+ * `unvalidated_status`/`unvalidated_run_count` legs). The stuck,
+ * stuck-inprogress and
  * unvalidated legs default to the literal `"unknown"` - never
  * `"clean"`/`"0"` - so an absent measurement reads as unmeasured,
  * never as measured-clean (a future workflow edit that drops the env
@@ -1118,6 +1141,16 @@ export const PATROL_ACTION_VOCABULARY = ['none', 'issue', 'comment', 'clean_wind
  * specced for a workflows-capable lane; until it lands every record
  * carries the honest `unvalidated_action: "unknown"`.
  *
+ * The stuck-inprogress arm's ACTION carries the same shape on its
+ * own window (issue #4532, the #4197 class re-landed on the fifth
+ * window): the stuck-inprogress step's alarm branch files or
+ * comments on its own tracker, and without a
+ * `stuck_inprogress_action` leg a run whose stuck-inprogress arm
+ * filed records `action: "none"` in the one grep-able line - the
+ * exact silent-filing shape the stuck arm's leg closed. The leg
+ * defaults to the literal `"unknown"` - never `"none"` - with the
+ * same absent-measurement polarity.
+ *
  * @param {object} options
  * @param {'pass'|'burst'|'query_error'} options.status - from
  *        {@link patrolStatus}
@@ -1139,6 +1172,23 @@ export const PATROL_ACTION_VOCABULARY = ['none', 'issue', 'comment', 'clean_wind
  *        measured, from {@link STUCK_ACTION_VOCABULARY}; defaults to
  *        "unknown" (an absent binding must not read as the measured
  *        did-nothing "none", issue #4197)
+ * @param {'clean'|'stuck'|'query_error'|'unknown'} [options.stuckInprogressStatus] -
+ *        from {@link stuckInprogressStatus} (the stuck-inprogress
+ *        step's own vocabulary) or the literal "unknown" when the
+ *        finished-jobs residue window was not measured in this run's
+ *        wiring; defaults to "unknown" (issue #4532, the fifth
+ *        window)
+ * @param {string} [options.stuckInprogressRunCount] - the
+ *        stuck-inprogress window's `run_count` output, or the
+ *        literal "unknown" after a failed query; defaults to
+ *        "unknown"
+ * @param {'none'|'issue'|'comment'|'cancel_clean'|'unknown'} [options.stuckInprogressAction] -
+ *        what the stuck-inprogress arm's alarm branch did about the
+ *        window it measured, from
+ *        {@link STUCK_INPROGRESS_ACTION_VOCABULARY}; defaults to
+ *        "unknown" (an absent binding must not read as the measured
+ *        did-nothing "none", issue #4532 - the #4197 shape applied
+ *        to the fifth window)
  * @param {'clean'|'detected'|'query_error'|'unknown'} [options.unvalidatedStatus] -
  *        from {@link unvalidatedStatus} (the unvalidated step's own
  *        vocabulary) or the literal "unknown" when the
@@ -1178,6 +1228,9 @@ export function buildPatrolSummaryRecord({
   stuckStatus = 'unknown',
   stuckRunCount = 'unknown',
   stuckAction = 'unknown',
+  stuckInprogressStatus = 'unknown',
+  stuckInprogressRunCount = 'unknown',
+  stuckInprogressAction = 'unknown',
   unvalidatedStatus = 'unknown',
   unvalidatedRunCount = 'unknown',
   unvalidatedAction = 'unknown',
@@ -1187,7 +1240,7 @@ export function buildPatrolSummaryRecord({
 } = {}) {
   return {
     level:
-      status === 'query_error' || stuckStatus === 'query_error' || unvalidatedStatus === 'query_error' || eventCallerStatus === 'query_error'
+      status === 'query_error' || stuckStatus === 'query_error' || stuckInprogressStatus === 'query_error' || unvalidatedStatus === 'query_error' || eventCallerStatus === 'query_error'
         ? 'error'
         : 'info',
     status,
@@ -1195,6 +1248,9 @@ export function buildPatrolSummaryRecord({
     stuck_status: String(stuckStatus),
     stuck_run_count: String(stuckRunCount),
     stuck_action: String(stuckAction),
+    stuck_inprogress_status: String(stuckInprogressStatus),
+    stuck_inprogress_run_count: String(stuckInprogressRunCount),
+    stuck_inprogress_action: String(stuckInprogressAction),
     unvalidated_status: String(unvalidatedStatus),
     unvalidated_run_count: String(unvalidatedRunCount),
     unvalidated_action: String(unvalidatedAction),
@@ -1223,10 +1279,15 @@ export function buildPatrolSummaryRecord({
  * the unvalidated action row sits beside the unvalidated measurements
  * it names (issue #4234, the #4197 convention one window later): a
  * record field without a row is invisible in the summary tab. The
- * event-caller legs follow the unvalidated ones, matching their
- * step's position after the unvalidated step (issue #4311), and the
- * event-caller action row sits beside the event-caller measurements
- * it names (the same convention one window later again).
+ * stuck-inprogress legs follow the stuck ones, matching their step's
+ * position after the stuck step (issue #4532, the finished-jobs
+ * residue window), and the stuck-inprogress action row sits beside
+ * the stuck-inprogress measurements it names (the same convention
+ * one window later). The event-caller legs follow the unvalidated
+ * ones, matching their step's position after the unvalidated step
+ * (issue #4311), and the event-caller action row sits beside the
+ * event-caller measurements it names (the same convention one
+ * window later again).
  */
 export const PATROL_SUMMARY_ROWS = [
   ['status', 'Status'],
@@ -1234,6 +1295,9 @@ export const PATROL_SUMMARY_ROWS = [
   ['stuck_status', 'Stuck-queued status'],
   ['stuck_run_count', 'Runs stuck queued'],
   ['stuck_action', 'Stuck arm action'],
+  ['stuck_inprogress_status', 'Stuck-inprogress status'],
+  ['stuck_inprogress_run_count', 'Runs stuck in_progress'],
+  ['stuck_inprogress_action', 'Stuck-inprogress arm action'],
   ['unvalidated_status', 'Unvalidated-merge status'],
   ['unvalidated_run_count', 'Runs merged unvalidated'],
   ['unvalidated_action', 'Unvalidated arm action'],

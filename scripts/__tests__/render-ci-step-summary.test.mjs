@@ -587,6 +587,56 @@ describe('render-ci-step-summary.mjs renderSummary', () => {
     expect(out).not.toContain('| Result | ✅ pass |')
   })
 
+  // The fifth window (#4532): a stuck-inprogress query_error riding a
+  // passing burst window must render the error result, the same
+  // both-window rule the stuck and event-caller legs carry (#4189's
+  // finding), and a detected stuck-inprogress window renders the
+  // incident marker.
+  it('renders a stuck-inprogress query_error patrol record as a failure even on a passing burst window', () => {
+    const input = JSON.stringify({
+      event: 'startup-failure-patrol-summary',
+      level: 'error',
+      status: 'pass',
+      run_count: '0',
+      stuck_status: 'clean',
+      stuck_run_count: '0',
+      stuck_inprogress_status: 'query_error',
+      stuck_inprogress_run_count: 'unknown',
+      lookback_hours: 26,
+      action: 'none',
+    })
+
+    const out = renderSummary(input)
+
+    expect(out).toContain('| Stuck-inprogress status | query_error |')
+    expect(out).toContain('| Runs stuck in_progress | unknown |')
+    expect(out).toContain('| Result | ❌ stuck-inprogress query_error |')
+    expect(out).not.toContain('| Result | ✅ pass |')
+  })
+
+  it('renders a detected stuck-inprogress patrol record as the stuck-inprogress incident, not a failure', () => {
+    const input = JSON.stringify({
+      event: 'startup-failure-patrol-summary',
+      level: 'info',
+      status: 'pass',
+      run_count: '0',
+      stuck_status: 'clean',
+      stuck_run_count: '0',
+      stuck_inprogress_status: 'stuck',
+      stuck_inprogress_run_count: '2',
+      stuck_inprogress_action: 'issue',
+      lookback_hours: 26,
+      action: 'none',
+    })
+
+    const out = renderSummary(input)
+
+    expect(out).toContain('| Runs stuck in_progress | 2 |')
+    expect(out).toContain('| Stuck-inprogress arm action | issue |')
+    expect(out).toContain('| Result | 🚨 stuck-inprogress |')
+    expect(out).not.toContain('| Result | ✅ pass |')
+  })
+
   it('renders the close audit at its baseline as violations-warn, and a fresh breach as the breach result (issue #4229)', () => {
     // The steady state over the recorded war debt: the settled census
     // at its committed baseline keeps the warn result nothing reading

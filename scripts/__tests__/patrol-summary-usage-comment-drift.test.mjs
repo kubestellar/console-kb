@@ -181,13 +181,14 @@ describe('patrol-summary usage-comment drift (issue #4486)', () => {
     ).toEqual([])
   })
 
-  it('the usage header names four detector windows in its patrol-summary prose', () => {
+  it('the usage header names five detector windows in its patrol-summary prose', () => {
     // The window-count sentence: one patrol-summary record measures
-    // the burst, stuck, unvalidated and event-caller windows. The
+    // the burst, stuck, stuck-inprogress, unvalidated and
+    // event-caller windows. The
     // sentence wraps across comment lines, so the slice joins lines
     // (stripping the comment markers) up to the sentence's closing
     // dash-run before matching. The pin is the stable fragment, not
-    // the count word, so rewording stays free while the four
+    // the count word, so rewording stays free while the five
     // windows stay named.
     const start = script.indexOf('One patrol-summary record')
     expect(start, 'the usage header lost the detector-window sentence - restore it in the same change as this expectation').toBeGreaterThan(-1)
@@ -200,7 +201,7 @@ describe('patrol-summary usage-comment drift (issue #4486)', () => {
       .map((line) => line.replace(/^\s*\*\s?/, ''))
       .join(' ')
       .replace(/\s+/g, ' ')
-    for (const window of ['burst window', 'stuck-queued', 'merged-without-validation', 'event-caller']) {
+    for (const window of ['burst window', 'stuck-queued', 'stuck-inprogress', 'merged-without-validation', 'event-caller']) {
       expect(
         sentence.includes(window),
         `the detector-window sentence does not name the ${window} window - the usage prose must keep naming every window the record measures`,
