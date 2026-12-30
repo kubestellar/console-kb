@@ -65,7 +65,9 @@ describe('synthesizeMission', () => {
       solution: 'Update the ConfigMap and restart the deployment.',
       codeSnippets: [
         'diff --git a/coredns.yaml b/coredns.yaml',
-        'kubectl get configmap coredns -n kube-system',
+        // carries code chars (| -) so the shared lib isGarbageSnippet
+        // filter (#4542) keeps it through the prompt path
+        'kubectl get configmap coredns -n kube-system | grep -i image',
       ],
       prUrl: 'https://github.com/kubernetes/kubernetes/pull/123',
       prDiff: '## What this PR does\nBoilerplate\n\n## Actual fix\nUpdates the CoreDNS ConfigMap.',
@@ -89,7 +91,7 @@ describe('synthesizeMission', () => {
     expect(prompt).toContain('# Project: CoreDNS')
     expect(prompt).toContain('## Labels\nbug, dns')
     expect(prompt).toContain('## Linked PR: https://github.com/kubernetes/kubernetes/pull/123')
-    expect(prompt).toContain('kubectl get configmap coredns -n kube-system')
+    expect(prompt).toContain('kubectl get configmap coredns -n kube-system | grep -i image')
     expect(prompt).not.toContain('Codecov')
     expect(prompt).not.toContain('diff --git')
     expect(prompt).not.toContain('## What this PR does')
