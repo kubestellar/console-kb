@@ -163,7 +163,7 @@ runbook's detection steps, read the run's `search-state-merge-summary`
 line before anything else: it names which of the three merge paths the
 run took and what the ledger held on each side of it.
 
-Two gaps remain, and both require editing `.github/workflows/*.yml`, tracked in the same
+One gap remains, and it requires editing `.github/workflows/*.yml`, tracked in the same
 follow-up as
 [`runbooks/incident-response-index-publish-failure.md`](./incident-response-index-publish-failure.md#prevention-tracked-not-implemented-by-this-runbook)
 and the open `[operations]` issue on scheduled-workflow failure alerts:
@@ -171,6 +171,17 @@ and the open `[operations]` issue on scheduled-workflow failure alerts:
 1. A `pull_request`-triggered JSON-validity check for `search-state.json`
    (matching the existing `fixes/**/*.json` / `runbooks/**/*.json` gates) —
    `search-state.json` is pushed directly to `master` with no PR gate at all.
-2. An `if: failure()` alert on the `collect` job itself, for failure modes
-   the guard doesn't cover (e.g. the job erroring out before it reaches
-   the merge step).
+
+The former second gap - an `if: failure()` alert on the `collect` job
+itself, for failure modes the guard doesn't cover (e.g. the job erroring
+out before it reaches the merge step) - has been closed since #3728
+(2026-10-08): `scheduled-workflow-failure-issue.yml`'s `workflow_run`
+watch list carries "Generate CNCF Missions" with a scheduled-failure
+arm, and a `collect` job failure fails the run (no
+`continue-on-error` anywhere in `cncf-mission-gen.yml`; the job's own
+`if: always()` only makes it run when earlier jobs fail, it does not
+swallow its own errors). A run reddened by exactly the
+error-before-merge-step class fires the watcher and auto-files the
+`Workflow failure: Generate CNCF Missions` issue, so the in-run
+`if: failure()` step remains unnecessary; no workflow file needs
+editing for this class.
