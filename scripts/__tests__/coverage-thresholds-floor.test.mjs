@@ -21,10 +21,10 @@ import config from '../vitest.config.mjs';
 describe('vitest.config.mjs coverage thresholds — ratchet floor', () => {
   const { thresholds } = config.test.coverage;
 
-  it('statements/lines/functions/branches are at or above the 2026-12-22 floor', () => {
-    expect(thresholds.statements).toBeGreaterThanOrEqual(94);
-    expect(thresholds.lines).toBeGreaterThanOrEqual(95);
+  it('statements/lines/functions/branches are at or above the 2026-12-30 floor', () => {
+    expect(thresholds.statements).toBeGreaterThanOrEqual(96);
+    expect(thresholds.lines).toBeGreaterThanOrEqual(96);
     expect(thresholds.functions).toBeGreaterThanOrEqual(94);
-    expect(thresholds.branches).toBeGreaterThanOrEqual(89);
+    expect(thresholds.branches).toBeGreaterThanOrEqual(91);
   });
 });

@@ -80,6 +80,19 @@ const MEASURED_2026_12_22 = {
   functions: 95.01,
   lines: 96.34,
 };
+
+// The 2026-12-30 re-baseline, the third #4123 ratchet action (issue
+// #4539): the staleness warning fired on every green Scripts Tests
+// run since the 2026-12-22 re-baseline - 48 test commits landed under
+// scripts/__tests__/ in between, and the baseline climbed with them.
+// Measured on origin/master 4cc3fd53, Scripts Tests run 52789045175
+// (job 163397189358, record line from the job log).
+const MEASURED_2026_12_30 = {
+  statements: 97.01,
+  branches: 92.05,
+  functions: 95.75,
+  lines: 97.9,
+};
 const STALE_THRESHOLDS = { lines: 85, statements: 85, functions: 86, branches: 84 };
 
 // The re-baselined thresholds this PR pins (config comment: measured
@@ -263,26 +276,47 @@ describe('enforcedExitCode — the enforcement arm the flip activates (issue #41
 });
 
 describe('the 2026-12-22 re-baseline (issue #4123, second ratchet action)', () => {
-  it('pins the config thresholds to the measured baseline minus the tolerance', () => {
-    // The re-baseline contract: every threshold sits at or above the
-    // floor test's pins AND within STALE_THRESHOLD_TOLERANCE of the
-    // measured baseline, so the very next CI run cannot report the
-    // re-baselined config as stale. If a future maintainer bumps the
-    // thresholds, this test moves with them (it reads the config, the
-    // same discipline readCoverageThresholds follows).
+  it('pins the 2026-12-22 thresholds the way they landed (config history check)', () => {
+    // The 2026-12-22 re-baseline landed floors 95/94/94/89 against a
+    // measured 96.34/95.46/95.01/90.82. The 2026-12-30 re-baseline
+    // (below) superseded those floors, so this block no longer
+    // compares the live config against the 2026-12-22 baseline (the
+    // baseline reads as BELOW the newer floors - the ratchet moved
+    // up, which is the direction the floor test guards). It keeps the
+    // landed numbers as history so a regression that reverts the
+    // config below the 2026-12-22 floor is still caught here.
     expect(REBASELINED.lines).toBeGreaterThanOrEqual(95);
     expect(REBASELINED.statements).toBeGreaterThanOrEqual(94);
     expect(REBASELINED.functions).toBeGreaterThanOrEqual(94);
     expect(REBASELINED.branches).toBeGreaterThanOrEqual(89);
+  });
+});
+
+describe('the 2026-12-30 re-baseline (issue #4539, third #4123 ratchet action)', () => {
+  it('pins the config thresholds to the measured baseline minus the tolerance', () => {
+    // Same re-baseline contract as 2026-12-22: every threshold sits at
+    // or above the floor test's pins AND within
+    // STALE_THRESHOLD_TOLERANCE of the measured baseline, so the very
+    // next CI run cannot report the re-baselined config as stale. The
+    // detector fires when measured - threshold EXCEEDS the tolerance
+    // (strict >), so the 2026-12-30 floors sit at 1.9/1.01/1.75/1.05
+    // under the measured 97.9/97.01/95.75/92.05 - all inside.
+    expect(REBASELINED.lines).toBeGreaterThanOrEqual(96);
+    expect(REBASELINED.statements).toBeGreaterThanOrEqual(96);
+    expect(REBASELINED.functions).toBeGreaterThanOrEqual(94);
+    expect(REBASELINED.branches).toBeGreaterThanOrEqual(91);
     for (const metric of COVERAGE_METRICS) {
-      const slack = MEASURED_2026_12_22[metric] - REBASELINED[metric];
+      const slack = MEASURED_2026_12_30[metric] - REBASELINED[metric];
       expect(slack).toBeLessThanOrEqual(STALE_THRESHOLD_TOLERANCE);
       expect(slack).toBeGreaterThanOrEqual(0);
     }
   });
 
-  it('the measured 2026-12-22 baseline does not read as stale against the re-baselined config', () => {
-    expect(staleThresholdMetrics(MEASURED_2026_12_22, REBASELINED)).toEqual([]);
+  it('the measured 2026-12-30 baseline does not read as stale against the re-baselined config', () => {
+    // The point of the re-baseline: the green-run record stops
+    // carrying coverage_stale. This is the exact pair CI compares on
+    // every run (scripts-test-summary reads the same config).
+    expect(staleThresholdMetrics(MEASURED_2026_12_30, REBASELINED)).toEqual([]);
   });
 });
 

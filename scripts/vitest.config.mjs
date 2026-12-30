@@ -16,14 +16,15 @@ import { defineConfig } from 'vitest/config';
 // has already landed — see .github/workflows/scripts-tests.yml.
 //
 // Current measured baseline with the include/exclude below
-// (2026-12-22, Scripts Tests on origin/master 5910e79, run
-// 51113793119, the ratchet action issue #4123's staleness marker
-// named after `coverage_stale` fired on every green run since the
-// 2026-12-09 re-baseline landed):
-//   Statements  95.46%
-//   Branches    90.82%
-//   Functions   95.01%
-//   Lines       96.34%
+// (2026-12-30, Scripts Tests on origin/master 4cc3fd53, run
+// 52789045175, the third #4123 staleness-ratchet action, issue
+// #4539 — `coverage_stale` had fired on every green run since the
+// 2026-12-22 re-baseline landed; the previous measured baseline was
+// 95.46/90.82/95.01/96.34 on origin/master 5910e79, run 51113793119):
+//   Statements  97.01%
+//   Branches    92.05%
+//   Functions   95.75%
+//   Lines       97.9%
 //
 // Thresholds are set 1-2 points below each of these so a legitimate
 // small dip does not fail CI, but a real regression (a suite deleted,
@@ -73,10 +74,10 @@ export default defineConfig({
         '**/*.config.*',
       ],
       thresholds: {
-        lines: 95,
-        statements: 94,
+        lines: 96,
+        statements: 96,
         functions: 94,
-        branches: 89,
+        branches: 91,
       },
     },
   },

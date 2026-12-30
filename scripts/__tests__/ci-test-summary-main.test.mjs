@@ -379,7 +379,11 @@ describe('ci-test-summary.mjs main() — the #4149/#4138 enforcement wiring', ()
     const { main } = await stage({
       report: greenReport(),
       coverage: coverageSummary({
-        totals: { lines: { pct: 96 }, statements: { pct: 95 }, functions: { pct: 95 }, branches: { pct: 91 } },
+        // The 2026-12-30 measured baseline (issue #4539's re-baseline
+        // numbers): a green run that clears every floor, so the
+        // record's coverage fields render without a below-floor or
+        // stale marker.
+        totals: { lines: { pct: 97.9 }, statements: { pct: 97.01 }, functions: { pct: 95.75 }, branches: { pct: 92.05 } },
         files: cleanPerFile(),
       }),
     })
@@ -387,10 +391,10 @@ describe('ci-test-summary.mjs main() — the #4149/#4138 enforcement wiring', ()
     await runMain(main)
 
     const record = summaryRecord(writeSpy)
-    expect(record.coverage_lines).toBe(96)
-    expect(record.coverage_statements).toBe(95)
-    expect(record.coverage_functions).toBe(95)
-    expect(record.coverage_branches).toBe(91)
+    expect(record.coverage_lines).toBe(97.9)
+    expect(record.coverage_statements).toBe(97.01)
+    expect(record.coverage_functions).toBe(95.75)
+    expect(record.coverage_branches).toBe(92.05)
 
     // readCoverageThresholds imports the real vitest.config.mjs (the
     // same file vitest loads), so the rendered floors can never
