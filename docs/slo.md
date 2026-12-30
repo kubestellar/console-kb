@@ -960,8 +960,12 @@ step in `startup-failure-patrol.yml` (Prevention spec 13, applied)
 invokes the mode on every patrol run whose list step succeeded,
 dedupes its alarm onto the stable `Workflow failure: run stuck in
 queued and never started` title through the tested
-`select-tracker` mode, and exits 1 on a non-zero count so a detected
-zombie reds the patrol job. The outcome record carries both windows
+`select-tracker` mode, and files on a non-zero count while
+concluding `success` - the outcome record's `stuck_status` leg
+carries the detection, and the `exit 1` the branch used to end in
+is dropped (issue #4360, the #4355 workflow half: redding the job
+on a detection filed a false `Workflow failure: Startup Failure
+Patrol` twin beside the real tracker). The outcome record carries both windows
 a patrol run measures (the console #25737 landed shape, issue
 #4188): its `stuck_status`/`stuck_run_count` legs are the stuck
 window's verdict - `stuck` a detection, `query_error` a dead stuck
@@ -1831,8 +1835,9 @@ workflow half is landed** (issue
 the `Check for stuck in-progress runs` step in
 `startup-failure-patrol.yml`, the stuck-queued step's twin (the
 `id: stuck-inprogress` outputs capture, dedup onto a stable tracker
-title through the tested `select-tracker` mode, `exit 1` on a
-detected window), runs beside the queued twin on every patrol.
+title through the tested `select-tracker` mode; a detected window
+files and concludes `success`, its `exit 1` dropped with the queued
+twin's in issue #4360), runs beside the queued twin on every patrol.
 Whether the
 `patrol-summary` record grows `stuck_inprogress_*` legs is
 **landed** (issue

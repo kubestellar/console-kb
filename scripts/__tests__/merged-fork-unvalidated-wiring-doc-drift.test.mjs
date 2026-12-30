@@ -187,9 +187,12 @@ describe('merged-fork-unvalidated-count wiring doc drift', () => {
       expect(text, `${wf} invokes the unvalidated mode`).toMatch(
         /merged-fork-unvalidated-count/,
       )
-      // the alarm branch: a detected count must red the calling job, not
-      // just log
-      expect(text).toMatch(/exit 1/)
+      // the alarm branch: a detected count must file (issue or
+      // comment) and record its action, not just log. Since #4360
+      // (the #4355 workflow half) the branch no longer ends in
+      // `exit 1` - a detected window concludes success and the
+      // record step carries the verdict.
+      expect(text).toMatch(/unvalidated_action=(comment|issue)/)
     }
   })
 

@@ -169,9 +169,12 @@ describe('stuck-inprogress-count wiring doc drift', () => {
       expect(text, `${wf} invokes the stuck-inprogress mode`).toMatch(
         /stuck-inprogress-count/,
       )
-      // the alarm branch: a stuck count must red the calling job, not
-      // just log
-      expect(text).toMatch(/exit 1/)
+      // the alarm branch: a detected count must file (issue or
+      // comment) and record its action, not just log. Since #4360
+      // (the #4355 workflow half) the branch no longer ends in
+      // `exit 1` - a detected window concludes success and the
+      // record step carries the verdict.
+      expect(text).toMatch(/stuck_inprogress_action=(comment|issue)/)
     }
   })
 
