@@ -163,7 +163,7 @@ runbook's detection steps, read the run's `search-state-merge-summary`
 line before anything else: it names which of the three merge paths the
 run took and what the ledger held on each side of it.
 
-Two gaps remain, and both require editing `.github/workflows/*.yml`, tracked in the same
+One gap remains, and it requires editing `.github/workflows/*.yml`, tracked in the same
 follow-up as
 [`runbooks/incident-response-index-publish-failure.md`](./incident-response-index-publish-failure.md#prevention-tracked-not-implemented-by-this-runbook)
 and the open `[operations]` issue on scheduled-workflow failure alerts:
@@ -171,6 +171,19 @@ and the open `[operations]` issue on scheduled-workflow failure alerts:
 1. A `pull_request`-triggered JSON-validity check for `search-state.json`
    (matching the existing `fixes/**/*.json` / `runbooks/**/*.json` gates) —
    `search-state.json` is pushed directly to `master` with no PR gate at all.
-2. An `if: failure()` alert on the `collect` job itself, for failure modes
-   the guard doesn't cover (e.g. the job erroring out before it reaches
-   the merge step).
+
+The collect-job alert this section once listed as a second gap is closed,
+and has been since #3728 (2026-10-08) put "Generate CNCF Missions" on
+`scheduled-workflow-failure-issue.yml`'s `workflow_run` watch list: a
+`collect` job that errors out — including the error-before-the-merge-step
+class this section named as the example — fails the run, and the watcher's
+scheduled-failure arm (`conclusion == 'failure' && event == 'schedule'`)
+files the frozen `Workflow failure: Generate CNCF Missions` tracker. No
+in-run `if: failure()` step is needed for that class. The one `collect`
+failure mode that still produces no alert is a different shape entirely —
+the "Commit search state" step's 3-attempt retry loop ends with exit 0 on
+exhaustion, so the run reports success and the watcher's failure arm never
+sees it (the silent-success class, specced with its exact replacement as
+[spec 3](./incident-response-scheduled-workflow-failure/prevention-specs.md#spec-3-search-statejson-push-retry-exhaustion-guard-from-3785)
+in the scheduled-workflow-failure runbook's prevention specs; applying it
+needs a workflows-capable lane).
