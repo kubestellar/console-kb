@@ -207,12 +207,20 @@ cd scripts && npm ci && cd ..
 node scripts/validate-schema.mjs --all
 node scripts/validate-schema.mjs $(ls runbooks/*.json)
 
-# 2. Scan merged mission files for the same dangerous patterns
-#    mission-safety-scan.yml checks for (adjust the file list to the
-#    suspect mission(s), e.g. from the auto-merge commit's diff)
+# 2. Scan the SUSPECT COMMIT'S OWN FILES for the same dangerous patterns
+#    mission-safety-scan.yml checks for. Do NOT run these greps tree-wide:
+#    the shipped catalog already carries baselined findings for these
+#    patterns (scripts/mission-safety-catalog-baseline.json), so a
+#    tree-wide grep matches a dozen healthy files on every clean
+#    checkout; the step scopes to the suspect commit's diff instead.
 git log --oneline -10 --grep="cncf-mission-gen" -- fixes/ runbooks/
-grep -RPl 'kubectl delete (namespace|ns|all)\b.*--all' fixes/ runbooks/ || true
-grep -RPl 'rm\s+-rf?\s+(/|/\*|~|\$HOME)' fixes/ runbooks/ || true
+git show BAD_COMMIT_SHA --name-only --diff-filter=AM -- fixes/ runbooks/ \
+  | grep -E '\.(json|ya?ml)$' > suspect-files.txt
+grep -nE 'kubectl delete (namespace|ns|all)\b.*--all' $(cat suspect-files.txt) || true
+grep -nE 'rm\s+-rf?\s+(/|/\*|~|\$HOME)' $(cat suspect-files.txt) || true
+# A match is only a NEW finding if the file is NOT already carried by the
+# catalog baseline; tell new debt from baselined debt with:
+node scripts/mission-safety-catalog-scan.mjs
 
 # 3. Confirm quality-scorer coverage. kb-quality-enforcement.yml's PR
 #    trigger now diffs runbooks/** too (fixed in #3633); re-run directly
@@ -220,9 +228,13 @@ grep -RPl 'rm\s+-rf?\s+(/|/\*|~|\$HOME)' fixes/ runbooks/ || true
 node scripts/test-kb-quality-ci.mjs $(ls runbooks/*.json)
 ```
 
-If step 1 reports a schema failure, step 2 matches a merged file, or
-step 3 reports a score below threshold, treat this as a confirmed
-unsafe/invalid merge.
+If step 1 reports a schema failure, step 2 matches a pattern in a file
+the catalog baseline does **not** already carry (run
+`node scripts/mission-safety-catalog-scan.mjs` to tell new debt from
+baselined debt), or step 3 reports a score below threshold, treat this
+as a confirmed unsafe/invalid merge. A step 2 match on a file the
+baseline already carries is accepted dormant debt, not an incident
+(see `scripts/mission-safety-catalog-baseline.json` and issue #4236).
 
 ## Immediate mitigation
 
