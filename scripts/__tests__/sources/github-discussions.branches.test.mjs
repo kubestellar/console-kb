@@ -34,6 +34,10 @@ describe('GitHubDiscussionsSource — branch coverage', () => {
     vi.restoreAllMocks()
     globalThis.fetch = ORIGINAL_FETCH
     restoreGithubToken()
+    // Safety net for the fake-timer tests below: a no-op when real timers
+    // are already active, and it guarantees no leaked fake timers when a
+    // test fails mid-flight.
+    vi.useRealTimers()
   })
 
   // ─── search() token / discussions-disabled guards ─────────────────────
@@ -65,11 +69,22 @@ describe('GitHubDiscussionsSource — branch coverage', () => {
   })
 
   it('search returns empty when hasDiscussionsEnabled probe throws', async () => {
+    // The rejected fetch drives githubGraphql() into cncf-github-client's
+    // retry loop, whose exponential backoff (2s + 4s) would sleep a real
+    // 6s (issue #4546). Fake timers plus runAllTimersAsync advance the
+    // same backoff in milliseconds — the shape the client's own suite
+    // (lib-cncf-github-client.test.mjs) already uses. Scoped to this test
+    // rather than beforeEach because every search() awaits throttle()'s
+    // sleep(0) before its first fetch, which never fires under global
+    // fake timers.
+    vi.useFakeTimers()
     globalThis.fetch = vi.fn().mockRejectedValue(new Error('network'))
     const source = new GitHubDiscussionsSource({ rateLimitDelay: 0 })
-    const result = await source.search(TEST_PROJECT, EMPTY_STATE)
+    const searchPromise = source.search(TEST_PROJECT, EMPTY_STATE)
+    await vi.runAllTimersAsync()
+    const result = await searchPromise
     expect(result).toEqual({ items: [] })
-  }, 20000)
+  })
 
   // ─── search() page-loop failure branches ──────────────────────────────
 
@@ -104,14 +119,19 @@ describe('GitHubDiscussionsSource — branch coverage', () => {
   })
 
   it('search catches fetch errors thrown mid-loop and returns collected items', async () => {
+    // Same fake-timer shape as the probe-throws test: the mid-loop
+    // rejection rides the same retry backoff (#4546).
+    vi.useFakeTimers()
     globalThis.fetch = vi
       .fn()
       .mockResolvedValueOnce({ ok: true, json: async () => ({ data: { repository: { hasDiscussionsEnabled: true } } }), headers: { get: () => null } })
       .mockRejectedValue(new Error('timeout'))
     const source = new GitHubDiscussionsSource({ rateLimitDelay: 0 })
-    const result = await source.search(TEST_PROJECT, EMPTY_STATE)
+    const searchPromise = source.search(TEST_PROJECT, EMPTY_STATE)
+    await vi.runAllTimersAsync()
+    const result = await searchPromise
     expect(result.items).toEqual([])
-  }, 20000)
+  })
 
   it('search skips nodes that are null or lack an answer', async () => {
     globalThis.fetch = vi
