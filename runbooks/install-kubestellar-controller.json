@@ -111,7 +111,7 @@
           "kubectl get serviceaccounts --namespace kubestellar-system",
           "kubectl get configmaps --namespace kubestellar-system"
         ],
-        "validation": "kubectl get deployments --namespace kubestellar-system --no-headers 2>/dev/null | grep -qv '^$'",
+        "validation": "kubectl get deployments --namespace kubestellar-system --no-headers 2>/dev/null | grep -q .",
         "failureHandling": "If no deployments are found in kubestellar-system, the Helm install may have deployed to the wrong namespace or failed silently. Run 'helm status kubestellar-core -n kubestellar-system' to confirm release status. If the release is not found, re-run step-06. Check 'kubectl get ns' to verify the namespace was created."
       },
       {
@@ -153,9 +153,9 @@
         "description": "Delete any cluster-scoped CRDs installed by the kubestellar-core chart that may not be automatically removed by 'helm uninstall'. The --ignore-not-found flag ensures idempotency. Run 'kubectl get crds | grep kubestellar' first to identify which CRDs are present.",
         "commands": [
           "kubectl get crds | grep kubestellar || echo 'No KubeStellar CRDs found'",
-          "kubectl delete crds -l app.kubernetes.io/managed-by=Helm --ignore-not-found=true 2>/dev/null || true"
+          "kubectl get crds -o name | grep kubestellar | xargs -r kubectl delete --ignore-not-found=true"
         ],
-        "validation": "kubectl get crds 2>/dev/null | grep -qv kubestellar && echo 'No KubeStellar CRDs present'",
+        "validation": "! kubectl get crds 2>/dev/null | grep -q kubestellar",
         "failureHandling": "If specific CRDs are stuck with finalizers, identify them with 'kubectl get crds | grep kubestellar' and delete individually with 'kubectl delete crd <crd-name> --ignore-not-found=true'. If blocked by a finalizer, patch it out: 'kubectl patch crd <crd-name> --type json --patch \"[{\\\"op\\\":\\\"remove\\\",\\\"path\\\":\\\"/metadata/finalizers\\\"}]\"'."
       }
     ],

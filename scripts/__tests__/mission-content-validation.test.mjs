@@ -96,6 +96,24 @@ describe('mission-content-validation.mjs extractHelmRepos (CI observability)', (
     const mission = { metadata: { helmRepoUrl: 'oci://registry.example.com/foo' } }
     expect(extractHelmRepos(mission)).toEqual([])
   })
+
+  it('trims a trailing apostrophe from a helm repo add URL quoted in single quotes', () => {
+    // The #4549 validate-content red: failureHandling prose quotes the
+    // command in single quotes, so the regex capture ended in `'` and the
+    // reach probe requested `…/helm'/index.yaml`, reporting the live
+    // kubestellar chart repo (HTTP 200 on the real URL) as unreachable.
+    const mission = {
+      mission: {
+        steps: [
+          {
+            description:
+              "If the index is stale, run 'helm repo remove kubestellar && helm repo add kubestellar https://kubestellar.github.io/helm' to force re-registration.",
+          },
+        ],
+      },
+    }
+    expect(extractHelmRepos(mission)).toEqual(['https://kubestellar.github.io/helm'])
+  })
 })
 
 describe('mission-content-validation.mjs extractContainerImages (CI observability)', () => {
@@ -139,6 +157,22 @@ describe('mission-content-validation.mjs extractUrls (CI observability)', () => 
     const urls = Array.from({ length: 15 }, (_, i) => `https://custom-${i}.example.com`).join(' ')
     const mission = { metadata: { note: urls } }
     expect(extractUrls(mission).length).toBe(10)
+  })
+
+  it('trims a trailing apostrophe from a bare URL quoted in single quotes', () => {
+    // The same #4549 shape through the bare-URL extractor: the warning
+    // line read `URL unreachable or 404: https://kubestellar.github.io/helm'`.
+    const mission = {
+      mission: {
+        steps: [
+          {
+            description:
+              "Check connectivity: 'curl -I https://charts.example.com/repo' before retrying.",
+          },
+        ],
+      },
+    }
+    expect(extractUrls(mission)).toEqual(['https://charts.example.com/repo'])
   })
 })
 

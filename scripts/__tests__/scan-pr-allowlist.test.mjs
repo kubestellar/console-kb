@@ -192,7 +192,10 @@ describe('runScan — MALICIOUS_ALLOWLIST suppression', () => {
     // look at what it suppresses.
     for (const entry of MALICIOUS_ALLOWLIST) {
       expect(typeof entry.file).toBe('string');
-      expect(entry.file).toMatch(/^fixes\//);
+      // Mission content lives under fixes/ AND runbooks/ (the scan gate's
+      // changed-files filter covers both), so an entry may name either —
+      // but it must stay inside those two scanned roots, not elsewhere.
+      expect(entry.file).toMatch(/^(fixes|runbooks)\//);
       expect(typeof entry.type).toBe('string');
       expect(entry.type.length).toBeGreaterThan(0);
       expect(entry.value).toBeInstanceOf(RegExp);

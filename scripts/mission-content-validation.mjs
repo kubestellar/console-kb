@@ -114,12 +114,25 @@ export function checkMissionQuality(mission) {
   return { errors, warnings }
 }
 
+/**
+ * Trailing punctuation a URL regex can pick up from surrounding prose.
+ *
+ * `[.,;)]` covers sentence punctuation, but a URL quoted with a trailing
+ * apostrophe — `'…helm repo add kubestellar https://kubestellar.github.io/helm'`,
+ * the shape runbook failureHandling text carries when it quotes a command in
+ * single quotes — made the `helm repo add` capture end in `'`, so the reach
+ * probe requested `…/helm'/index.yaml` and reported the live repo as
+ * unreachable (HTTP 000, the #4549 validate-content red). A URL never ends
+ * in `'` or `"`, so trimming them cannot drop a real character.
+ */
+const TRAILING_URL_PUNCTUATION = /[.,;)'"]+$/
+
 /** Extracts non-oci:// Helm repo URLs referenced by a mission (ported from the python block). */
 export function extractHelmRepos(mission) {
   const text = JSON.stringify(mission ?? {})
   const urls = new Set()
   for (const m of text.matchAll(/helm repo add \S+ (https?:\/\/[^\s"\\]+)/g)) {
-    const url = m[1].replace(/[.,;)]+$/, '')
+    const url = m[1].replace(TRAILING_URL_PUNCTUATION, '')
     if (!url.startsWith('oci://')) urls.add(url)
   }
   const repo = mission?.metadata?.helmRepoUrl ?? ''
@@ -138,7 +151,7 @@ export function extractUrls(mission) {
   const text = JSON.stringify(mission ?? {})
   const urls = []
   for (const m of text.matchAll(/https?:\/\/[^\s"\\]+/g)) {
-    const url = m[0].replace(/[.,;)]+$/, '')
+    const url = m[0].replace(TRAILING_URL_PUNCTUATION, '')
     if (SKIP_URL_SUBSTRINGS.some(skip => url.includes(skip))) continue
     const isKnownHost = KNOWN_HOST_SUBSTRINGS.some(known => url.includes(known))
     if (url.includes('raw.githubusercontent.com') || !isKnownHost) {
