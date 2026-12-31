@@ -96,6 +96,27 @@ describe('mission-content-validation.mjs extractHelmRepos (CI observability)', (
     const mission = { metadata: { helmRepoUrl: 'oci://registry.example.com/foo' } }
     expect(extractHelmRepos(mission)).toEqual([])
   })
+
+  // The failureHandling prose shape from
+  // runbooks/install-kubestellar-controller.json (issue #4550): the
+  // single-quoted re-registration command embeds the repo URL, the
+  // capture regex keeps the closing apostrophe (a legal URL path
+  // character), and the probe then fetches `…/helm'/index.yaml` — a
+  // 404 reported as an unreachable Helm repo.
+  it('strips the closing quote of a prose-quoted helm repo add URL', () => {
+    const mission = { mission: { steps: [{ failureHandling: "run 'helm repo remove kubestellar && helm repo add kubestellar https://kubestellar.github.io/helm' to force re-registration" }] } }
+    expect(extractHelmRepos(mission)).toEqual(['https://kubestellar.github.io/helm'])
+  })
+
+  it('still extracts the real helm repo add URL from the same mission', () => {
+    const mission = { mission: { steps: [
+      { description: '```\nhelm repo add kubestellar https://kubestellar.github.io/helm\nhelm repo update kubestellar\n```' },
+      { failureHandling: "run 'helm repo remove kubestellar && helm repo add kubestellar https://kubestellar.github.io/helm' to force re-registration" },
+    ] } }
+    // The apostrophe-terminated and the real URL collapse to one entry,
+    // so the probe runs once against the reachable URL.
+    expect(extractHelmRepos(mission)).toEqual(['https://kubestellar.github.io/helm'])
+  })
 })
 
 describe('mission-content-validation.mjs extractContainerImages (CI observability)', () => {
@@ -139,6 +160,25 @@ describe('mission-content-validation.mjs extractUrls (CI observability)', () => 
     const urls = Array.from({ length: 15 }, (_, i) => `https://custom-${i}.example.com`).join(' ')
     const mission = { metadata: { note: urls } }
     expect(extractUrls(mission).length).toBe(10)
+  })
+
+  // The failureHandling prose shape from
+  // runbooks/install-kubestellar-controller.json (issue #4550): both the
+  // connectivity check and the re-registration advice quote URLs inside
+  // single quotes, and the closing quote rode into the probe as part of
+  // the URL (an apostrophe is a legal URL path character), turning a
+  // reachable URL into a "URL unreachable or 404" warning.
+  it('strips the closing quote of a prose-quoted URL', () => {
+    const mission = { metadata: { note: "check 'curl -I https://charts.example.com/index.yaml'." } }
+    expect(extractUrls(mission)).toEqual(['https://charts.example.com/index.yaml'])
+  })
+
+  it('deduplicates the prose-quoted URL onto the unquoted occurrence of the same URL', () => {
+    const mission = { metadata: { note: "See https://charts.example.com/index.yaml or 'https://charts.example.com/index.yaml' for details" } }
+    // extractUrls is a spot-check list, not a set: it may carry the same
+    // URL twice, but both entries now name the reachable URL, so the
+    // probe never fires on the apostrophe-terminated 404 shape.
+    expect(extractUrls(mission)).toEqual(['https://charts.example.com/index.yaml', 'https://charts.example.com/index.yaml'])
   })
 })
 

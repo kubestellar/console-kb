@@ -35,6 +35,16 @@ export const MALICIOUS_ALLOWLIST = [
   // #3969/#4202/#4204) - the same shape the envoy entry covers.
   { file: 'fixes/platform-install/install-ollama.json',
     type: 'Suspicious curl pipe', value: /^curl -fsSL https:\/\/ollama\.com\/install\.sh \| sh$/ },
+  // Official Helm v3 installer: helm/helm's own docs (helm.sh/docs/intro/install,
+  // "From Script") prescribe exactly
+  // `curl https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash`.
+  // The install-kubestellar-controller runbook quotes that command verbatim in
+  // step-04's failureHandling ("Install Helm v3 via the official script"), the
+  // same prose-quoted-official-installer shape the envoy and ollama entries
+  // cover. Entered when PR #4549's touch of the runbook reddened the PR-mode
+  // gate on this pre-existing finding (issue #4550).
+  { file: 'runbooks/install-kubestellar-controller.json',
+    type: 'Suspicious curl pipe', value: /^curl https:\/\/raw\.githubusercontent\.com\/helm\/helm\/main\/scripts\/get-helm-3 \| bash$/ },
   // Official NFS CSI driver remote-install command: the upstream repo's
   // docs/install-csi-driver-v4.13.1.md prescribes exactly
   // `curl -skSL https://raw.githubusercontent.com/kubernetes-csi/csi-driver-nfs/v4.13.1/deploy/install-driver.sh | bash -s v4.13.1 --`

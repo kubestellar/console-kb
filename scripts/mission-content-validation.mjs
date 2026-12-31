@@ -114,12 +114,23 @@ export function checkMissionQuality(mission) {
   return { errors, warnings }
 }
 
+/**
+ * Trailing punctuation stripped from a URL extracted out of stringified
+ * mission text. `.`/`,`/`;`/`)` close English sentences; `'` closes a
+ * single-quoted code phrase inside prose (the failureHandling shape
+ * `run 'helm repo add kubestellar https://…/helm' to force …`), and an
+ * apostrophe is a legal URL path character, so the capture regex keeps it
+ * and the probe then fetches `…/helm'/index.yaml` — a 404 reported as an
+ * unreachable Helm repo on a URL the mission never uses as a repo.
+ */
+const TRAILING_URL_PUNCTUATION = /[.,;)'`]+$/
+
 /** Extracts non-oci:// Helm repo URLs referenced by a mission (ported from the python block). */
 export function extractHelmRepos(mission) {
   const text = JSON.stringify(mission ?? {})
   const urls = new Set()
   for (const m of text.matchAll(/helm repo add \S+ (https?:\/\/[^\s"\\]+)/g)) {
-    const url = m[1].replace(/[.,;)]+$/, '')
+    const url = m[1].replace(TRAILING_URL_PUNCTUATION, '')
     if (!url.startsWith('oci://')) urls.add(url)
   }
   const repo = mission?.metadata?.helmRepoUrl ?? ''
@@ -138,7 +149,7 @@ export function extractUrls(mission) {
   const text = JSON.stringify(mission ?? {})
   const urls = []
   for (const m of text.matchAll(/https?:\/\/[^\s"\\]+/g)) {
-    const url = m[0].replace(/[.,;)]+$/, '')
+    const url = m[0].replace(TRAILING_URL_PUNCTUATION, '')
     if (SKIP_URL_SUBSTRINGS.some(skip => url.includes(skip))) continue
     const isKnownHost = KNOWN_HOST_SUBSTRINGS.some(known => url.includes(known))
     if (url.includes('raw.githubusercontent.com') || !isKnownHost) {
