@@ -44,6 +44,16 @@ export const MALICIOUS_ALLOWLIST = [
   // this pre-existing baselined finding).
   { file: 'fixes/security/cve-2026-3864-nfs-csi-path-traversal.json',
     type: 'Suspicious curl pipe', value: /^curl -skSL https:\/\/raw\.githubusercontent\.com\/kubernetes-csi\/csi-driver-nfs\/v4\.13\.1\/deploy\/install-driver\.sh \| bash$/ },
+  // Official Helm v3 installer: helm/helm's own README prescribes exactly
+  // `curl https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash`
+  // as the install method. The install-kubestellar-controller runbook quotes
+  // that command verbatim in step-01's failureHandling (Helm v2 emits schema
+  // errors against the kubestellar-core chart, so the step tells the operator
+  // to install v3 first). Pre-existing baselined debt (#4322's dormant
+  // surface) that #4548's grep-inversion fix re-touched — the same shape the
+  // envoy/csi-driver-nfs entries cover.
+  { file: 'runbooks/install-kubestellar-controller.json',
+    type: 'Suspicious curl pipe', value: /^curl https:\/\/raw\.githubusercontent\.com\/helm\/helm\/main\/scripts\/get-helm-3 \| bash$/ },
   // Upstream image-tag convention: gateway-api-inference-extension's own
   // Makefile anchors build metadata to `git rev-parse` output, and the
   // slo-prediction-experimental branch's EPP build flow derives the image
