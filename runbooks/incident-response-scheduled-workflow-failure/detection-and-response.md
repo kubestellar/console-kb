@@ -462,7 +462,7 @@ One further class sits outside that alert's reach:
   nothing on master either: the content landed with zero validation
   of any kind.
 
-  This has happened five times in this repository: twice on
+  This has happened six times in this repository: twice on
   2026-12-11,
   [#4161](https://github.com/kubestellar/console-kb/pull/4161)
   (`fix(patrol): honor the policy activation cutoff`, 6 zero-job red
@@ -473,15 +473,22 @@ One further class sits outside that alert's reach:
   13:11Z), once on 2026-12-18,
   [#4324](https://github.com/kubestellar/console-kb/pull/4324)
   (`Fix Falco mission chart version and troubleshooting`, 9 zero-job
-  red runs at head `97fe9ad5`, merged 12:29:20Z), and twice more on
+  red runs at head `97fe9ad5`, merged 12:29:20Z), once on
+  2026-12-21,
+  [#4353](https://github.com/kubestellar/console-kb/pull/4353)
+  (`chore(cncf-install): bump Prometheus mission to chart 31.3.1 /
+  app v3.17.0`, 9 zero-job red runs at head `409c426f`, pushed
+  Dec-19 13:14Z, flipped at merge 18:56:26Z - a 53.7h push-to-merge
+  gap, issue #4561), and twice more on
   2026-12-28, both invisible to the wired detector until issue
   #4536's window re-key: #4479 (9 zero-job red runs, pushed Dec-26
   16:47Z, flipped at merge 20:19:43Z - a 51.5h push-to-merge gap)
   and #4483 (9 zero-job red runs, pushed Dec-26 19:59Z, flipped at
   merge 21:25:20Z - 49.4h), both first-time fork contributors whose
-  workflows were never approved. All five were
+  workflows were never approved. All six were
   fork PRs (ChinesePrince07/console-kb, kr-subh/console-kb,
-  Saifjafri212213/console-kb, rajatkolhapure, epangar) whose
+  Saifjafri212213/console-kb, SaltGardenia, rajatkolhapure, epangar)
+  whose
   workflows were never approved;
   the same class landed in four sibling repositories the same
   December-11 week (docs #7909/#7917, console-marketplace #1305,
@@ -516,6 +523,37 @@ One further class sits outside that alert's reach:
   changed-file arms after a fork merge) is upstream of this
   runbook and stays with the owner: leave `/ok-to-test` before
   `lgtm`/`approve`, per the prevention note below.
+
+  **The #4479/#4483 triage record (issue #4561, performed
+  2027-01-01)**: PR #4537 fixed the window but explicitly deferred
+  the triage of the two 2026-12-28 instances ("a one-time
+  human/operator action"), and nothing picked it up when #4536
+  closed on the fix. Performed on current master: both merged
+  files (`fixes/cncf-install/install-argo-events.json`, chart
+  2.5.1 / app v1.9.14; `fixes/cncf-install/install-argo-workflows.json`,
+  chart 2.0.23 / app v4.1.8) pass mission-content-validation
+  (0 errors; the two registry-probe warnings and the
+  `localhost:2746` URL warning are the validation step's known
+  `crane`-less limitations, the same class #4324's triage
+  recorded), mission-safety-scan (0 errors) and validate-schema
+  (valid `kc-mission-v1`), and both pinned chart versions are the
+  current newest entries in the upstream
+  `argoproj.github.io/argo-helm` index with matching appVersions.
+  No fix-forward is needed.
+
+  **The #4353 triage record (issue #4561, performed 2027-01-01)**:
+  the sixth instance (a 53.7h push-to-merge gap, so it fell outside
+  the pre-fix `created=`-keyed window the same way #4479/#4483
+  did, AND outside the post-fix 26h flip-keyed window because the
+  fix landed 2026-12-30, eight days after the flip - no patrol
+  slot in either regime could see it; found by replaying the mode
+  with `NOW=2026-12-22T08:00:00Z`, which prints `run_count=9 /
+  status=detected`). The merged content is **superseded**:
+  `fixes/cncf-install/install-prometheus.json` moved from chart
+  31.3.1 to 31.3.4 by commit `21a954af` (2026-12-29, a validated
+  scanner-lane bump), so the unvalidated content no longer ships
+  at head, and the file passes content validation, safety scan
+  and schema on current master. No fix-forward is needed.
 
   **The tested script half is landed**: the
   `merged-fork-unvalidated-count` mode of

@@ -1027,16 +1027,23 @@ the merged content lands with zero validation of any kind - and no
 detector queried that shape: `list-runs` reads `startup_failure`
 (these are plain `failure`), `stuck-queued-count` reads runs still
 `queued` (these concluded), and a `workflow_run`-triggered arm can
-never observe a run that never started. This repository carries five
+never observe a run that never started. This repository carries six
 instances (PR #4161/#4167, 12 zero-job red runs, merged 2026-12-11; PR
 #4324, 9 zero-job red runs at head `97fe9ad5`, merged 2026-12-18 - the
 wired step's first live catch, issue #4349, triaged green at the merge
 commit the next morning: every skipped gate re-ran and passed, and the
 narrower-than-9-runs residual is the three PR-only changed-file gates
-with no push arm; and PRs #4479/#4483, 18 zero-job red runs, merged
+with no push arm; PR #4353, 9 zero-job red runs at head `409c426f`,
+merged 2026-12-21 - a 53.7h push-to-merge gap that fell outside both
+the pre-fix `created=`-keyed window and the post-fix 26h flip-keyed
+window (the #4536 fix landed eight days after this flip), found only
+by a 2027-01-01 replay of the mode with a pinned clock (issue #4561),
+its content superseded by the validated 31.3.4 bump eight days later;
+and PRs #4479/#4483, 18 zero-job red runs, merged
 2026-12-28 - invisible to the wired detector until issue #4536's
 flip-keyed window because both waited ~50h between push and merge, a
-gap the created-keyed fetch could never span); docs,
+gap the created-keyed fetch could never span, and triaged green on
+current master 2027-01-01 with issue #4561); docs,
 console-marketplace and homebrew-tap carried
 five more the same December-11 week, and docs' issue
 [#7929](https://github.com/kubestellar/docs/issues/7929) is the

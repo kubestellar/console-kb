@@ -306,7 +306,7 @@ describe('merged-fork-unvalidated-count wiring doc drift', () => {
   })
 
   it('the slo.md instance count carries the third instance and its first-catch reading', () => {
-    expect(entry).toContain('five')
+    expect(entry).toContain('six')
     expect(entry).toContain('#4324')
     expect(entry).toContain('first live catch')
     // issue #4536's pair: the two 2026-12-28 instances the
@@ -314,6 +314,13 @@ describe('merged-fork-unvalidated-count wiring doc drift', () => {
     expect(entry).toContain('#4479')
     expect(entry).toContain('#4483')
     expect(entry).toContain('#4536')
+    // issue #4561's instance: the 2026-12-21 sixth instance no patrol
+    // regime could see (pre-fix created-keyed window missed it, the
+    // post-fix flip-keyed window landed eight days after its flip),
+    // found by clock-pinned replay, superseded content, triaged with
+    // the #4479/#4483 pair
+    expect(entry).toContain('#4353')
+    expect(entry).toContain('#4561')
   })
 
   // Issue #4536's window re-key: the fetch bound widens to 96h
