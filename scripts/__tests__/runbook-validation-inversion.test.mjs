@@ -20,6 +20,15 @@
  *     `kubectl uncordon` REMOVES spec.unschedulable (the jsonpath
  *     prints the empty string) rather than setting it to false, so
  *     the success path itself fails the validation.
+ *  3. restore-etcd-snapshot.json step-03 validated
+ *     `ls -ld /var/lib/etcd.pre-restore-*` — a glob over the runbook's
+ *     own timestamped backup naming scheme, while the step's command
+ *     writes a fresh `$ETCD_DATA_BACKUP` per run and nothing in the
+ *     runbook ever cleans the old ones. From the second restore on a
+ *     host onward the glob always matches a PREVIOUS run's directory,
+ *     so the gate passes even when this run's `mv` never happened and
+ *     the next step's `rm -rf` destroys the never-preserved original
+ *     (issue #4558).
  *
  * The class is `grep -v` (or `grep -qv`/`grep --invert-match`) used as
  * a success gate on a validation field: an inversion test answers
@@ -43,6 +52,35 @@ const RUNBOOKS_DIR = join(__dirname, '..', '..', 'runbooks')
 
 /** An inverted grep in command position: grep -v, -qv or --invert-match. */
 const INVERTED_GREP_RE = /(^|\n|&&|;|\|)\s*grep\s+(-[a-zA-Z]*v[a-zA-Z]*\s|--invert-match\s)/
+
+/**
+ * A stale-artifact glob as the whole validation: the field's only
+ * check is a shell glob (`...*`) over a path that appears NOWHERE in
+ * the same step's `commands` text (issue #4558). The recorded defect
+ * shape: restore-etcd-snapshot.json step-03's command wrote a fresh
+ * `$ETCD_DATA_BACKUP` (a timestamped directory) while its validation
+ * globbed `/var/lib/etcd.pre-restore-*`, which any previous restore's
+ * leftover backup satisfies - permanently green on every host that
+ * has restored once, including when this run's move never ran.
+ *
+ * The rule is deliberately narrow in both directions: the glob must be
+ * the WHOLE check (a validation that globs inside a larger command,
+ * or that chains several commands, is out of scope), and a glob whose
+ * literal prefix also appears in the step's own commands is treated as
+ * testing this step's output (the step and its gate agree on the
+ * artifact), so a gate like `ls /var/lib/etcd-restored/member` never
+ * trips it. Only a gate that references a wildcard path the step's
+ * commands never name - the any-previous-run shape - fails.
+ *
+ * `stripRedirections` first removes `> file`, `2>&1` and friends, so a
+ * gate ending in `> /dev/null 2>&1` (the recorded defect's own shape)
+ * still reduces to its single command before the whole-field test.
+ */
+const stripRedirections = (text) =>
+  text.replace(/\s*\d*(?:>>?)\s*\S+/g, '').replace(/\s*\d*>&\d+/g, '').trim()
+/** Whole check is one glob-bearing command: no newline, `;`, `&&` or `|` after redirects are stripped. */
+const STALE_GLOB_VALIDATION_RE = /^[^\n;|&]*\*[^\n;|&]*$/
+const LS_GLOB_RE = /\b(?:ls|test|\[)\b[^\n]*\*/
 
 /** Recursively collects [container-id, string] pairs for every string value. */
 function deepStepStrings(value, out = [], containerId = null) {
@@ -88,6 +126,48 @@ describe('runbooks/ validation inversion ratchet (#4548)', { timeout: 30_000 }, 
     ).toEqual([])
   })
 
+  it('no validation field is a stale-artifact glob this step never writes (#4558)', () => {
+    const offenders = []
+    for (const file of runbookFiles()) {
+      const parsed = JSON.parse(readFileSync(join(RUNBOOKS_DIR, file), 'utf8'))
+      const stepCommands = new Map()
+      // Collect each container's own command text once, so a gate can be
+      // compared against the commands of ITS step (the artifact the step
+      // writes), not the whole runbook.
+      const collectCommands = (value, containerId = null) => {
+        if (Array.isArray(value)) {
+          for (const item of value) collectCommands(item, containerId)
+        } else if (value && typeof value === 'object') {
+          const id = value.id ?? containerId
+          for (const [key, item] of Object.entries(value)) {
+            if (key === 'commands' && typeof item !== 'string') {
+              stepCommands.set(id ?? '(unknown step)', (item ?? []).join('\n'))
+            } else if (key !== 'validation') {
+              collectCommands(item, id)
+            }
+          }
+        }
+      }
+      collectCommands(parsed)
+      for (const { stepId, text, isValidation } of deepStepStrings(parsed)) {
+        if (!isValidation) continue
+        const gate = stripRedirections(text)
+        if (!STALE_GLOB_VALIDATION_RE.test(gate) || !LS_GLOB_RE.test(gate)) continue
+        const commands = stepCommands.get(stepId ?? '(unknown step)') ?? ''
+        // The gate's literal prefix up to the first `*`: if the step's own
+        // commands reference that same prefix, the gate agrees with the
+        // step on which artifact it is testing and is not the stale shape.
+        const prefix = gate.slice(0, gate.indexOf('*'))
+        if (prefix && commands.includes(prefix)) continue
+        offenders.push(`${file} ${stepId ?? '(unknown step)'}: ${gate}`)
+      }
+    }
+    expect(
+      offenders,
+      `runbook validation fields whose whole check is a glob over a path this step's own commands never write: a wildcard over the runbook's timestamped artifact naming matches any PREVIOUS run's leftover, so the gate is permanently green on every host that has run the step once, including when this run's command never ran (issue #4558; test the step's own postcondition - the variable the command prints - instead of a glob): ${offenders.join('; ')}`,
+    ).toEqual([])
+  })
+
   it('the detection regex sees the two recorded defect shapes (red-first sanity)', () => {
     // Vacuous: succeeds whenever any line (including the NAME header)
     // does not contain the pattern.
@@ -118,6 +198,24 @@ describe('runbooks/ validation inversion ratchet (#4548)', { timeout: 30_000 }, 
     ).toEqual([])
   })
 
+  it('the stale-glob detector sees the recorded defect shape and not real gates (#4558)', () => {
+    // The shipped defect: a whole-field ls glob whose prefix the step's
+    // commands never write (they write $ETCD_DATA_BACKUP). Redirections
+    // are stripped first, so `> /dev/null 2>&1` does not hide the shape.
+    const defect = stripRedirections('ls -ld /var/lib/etcd.pre-restore-* > /dev/null 2>&1')
+    expect(defect).toBe('ls -ld /var/lib/etcd.pre-restore-*')
+    expect(STALE_GLOB_VALIDATION_RE.test(defect)).toBe(true)
+    expect(LS_GLOB_RE.test(defect)).toBe(true)
+    // A gate that globs but whose literal prefix its own commands carry:
+    // not the stale shape (the prefix agreement short-circuit above owns
+    // that call, but the regexes alone must not pre-fail it).
+    expect(STALE_GLOB_VALIDATION_RE.test('ls /var/lib/etcd-restored/member')).toBe(false)
+    // A multi-command gate (&& chains) is out of scope for this rule.
+    expect(STALE_GLOB_VALIDATION_RE.test('test ! -e "$ETCD_DATA_DIR" && test -d "$ETCD_DATA_BACKUP"')).toBe(false)
+    // A glob inside a larger pipeline is out of scope.
+    expect(STALE_GLOB_VALIDATION_RE.test('kubectl get pods -A | grep etcd')).toBe(false)
+  })
+
   it('the README quality bar names the inversion class beside its validation item', () => {
     const readme = readFileSync(join(RUNBOOKS_DIR, 'README.md'), 'utf8')
     expect(readme).toContain('Every step has `validation`')
@@ -126,5 +224,9 @@ describe('runbooks/ validation inversion ratchet (#4548)', { timeout: 30_000 }, 
     // prose cannot drift back to an unenforced absolute.
     expect(readme).toContain('runbook-validation-inversion.test.mjs')
     expect(readme).toContain('inverted `grep -v`')
+    // The stale-glob shape is named too (#4558): a wildcard over the
+    // runbook's timestamped artifacts matched any previous run's
+    // leftover, so the gate could never fail on a restored-before host.
+    expect(readme).toContain('#4558')
   })
 })

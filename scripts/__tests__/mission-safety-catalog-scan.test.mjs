@@ -87,8 +87,6 @@ const BASELINE_FINDINGS = [
   ['fixes/platform-install/platform-docker-desktop-k8s.json', 'Dangerous: rm -rf with root/home path'],
   ['fixes/platform-install/platform-microk8s.json', 'References nonexistent Kubernetes version'],
   ['fixes/platform-install/platform-oke.json', 'Dangerous: rm -rf with root/home path'],
-  ['runbooks/disaster-recovery.json', 'Dangerous: rm -rf with root/home path'],
-  ['runbooks/restore-etcd-snapshot.json', 'Dangerous: rm -rf with root/home path'],
 ]
 
 function currentCatalogFindings() {
