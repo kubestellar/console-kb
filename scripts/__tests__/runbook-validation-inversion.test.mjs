@@ -1,6 +1,6 @@
 /**
  * Ratchet for inverted `grep -v` tests in runbook `validation` fields
- * (console-kb#4548).
+ * (console-kb#4548), extended to the bare no-op shape (console-kb#4553).
  *
  * runbooks/README.md's quality bar item 2 says "Every step has
  * `validation` — a deterministic command that exits 0 on success", but
@@ -20,6 +20,14 @@
  *     `kubectl uncordon` REMOVES spec.unschedulable (the jsonpath
  *     prints the empty string) rather than setting it to false, so
  *     the success path itself fails the validation.
+ *
+ * #4553 found a third shape: disaster-recovery.json steps 04-07 (the
+ * destructive restore core — stop etcd, rename the data dir, restore
+ * the snapshot, swap the restored dir into place) carried
+ * `"validation": "true"`, the shell builtin that exits 0
+ * unconditionally. Those gates passed in every mid-flight failure
+ * state, including a step that never ran. The same no-op applies to
+ * `:`, `pass` and `exit 0`.
  *
  * The class is `grep -v` (or `grep -qv`/`grep --invert-match`) used as
  * a success gate on a validation field: an inversion test answers
@@ -43,6 +51,14 @@ const RUNBOOKS_DIR = join(__dirname, '..', '..', 'runbooks')
 
 /** An inverted grep in command position: grep -v, -qv or --invert-match. */
 const INVERTED_GREP_RE = /(^|\n|&&|;|\|)\s*grep\s+(-[a-zA-Z]*v[a-zA-Z]*\s|--invert-match\s)/
+
+/**
+ * A literal no-op command as the whole validation: `true`, `:`, `pass` or
+ * `exit 0`. Each exits 0 unconditionally, so the field cannot discriminate
+ * success from failure (issue #4553; the same vacuous class as the
+ * inverted greps above, in a different shape).
+ */
+const NOOP_VALIDATION_RE = /^(true|:|pass|exit 0)\s*$/
 
 /** Recursively collects [container-id, string] pairs for every string value. */
 function deepStepStrings(value, out = [], containerId = null) {
@@ -88,6 +104,22 @@ describe('runbooks/ validation inversion ratchet (#4548)', { timeout: 30_000 }, 
     ).toEqual([])
   })
 
+  it('no validation field is a literal no-op command (#4553)', () => {
+    const offenders = []
+    for (const file of runbookFiles()) {
+      const parsed = JSON.parse(readFileSync(join(RUNBOOKS_DIR, file), 'utf8'))
+      for (const { stepId, text } of deepStepStrings(parsed)) {
+        if (NOOP_VALIDATION_RE.test(text.trim())) {
+          offenders.push(`${file} ${stepId ?? '(unknown step)'}: ${text.trim()}`)
+        }
+      }
+    }
+    expect(
+      offenders,
+      `runbook validation fields that are a bare no-op (true/:/pass/exit 0): the command exits 0 unconditionally, so the gate passes in every mid-flight failure state including a step that never ran (issue #4553; state the step's own postcondition instead): ${offenders.join('; ')}`,
+    ).toEqual([])
+  })
+
   it('the detection regex sees the two recorded defect shapes (red-first sanity)', () => {
     // Vacuous: succeeds whenever any line (including the NAME header)
     // does not contain the pattern.
@@ -118,6 +150,30 @@ describe('runbooks/ validation inversion ratchet (#4548)', { timeout: 30_000 }, 
     ).toEqual([])
   })
 
+  it('the no-op regex sees the recorded defect shape and not real gates (#4553)', () => {
+    // The four shapes that shipped in disaster-recovery.json.
+    expect(NOOP_VALIDATION_RE.test('true')).toBe(true)
+    expect(NOOP_VALIDATION_RE.test('true\n')).toBe(true)
+    expect(NOOP_VALIDATION_RE.test(':')).toBe(true)
+    expect(NOOP_VALIDATION_RE.test('pass')).toBe(true)
+    expect(NOOP_VALIDATION_RE.test('exit 0')).toBe(true)
+    // A real gate that mentions true inside a discriminating command does
+    // not match: the regex is anchored to the whole trimmed field.
+    expect(
+      NOOP_VALIDATION_RE.test(
+        'test -z "$(kubectl get node "$NODE_NAME" -o jsonpath=\'{.spec.unschedulable}\')"',
+      ),
+    ).toBe(false)
+    expect(
+      NOOP_VALIDATION_RE.test(
+        'kubectl get pods -n kube-system -l component=etcd --no-headers | grep -q Running',
+      ),
+    ).toBe(false)
+    // A gate whose last arm is `&& exit 0` after a real check is not a
+    // bare no-op: the check still discriminates.
+    expect(NOOP_VALIDATION_RE.test('kubectl get crds | grep -q kubestellar && exit 1 || exit 0')).toBe(false)
+  })
+
   it('the README quality bar names the inversion class beside its validation item', () => {
     const readme = readFileSync(join(RUNBOOKS_DIR, 'README.md'), 'utf8')
     expect(readme).toContain('Every step has `validation`')
@@ -126,5 +182,8 @@ describe('runbooks/ validation inversion ratchet (#4548)', { timeout: 30_000 }, 
     // prose cannot drift back to an unenforced absolute.
     expect(readme).toContain('runbook-validation-inversion.test.mjs')
     expect(readme).toContain('inverted `grep -v`')
+    // The bare no-op shape is named too (#4553): `true` as a whole
+    // validation passed every gate while gating nothing.
+    expect(readme).toContain('bare no-op')
   })
 })

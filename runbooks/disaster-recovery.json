@@ -53,7 +53,7 @@
           "NODE_NAME=\"${NODE_NAME:-kb-test-control-plane}\"\necho \"Capturing etcd identity from /etc/kubernetes/manifests/etcd.yaml on $NODE_NAME\"\ndocker exec \"$NODE_NAME\" cat /etc/kubernetes/manifests/etcd.yaml > /tmp/etcd-manifest.yaml\ngrep -- '--name=' /tmp/etcd-manifest.yaml | head -1\ngrep -- '--initial-advertise-peer-urls=' /tmp/etcd-manifest.yaml | head -1\ngrep -- '--initial-cluster=' /tmp/etcd-manifest.yaml | head -1\necho \"Set the values shown above as ETCD_NAME, ETCD_PEER_URL, ETCD_INITIAL_CLUSTER before continuing.\"\n",
           "NODE_NAME=\"${NODE_NAME:-kb-test-control-plane}\"\ndocker exec \"$NODE_NAME\" mkdir -p /etc/kubernetes/manifests-backup\ndocker exec \"$NODE_NAME\" mv /etc/kubernetes/manifests/etcd.yaml /etc/kubernetes/manifests-backup/etcd.yaml\nsleep 12\ndocker exec \"$NODE_NAME\" crictl ps | grep etcd || echo \"etcd container is gone\"\n"
         ],
-        "validation": "true\n",
+        "validation": "NODE_NAME=\"${NODE_NAME:-kb-test-control-plane}\"\ndocker exec \"$NODE_NAME\" test ! -e /etc/kubernetes/manifests/etcd.yaml && ! docker exec \"$NODE_NAME\" crictl ps 2>/dev/null | grep -q etcd\n",
         "failureHandling": "If etcd does not exit within 30 seconds, the kubelet may be unhealthy. Inspect kubelet status on the node and remove the manifest manually only after confirming the kubelet is alive. On real VMs use systemctl to verify kubelet rather than docker exec."
       },
       {
@@ -63,7 +63,7 @@
         "commands": [
           "NODE_NAME=\"${NODE_NAME:-kb-test-control-plane}\"\nBACKUP_TS=\"${BACKUP_TS:-$(date +%s)}\"\ndocker exec \"$NODE_NAME\" mv /var/lib/etcd /var/lib/etcd.broken-${BACKUP_TS}\ndocker exec \"$NODE_NAME\" ls /var/lib | grep etcd\n"
         ],
-        "validation": "true\n",
+        "validation": "NODE_NAME=\"${NODE_NAME:-kb-test-control-plane}\"\nBACKUP_TS=\"${BACKUP_TS:?Set BACKUP_TS to the same value used in step-05}\"\ndocker exec \"$NODE_NAME\" test ! -e /var/lib/etcd && docker exec \"$NODE_NAME\" test -d \"/var/lib/etcd.broken-${BACKUP_TS}\"\n",
         "failureHandling": "If the data dir is busy, etcd is still running. Re-run step-04 and confirm the etcd container is gone before retrying. On real VMs this command targets the host filesystem, so adjust the docker exec wrapper accordingly."
       },
       {
@@ -73,7 +73,7 @@
         "commands": [
           "NODE_NAME=\"${NODE_NAME:-kb-test-control-plane}\"\nBACKUP_TS=\"${BACKUP_TS:?Set BACKUP_TS to the same value used in step-05}\"\nETCD_NAME=\"${ETCD_NAME:?Set ETCD_NAME from step-04 output}\"\nETCD_PEER_URL=\"${ETCD_PEER_URL:?Set ETCD_PEER_URL from step-04 output}\"\nETCD_INITIAL_CLUSTER=\"${ETCD_INITIAL_CLUSTER:?Set ETCD_INITIAL_CLUSTER from step-04 output}\"\necho \"Restoring snapshot from /var/lib/etcd.broken-${BACKUP_TS}/snapshot.db as $ETCD_NAME\"\ndocker exec \"$NODE_NAME\" ctr -n=k8s.io run --rm --net-host --mount type=bind,src=/var/lib,dst=/var/lib,options=rbind:rw registry.k8s.io/etcd:3.6.6-0 etcdrestore-${BACKUP_TS} etcdutl snapshot restore /var/lib/etcd.broken-${BACKUP_TS}/snapshot.db --data-dir=/var/lib/etcd-restored --name=\"$ETCD_NAME\" --initial-cluster=\"$ETCD_INITIAL_CLUSTER\" --initial-advertise-peer-urls=\"$ETCD_PEER_URL\" --initial-cluster-token=etcd-cluster\n"
         ],
-        "validation": "true\n",
+        "validation": "NODE_NAME=\"${NODE_NAME:-kb-test-control-plane}\"\ndocker exec \"$NODE_NAME\" test -d /var/lib/etcd-restored/member\n",
         "failureHandling": "If ctr cannot pull registry.k8s.io/etcd, the image may already be tagged differently locally. Run docker exec NODE_NAME crictl images and use the actual etcd image reference. If the restore fails with already exists, the previous attempt left /var/lib/etcd-restored on the node. Remove it with docker exec NODE_NAME rm -rf /var/lib/etcd-restored and retry."
       },
       {
@@ -83,7 +83,7 @@
         "commands": [
           "NODE_NAME=\"${NODE_NAME:-kb-test-control-plane}\"\ndocker exec \"$NODE_NAME\" rm -rf /var/lib/etcd\ndocker exec \"$NODE_NAME\" mv /var/lib/etcd-restored /var/lib/etcd\ndocker exec \"$NODE_NAME\" ls /var/lib/etcd\n"
         ],
-        "validation": "true\n",
+        "validation": "NODE_NAME=\"${NODE_NAME:-kb-test-control-plane}\"\ndocker exec \"$NODE_NAME\" test -d /var/lib/etcd/member && docker exec \"$NODE_NAME\" test ! -e /var/lib/etcd-restored\n",
         "failureHandling": "If the swap fails because /var/lib/etcd is busy, the manifest may have been restored too early and etcd is already running. Repeat step-04 to stop etcd, then re-run this step before continuing. If /var/lib/etcd-restored is missing, step-06 did not complete. Re-run step-06."
       },
       {
