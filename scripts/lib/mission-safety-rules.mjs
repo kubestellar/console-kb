@@ -73,6 +73,61 @@ export function tryLoadMissionSteps(content) {
 }
 
 /**
+ * Explicit allow-list for the safety-scan rules: the same shape and
+ * the same discipline as `lib/malicious-allowlist.mjs` (which serves
+ * the Scan Mission Files gate), for findings raised by
+ * `scanFileForSafetyIssues` (which serves the Mission Safety Scan
+ * gate). Each entry is scoped to one file, one finding message and a
+ * value regex over the file content tight enough that it cannot mask
+ * a different payload: a mutated command in the same file still
+ * fails. No directory-wide skips.
+ *
+ * Why this seam exists: `mission-safety-scan.yml` scans only the files
+ * a PR touches, so a rule error on an already-shipped file sits
+ * dormant on master until some PR touches that file, then reddens a
+ * required check with no contributor-side fix — the #3969/#4202/#4204
+ * class. The Scan Mission Files gate got `malicious-allowlist.mjs`
+ * for its instances (#4322); the safety-scan gate's instances had
+ * never been touched by a PR until #4558 reddened both etcd restore
+ * runbooks' `rm -rf /var/lib/etcd` lines — the deliberate core of a
+ * restore runbook (the step swaps the etcd data directory), not a
+ * dangerous pattern.
+ */
+export const SAFETY_SCAN_ALLOWLIST = [
+  // The etcd snapshot-restore runbook's step-04 command block: after
+  // step-03 moved the live data directory aside, the swap step removes
+  // the (now-empty) /var/lib/etcd path so the restored tree can take
+  // its place. Removing this exact directory is the operation itself;
+  // the 'root/home path' rule fires on it only because the regex
+  // matches every absolute path (#4558's touch reddened the dormant
+  // finding). Anchored to the exact sudo command; any other rm in the
+  // file still errors.
+  { file: 'runbooks/restore-etcd-snapshot.json',
+    type: 'Dangerous: rm -rf with root/home path',
+    value: /sudo rm -rf \/var\/lib\/etcd\\nsudo mv / },
+  // The kind-node disaster-recovery runbook's step-07 command block:
+  // the same swap, transported through `docker exec` to the node. The
+  // two prose mentions of `rm -rf /var/lib/etcd-restored` in
+  // failureHandling/troubleshooting quote the remediation for a
+  // failed prior restore; the entry's regex anchors on the command
+  // block's exact docker-exec line.
+  { file: 'runbooks/disaster-recovery.json',
+    type: 'Dangerous: rm -rf with root/home path',
+    value: /docker exec \\"\$NODE_NAME\\" rm -rf \/var\/lib\/etcd\\n/ },
+]
+
+/** True when `message` on `filePath` is an allow-listed known-good. */
+export function isSafetyScanAllowlisted(filePath, message, content) {
+  const path = String(filePath).replace(/\\/g, '/').replace(/^\.\//, '')
+  return SAFETY_SCAN_ALLOWLIST.some(
+    (e) =>
+      (path === e.file || path.endsWith(`/${e.file}`)) &&
+      e.type === message &&
+      e.value.test(content),
+  )
+}
+
+/**
  * Runs every dangerous-pattern check from the original
  * `mission-safety-scan.yml` bash block against one file's contents.
  * Returns `{ errors: string[], warnings: string[] }` (human-readable
@@ -214,5 +269,12 @@ export function scanFileForSafetyIssues(filePath, content) {
     warnings.push('Uses deprecated k8s.gcr.io registry — should use registry.k8s.io')
   }
 
-  return { errors, warnings }
+  // Allow-listed known-goods drop out here, inside the seam both gates
+  // share, so the PR-facing scan and the catalog-wide coherence pass
+  // always agree on what counts (a suppression visible to one and not
+  // the other would drift the baseline without a finding being fixed).
+  const filteredErrors = errors.filter(
+    (message) => !isSafetyScanAllowlisted(filePath, message, content),
+  )
+  return { errors: filteredErrors, warnings }
 }
