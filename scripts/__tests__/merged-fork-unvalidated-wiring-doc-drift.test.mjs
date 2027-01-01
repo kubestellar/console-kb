@@ -306,7 +306,7 @@ describe('merged-fork-unvalidated-count wiring doc drift', () => {
   })
 
   it('the slo.md instance count carries the third instance and its first-catch reading', () => {
-    expect(entry).toContain('five')
+    expect(entry).toContain('six')
     expect(entry).toContain('#4324')
     expect(entry).toContain('first live catch')
     // issue #4536's pair: the two 2026-12-28 instances the
@@ -314,6 +314,29 @@ describe('merged-fork-unvalidated-count wiring doc drift', () => {
     expect(entry).toContain('#4479')
     expect(entry).toContain('#4483')
     expect(entry).toContain('#4536')
+    // issue #4561's instance: the 2026-12-21 merge doubly orphaned
+    // by its 53.7h gap - outside the pre-fix created-keyed window
+    // AND the post-fix 26h flip-keyed window, caught only by the
+    // hand replay, superseded on master by the 21a954af bump
+    expect(entry).toContain('#4353')
+    expect(entry).toContain('#4561')
+    expect(entry).toContain('21a954af')
+  })
+
+  // Issue #4561's record: the sixth instance the hand replay found,
+  // plus the deferred #4479/#4483 triage outcomes PR #4537 promised
+  // and never delivered. The pins hold the detection section to
+  // carrying both records (the #4349 convention: every instance's
+  // triage outcome stays recorded so the next reader never re-runs
+  // a validation that already passed).
+  it('the detection section records the #4353 instance and the #4479/#4483 triage outcomes (issue #4561)', () => {
+    expect(detection).toContain('#4353')
+    expect(detection).toContain('#4561')
+    // the triage verdicts, anchored to what makes them checkable:
+    // the superseding commit for #4353, the pinned charts for the
+    // #4536 pair
+    expect(detection).toContain('21a954af')
+    expect(detection).toContain('2.5.1 / 2.0.23')
   })
 
   // Issue #4536's window re-key: the fetch bound widens to 96h

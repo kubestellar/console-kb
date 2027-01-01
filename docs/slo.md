@@ -1027,16 +1027,25 @@ the merged content lands with zero validation of any kind - and no
 detector queried that shape: `list-runs` reads `startup_failure`
 (these are plain `failure`), `stuck-queued-count` reads runs still
 `queued` (these concluded), and a `workflow_run`-triggered arm can
-never observe a run that never started. This repository carries five
+never observe a run that never started. This repository carries six
 instances (PR #4161/#4167, 12 zero-job red runs, merged 2026-12-11; PR
 #4324, 9 zero-job red runs at head `97fe9ad5`, merged 2026-12-18 - the
 wired step's first live catch, issue #4349, triaged green at the merge
 commit the next morning: every skipped gate re-ran and passed, and the
 narrower-than-9-runs residual is the three PR-only changed-file gates
-with no push arm; and PRs #4479/#4483, 18 zero-job red runs, merged
+with no push arm; PRs #4479/#4483, 18 zero-job red runs, merged
 2026-12-28 - invisible to the wired detector until issue #4536's
 flip-keyed window because both waited ~50h between push and merge, a
-gap the created-keyed fetch could never span); docs,
+gap the created-keyed fetch could never span, triaged green 2027-01-01
+(issue #4561): both changed files pass content validation, safety scan
+and schema on current master, and both pinned charts (2.5.1 / 2.0.23)
+are the upstream index's newest; and PR #4353, 9 zero-job red runs at
+head `409c426f`, merged 2026-12-21 - doubly orphaned (issue #4561): a
+53.7h push-to-merge gap put its flip outside the pre-fix
+`created=`-keyed window AND outside the post-fix 26h flip-keyed window,
+so no patrol on either side of #4536's re-key could ever see it; found
+only by the hand replay, triaged green and superseded on master by
+commit `21a954af`'s validated chart 31.3.4 bump); docs,
 console-marketplace and homebrew-tap carried
 five more the same December-11 week, and docs' issue
 [#7929](https://github.com/kubestellar/docs/issues/7929) is the

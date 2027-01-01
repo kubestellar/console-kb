@@ -462,7 +462,7 @@ One further class sits outside that alert's reach:
   nothing on master either: the content landed with zero validation
   of any kind.
 
-  This has happened five times in this repository: twice on
+  This has happened six times in this repository: twice on
   2026-12-11,
   [#4161](https://github.com/kubestellar/console-kb/pull/4161)
   (`fix(patrol): honor the policy activation cutoff`, 6 zero-job red
@@ -473,15 +473,31 @@ One further class sits outside that alert's reach:
   13:11Z), once on 2026-12-18,
   [#4324](https://github.com/kubestellar/console-kb/pull/4324)
   (`Fix Falco mission chart version and troubleshooting`, 9 zero-job
-  red runs at head `97fe9ad5`, merged 12:29:20Z), and twice more on
+  red runs at head `97fe9ad5`, merged 12:29:20Z), twice more on
   2026-12-28, both invisible to the wired detector until issue
   #4536's window re-key: #4479 (9 zero-job red runs, pushed Dec-26
   16:47Z, flipped at merge 20:19:43Z - a 51.5h push-to-merge gap)
   and #4483 (9 zero-job red runs, pushed Dec-26 19:59Z, flipped at
   merge 21:25:20Z - 49.4h), both first-time fork contributors whose
-  workflows were never approved. All five were
+  workflows were never approved, and once on 2026-12-21, itself
+  invisible to every patrol on both sides of #4536's re-key (issue
+  #4561):
+  [#4353](https://github.com/kubestellar/console-kb/pull/4353)
+  (`chore(cncf-install): bump Prometheus mission to chart 31.3.1 /
+  app v3.17.0`, SaltGardenia, 9 zero-job red runs at head
+  `409c426f`, pushed Dec-19 13:14:37Z, flipped at merge 18:56:26Z -
+  a 53.7h push-to-merge gap, the longest yet; `lgtm` + `approved`
+  added by hand at 18:56:09Z and tide merged 15 seconds later; no
+  `ok-to-test` ever added). Its 53.7h gap placed the flip outside
+  the pre-fix `created=`-keyed window (every patrol slot between
+  push and flip ran while the runs still awaited approval) and
+  outside the post-fix 26h flip-keyed window (a Dec-21 flip is
+  unreachable from any patrol run after #4537 landed Dec-30), so
+  only the #4349-patrol-convention hand replay caught it. All six
+  were
   fork PRs (ChinesePrince07/console-kb, kr-subh/console-kb,
-  Saifjafri212213/console-kb, rajatkolhapure, epangar) whose
+  Saifjafri212213/console-kb, rajatkolhapure, epangar,
+  SaltGardenia) whose
   workflows were never approved;
   the same class landed in four sibling repositories the same
   December-11 week (docs #7909/#7917, console-marketplace #1305,
@@ -516,6 +532,39 @@ One further class sits outside that alert's reach:
   changed-file arms after a fork merge) is upstream of this
   runbook and stays with the owner: leave `/ok-to-test` before
   `lgtm`/`approve`, per the prevention note below.
+
+  **The #4479/#4483 triage records (the deferred validation PR
+  #4537 promised and issue #4561 completed, 2027-01-01)**: the two
+  2026-12-28 instances were re-validated by hand on current
+  master - both changed files
+  (`fixes/cncf-install/install-argo-events.json`,
+  `fixes/cncf-install/install-argo-workflows.json`) pass
+  mission-content-validation (0 errors; the two `crane`-less
+  registry-probe warnings and the `localhost:2746` URL warning are
+  the validation step's known limitations, not findings),
+  mission-safety-scan and validate-schema, and both pinned chart
+  versions (2.5.1 / 2.0.23) are the current newest entries in the
+  upstream `argoproj.github.io/argo-helm` index with matching
+  appVersions (v1.9.14 / v4.1.8). Both triages are green; the
+  residual is record-keeping, not content.
+
+  **The #4353 triage record (issue #4561, the hand-replay
+  catch)**: the merged content was re-validated by hand on
+  current master (the chart bump the merge landed unvalidated,
+  31.0.2 -> 31.3.1 / app v3.16.0 -> v3.17.0 on
+  `fixes/cncf-install/install-prometheus.json`) -
+  mission-content-validation reads 0 errors (3 warnings, the same
+  `crane`-less registry-probe limitation), and mission-safety-scan
+  and validate-schema pass on the file. The change itself is
+  **superseded**: commit `21a954af` (2026-12-29, a validated
+  scanner-lane bump) moved the same file to chart 31.3.4, so the
+  unvalidated content no longer ships at head. No fix-forward was
+  needed. The residual lesson is the window math the instance
+  list above records: a flip older than the post-fix 26h window
+  is unreachable by any future patrol, so a missed instance of
+  this class is only ever caught by the hand replay against the
+  merge history (the #4349 convention), which is why the instance
+  list, not the detector, is the deliverable for past instances.
 
   **The tested script half is landed**: the
   `merged-fork-unvalidated-count` mode of
