@@ -40,7 +40,7 @@
         "commands": [
           "ETCD_DATA_DIR=\"${ETCD_DATA_DIR:-/var/lib/etcd}\"\nETCD_DATA_BACKUP=\"${ETCD_DATA_BACKUP:-/var/lib/etcd.pre-restore-$(date +%Y%m%d%H%M%S)}\"\nsudo mv \"$ETCD_DATA_DIR\" \"$ETCD_DATA_BACKUP\"\necho \"Original etcd data moved to $ETCD_DATA_BACKUP\"\nls -ld \"$ETCD_DATA_BACKUP\"\n"
         ],
-        "validation": "ls -ld /var/lib/etcd.pre-restore-* > /dev/null 2>&1\n",
+        "validation": "ETCD_DATA_DIR=\"${ETCD_DATA_DIR:-/var/lib/etcd}\"\nETCD_DATA_BACKUP=\"${ETCD_DATA_BACKUP:?Set ETCD_DATA_BACKUP to the destination printed by step-03's command output}\"\ntest ! -e \"$ETCD_DATA_DIR\" && test -d \"$ETCD_DATA_BACKUP\"\n",
         "failureHandling": "If the data directory is busy, etcd is probably still running and step-02 was incomplete. Do not force the move while etcd is active; return to step-02, confirm the pod is gone, then retry."
       },
       {

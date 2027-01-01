@@ -40,9 +40,9 @@
         "description": "Use etcdutl snapshot status to confirm the snapshot has the expected revision and key count. In etcd v3.6 the snapshot status and snapshot restore subcommands moved from etcdctl to a separate etcdutl binary, so older runbooks that called etcdctl snapshot status will fail on current kind clusters. Copy the file off the node so the backup survives a node-level failure.",
         "commands": [
           "ETCD_POD=etcd-$(kubectl get nodes -l node-role.kubernetes.io/control-plane -o jsonpath='{.items[0].metadata.name}')\nNODE_NAME=$(kubectl get nodes -l node-role.kubernetes.io/control-plane -o jsonpath='{.items[0].metadata.name}')\nkubectl exec -n kube-system \"$ETCD_POD\" -- etcdutl --write-out=table snapshot status /var/lib/etcd/snapshot.db\n",
-          "BACKUP_DIR=\"${BACKUP_DIR:-$HOME/etcd-backups}\"\nNODE_NAME=$(kubectl get nodes -l node-role.kubernetes.io/control-plane -o jsonpath='{.items[0].metadata.name}')\nmkdir -p \"$BACKUP_DIR\"\ndocker cp \"${NODE_NAME}:/var/lib/etcd/snapshot.db\" \"${BACKUP_DIR}/etcd-snapshot-$(date +%Y%m%d%H%M%S).db\"\nls -la \"$BACKUP_DIR\"\n"
+          "BACKUP_DIR=\"${BACKUP_DIR:-$HOME/etcd-backups}\"\nNODE_NAME=$(kubectl get nodes -l node-role.kubernetes.io/control-plane -o jsonpath='{.items[0].metadata.name}')\nSNAPSHOT_TS=\"${SNAPSHOT_TS:-$(date +%Y%m%d%H%M%S)}\"\nSNAPSHOT_FILE=\"$BACKUP_DIR/etcd-snapshot-${SNAPSHOT_TS}.db\"\nmkdir -p \"$BACKUP_DIR\"\ndocker cp \"${NODE_NAME}:/var/lib/etcd/snapshot.db\" \"$SNAPSHOT_FILE\"\nls -la \"$SNAPSHOT_FILE\"\n"
         ],
-        "validation": "ls \"${BACKUP_DIR:-$HOME/etcd-backups}\"/etcd-snapshot-*.db > /dev/null 2>&1\n",
+        "validation": "SNAPSHOT_FILE=\"${SNAPSHOT_FILE:?Set SNAPSHOT_FILE to the staged path step-03 printed}\"\ntest -f \"$SNAPSHOT_FILE\" && test -s \"$SNAPSHOT_FILE\"\n",
         "failureHandling": "If etcdutl is not present, the cluster runs etcd v3.5 or earlier and you can use etcdctl snapshot status instead. If docker cp is not available because the control plane is a real VM rather than a kind node, scp the file off the host with rsync or scp instead. The remaining restore steps work the same way."
       },
       {
