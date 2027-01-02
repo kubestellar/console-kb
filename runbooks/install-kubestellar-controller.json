@@ -27,7 +27,7 @@
         "description": "Enumerate every cluster node and fail fast if any node is in a non-Ready state. A degraded node pool will cause pod scheduling failures during installation.",
         "commands": [
           "kubectl get nodes",
-          "kubectl get nodes -o jsonpath='{range .items[*]}{.metadata.name}{\" \"}{.status.conditions[?(@.type==\"Ready\")].status}{\"\\n\"}{end}' | awk '$2 != \"True\" { print \"ERROR: Node \" $1 \" is not Ready\"; found=1 } END { if (found) exit 1 }'"
+          "kubectl get nodes -o jsonpath='{range .items[*]}{.metadata.name}{\" \"}{.status.conditions[?(@.type==\"Ready\")].status}{\"\\n\"}{end}' | awk '$2 != \"True\" { print \"ERROR: Node \" $1 \" is not Ready\"; found=1 } END { if (NR == 0) { print \"ERROR: no nodes listed\"; exit 1 } if (found) exit 1 }'"
         ],
         "validation": "kubectl get nodes --no-headers | awk '$2 != \"Ready\" { exit 1 } END { if (NR == 0) exit 1 }'\n",
         "failureHandling": "Identify unhealthy nodes with 'kubectl describe node <node-name>'. Common causes: disk pressure (check 'Conditions' block), network plugin failure, or cloud provider degraded zone. For managed clusters, trigger a node pool repair via cloud console. Do not proceed until all nodes show STATUS=Ready."
