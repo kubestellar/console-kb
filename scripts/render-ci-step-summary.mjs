@@ -290,6 +290,32 @@ export const KNOWN_EVENTS = {
         : s.event_caller_status === 'detected' ? '🚨 event-caller'
         : '✅ pass'),
   },
+  'mission-branch-sweep-summary': {
+    // Emitted by scripts/sweep-mission-branches.mjs (issue #4571), the
+    // cncf-mission/* dead-ref sweeper, in both its dry-run (default)
+    // and --apply modes. The counts exist to answer "what did the
+    // sweep see" on a tree where the ref population only grows: total
+    // is every cncf-mission/* head on origin, deletable the dead ones
+    // the run classified, deleted/failed the --apply outcomes (a
+    // failed delete is reported, never retried in-run), kept the live
+    // or unknown ones the never-delete-on-unknown polarity holds.
+    fields: [
+      ['mode', 'Mode'],
+      ['total', 'Mission refs found'],
+      ['deletable', 'Deletable'],
+      ['deleted', 'Deleted (apply only)'],
+      ['failed', 'Delete failures (apply only)'],
+      ['kept', 'Kept'],
+      ['durationMs', 'Duration (ms)'],
+    ],
+    // A dry run always passes (it deletes nothing by design); an apply
+    // run fails when a delete failed - the ref stays live and the next
+    // run re-classifies it, so the failure is the signal, not noise.
+    result: s =>
+      (s.mode === 'apply' && (s.failed ?? 0) > 0 ? '❌ delete-failed'
+        : s.mode === 'apply' ? '✅ applied'
+        : '✅ dry-run'),
+  },
   'issue-labels-summary': {
     fields: [
       ['total', 'Label sites found'],
