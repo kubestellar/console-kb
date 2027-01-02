@@ -250,6 +250,16 @@ const SPLIT_HALVES = [
     // part the script must keep defining is the mode's case arm.
     scriptNeedle: "case 'stuck-inprogress-count'",
   },
+  {
+    name: 'pr-gate-skip observability-summary steps',
+    modeString: 'node scripts/pr-gate-skip-summary.mjs',
+    specHeading:
+      '### Spec 24: `scan-missions.yml` / `validate-schema.yml` / `kb-quality-enforcement.yml` pr-gate-skip summary steps (the PR-mode zero-scan skip arm\'s record, from #4574)',
+    script: 'scripts/pr-gate-skip-summary.mjs',
+    // The invocation names the script's own file; the load-bearing
+    // part the script must keep defining is the record it emits.
+    scriptNeedle: 'pr-gate-skip-summary',
+  },
 ]
 
 describe('workflow-half tracker drift guards', () => {

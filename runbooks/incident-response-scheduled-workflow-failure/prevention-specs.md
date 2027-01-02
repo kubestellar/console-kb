@@ -3392,3 +3392,123 @@ writes, published on every non-error exit path precisely so the leg
 adoption would find its bindings already measured, are now bound in
 the `Write patrol outcome record` step's env map - the extension
 this step existed to carry.
+
+### Spec 24: `scan-missions.yml` / `validate-schema.yml` / `kb-quality-enforcement.yml` pr-gate-skip summary steps (the PR-mode zero-scan skip arm's record, from #4574)
+
+Not yet landed (the workflow half; the tested script half landed with
+issue [#4574](https://github.com/kubestellar/console-kb/issues/4574)).
+This lane's token cannot push workflow files, so applying this spec
+needs a human or a workflows-capable lane.
+
+The gap this spec closes: the three count-gated PR-mode mission gates
+skip their scan step whenever the PR's diff resolves the gate's
+pathspec to empty - the runbooks/docs `.md` majority class of PRs to
+this repository - and the run then leaves zero structured records
+anywhere, while every gate's script already implements its own
+zero-scan record on the empty-input path (`scan-pr.mjs` zero-argv
+emits `mission-scan-summary total:0` and exits 0;
+`validate-schema.mjs` emits `schema-validation-summary total:0`;
+`test-kb-quality-ci.mjs` emits `kb-quality-ci-summary total:0`).
+Live on the newest runs (verified 2027-01-02): scan-missions PR runs
+53251761189 (PR #4567), 53208042371 (PR #4562) and 52894991653 (PR
+#4545) each show the PR-mode scan step `skipped` and zero records;
+validate-schema run 53253976192 the same. The polarity at stake is
+the #4508 window's: a pathspec regression that silently selects
+nothing reads green-with-zero-evidence, indistinguishable from a
+measured clean empty window, and the record is what makes the two
+grep-able apart (`scan_status=skip` + `changed_count=0` is the
+MEASURED zero-scan window; `unknown` is the drift guard).
+
+**The recommended form (a), the smaller diff**: drop the count gate
+on the scan step, because the script's own zero-scan arm already
+carries the record. For `scan-missions.yml`:
+
+```yaml
+      - name: Scan missions (PR — changed files only)
+        # The count gate is dropped (#4574, Prevention spec 24 form a):
+        # scan-pr.mjs already emits its mission-scan-summary record
+        # with total:0 and exits 0 on an empty file list, so a
+        # runbooks/docs .md-only PR leaves a MEASURED zero-scan
+        # record instead of zero records anywhere (the #4508 window's
+        # green-with-zero-evidence shape).
+        if: github.event_name == 'pull_request'
+        run: |
+          mapfile -d '' -t FILES < changed_files.txt
+          node scripts/scan-pr.mjs "${FILES[@]}"
+```
+
+The same one-line change for `validate-schema.yml`'s
+"Validate schema (PR — changed files only)" step (drop
+`&& steps.changed.outputs.count != '0'`; `validate-schema.mjs` emits
+`schema-validation-summary total:0` and exits 0 on empty input, and
+the "Write schema validation summary" step's log guard already
+renders whatever the script printed). For
+`kb-quality-enforcement.yml`'s "Run Quality Scorer" step, drop the
+`if: steps.detect-files.outputs.files_changed == 'true'` line
+entirely (an empty `changed_files.txt` makes `mapfile` produce an
+empty `FILES_ARR`, and `test-kb-quality-ci.mjs` emits
+`kb-quality-ci-summary total:0` and exits 0) - but note the detect
+step writes `changed_files.txt` only in its files-changed arm, so the
+scorer step must tolerate its absence: touch it in the detect step's
+empty arm (`: > changed_files.txt`) so the mapfile never reads a
+missing file.
+
+**The alternative form (b)**, keeping the count gate and adding a
+summary step keyed on the count output (the spec-22 shape, one step
+per gate; use this when the scan step's cost matters more than the
+diff size):
+
+```yaml
+      - name: Emit CI-observability summary
+        if: always() && github.event_name == 'pull_request'
+        env:
+          GATE: scan-missions
+          GATE_JOB_STATUS: ${{ job.status }}
+          GATE_CHANGED_COUNT: ${{ steps.changed.outputs.count || '' }}
+          REPOSITORY: ${{ github.repository }}
+        run: node scripts/pr-gate-skip-summary.mjs
+```
+
+(The `steps.changed.outputs.count || ''` binding maps the push arm's
+absent count to the record's literal `unknown`, never a coerced
+zero; the step needs no `npm ci` because
+`scripts/pr-gate-skip-summary.mjs`'s import chain
+(`lib/logger.mjs`, `lib/step-summary-table.mjs`,
+`lib/pr-gate-skip-summary.mjs`) is node-builtin-only, the same
+property the spec 22 summary job relies on.)
+
+Polarity rules either form must keep:
+
+- A zero-scan skip is the count gate working as designed on the
+  md-only PR class - info level, exit 0, never a red run (the same
+  polarity the pr-verifier-summary record carries for the fork-PR
+  gate skip).
+- An unbound count must read `unknown`, never a coerced zero: a
+  gated-out run and a measured zero-scan window stay distinguishable.
+- The scan-status leg must be DERIVED from the count (the script's
+  `scanStatusForCount`), never caller-supplied, so the crossed pairs
+  a wired run can never produce (a skip over a positive count, a
+  scan over a zero) cannot enter through the env.
+- Form (a) rides the script's own record, so the step must not add a
+  second emission; form (b) is the only emission on the skip arm.
+
+The by-hand form works from any checkout between runs:
+
+```sh
+GATE=scan-missions GATE_JOB_STATUS=success GATE_CHANGED_COUNT=0 \
+  REPOSITORY=kubestellar/console-kb node scripts/pr-gate-skip-summary.mjs
+```
+
+Landed-with-this-change checklist (the same discipline the spec 22
+landing carried): the recorded-broken-state constant
+(`SUMMARY_STEP_INVOKE`) in
+`scripts/__tests__/pr-gate-skip-summary-wiring-doc-drift.test.mjs`
+flips to `true` in the same change that lands the workflow half, the
+not-yet wording above is replaced by the landed-note shape specs 22
+and 23 carry, the runbook index's spec-count row moves to 1-24 (the
+`runbook-spec-count-drift.test.mjs` suite enforces the bump), and the
+`SPLIT_HALVES` enumeration in
+`scripts/__tests__/workflow-half-tracker-drift.test.mjs` carries this
+spec's entry from the moment this section exists (the suite derives
+its list from the runbook's own spec headings, so the enumeration
+test needs no separate refresh).

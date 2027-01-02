@@ -207,11 +207,11 @@ describe('pr-verifier-summary wiring doc drift', () => {
     // number from the headings; this pin holds the index row this
     // spec's section exists beside, so the row and the section cannot
     // drift apart through this suite's subject either. The row reads
-    // the inventory's CURRENT top (spec 23, the stuck-inprogress step
-    // issue #4528 landed), so this pin and the derivation suite agree
-    // instead of pinning two different numbers.
+    // the inventory's CURRENT top (spec 24, the pr-gate-skip summary
+    // steps issue #4574 spec'd), so this pin and the derivation suite
+    // agree instead of pinning two different numbers.
     expect(spec).toMatch(/^### Spec 22:/m)
-    expect(index).toContain('specs 1-23')
+    expect(index).toContain('specs 1-24')
   })
 
   it('while the workflow half is unwired, the workflow carries no summary step (the grep-for-it diagnostic stays true)', () => {
