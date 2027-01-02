@@ -1,5 +1,20 @@
 # Postmortem: `stale.yml` (and sibling reusable-workflow callers) `startup_failure`
 
+## Status: the detection gap this postmortem was filed on is closed
+
+The "no automated alert on a scheduled workflow's own job failing" gap the
+"What went poorly" section below documents was closed on 2026-10-07 by
+`scheduled-workflow-failure-issue.yml` ("Open Issue on Scheduled Workflow
+Failure", PR
+[#3719](https://github.com/kubestellar/console-kb/pull/3719)), which
+watches `stale.yml` ("Stale Issues") among 18 workflows and files a
+`kind/bug` + `lifecycle/frozen` issue on any scheduled-run `failure` and
+on any `startup_failure`. This document's narrative and evidence trail are
+preserved as historical context and a worked detection example; read the
+present-tense gap statements below as the state of the world in
+August 2026, not today. The authoritative current coverage description is
+`docs/slo.md`'s "Follow-up not covered by this document" section.
+
 ## Summary
 
 A security-hardening PR repinned `.github/workflows/stale.yml` (and eight
@@ -61,12 +76,14 @@ The safeguard that should have caught this — the `stale.yml`/reusable-pin
 change landing via a reviewed PR (#3022) — did apply (this wasn't a direct
 push), but the review focused on the security-hardening intent (removing
 excess token permissions) and did not catch that the accompanying SHA bump
-silently broke the caller/callee secrets contract. There was, and at time of
-writing still is, no automated alert on a scheduled workflow's *own* job
+silently broke the caller/callee secrets contract. At the time of the
+incident there was no automated alert on a scheduled workflow's *own* job
 failing (see `runbooks/incident-response-scheduled-workflow-failure.md`);
 detection depended entirely on a maintainer or agent proactively checking
 the Actions tab, which is why 3 consecutive nightly failures elapsed before
-filing.
+filing. (That gap closed on 2026-10-07 with
+`scheduled-workflow-failure-issue.yml`, PR #3719 — see the status note
+above.)
 
 ## What went well
 
@@ -85,11 +102,12 @@ filing.
 - No automated signal (issue/comment/notification) fired when `stale.yml`
   first hit `startup_failure` on 2026-08-27; the gap persisted for 3
   consecutive nightly runs before a human/agent noticed and filed #3057.
-  This gap is still open today — see
+  This gap was open until 2026-10-07, when
+  `scheduled-workflow-failure-issue.yml` (PR #3719) landed — see the status
+  note above. The residual edges of that coverage (which failure classes
+  the alert still cannot see) are tracked in
   [`runbooks/incident-response-scheduled-workflow-failure.md`](./incident-response-scheduled-workflow-failure.md)
-  and `docs/slo.md`'s "Follow-up not covered by this document" section for
-  the tracked (but not yet implemented, due to `workflows`-permission
-  constraints on hive agent credentials) fix.
+  and `docs/slo.md`'s "Follow-up not covered by this document" section.
 - The initial repin (#3022) touched 9+ reusable-workflow callers as part of
   a broader security-hardening change but did not verify each callee's
   actual `on.workflow_call` interface before landing, so the same
@@ -108,7 +126,7 @@ filing.
 | Remove invalid `secrets:` block from `stale.yml` | scanner (done) | #3058 (merged) |
 | Repin `add-help-wanted.yml`, `ai-fix.yml`, `copilot-automation.yml`, `scorecard.yml` to `220beeeb` + `secrets: inherit` | scanner (done) | #3074 (merged) |
 | Repin remaining `assignment-helper.yml`, `copilot-dco.yml`, `greetings.yml`, `pr-verifier.yml` to the same SHA | unassigned — requires `workflows` permission no current hive agent credential set has | #3071 (residual, closed — verify current pins before reopening). Re-verified 2026-09-11/12: `assignment-helper.yml` and `copilot-dco.yml` currently run `skipped` (not applicable to most PR events) and `greetings.yml` runs `success` — all three remain on the stale `1a04a3fd` pin but are not currently failing. `pr-verifier.yml`, still on the same stale pin, has a **100% `startup_failure` rate since at least 2026-08-30** (12+ consecutive days, confirmed across 100+ runs, zero jobs ever created) — this residual item is not merely theoretical for that file. Filed as an active incident: #3336 |
-| Add automated alert when a scheduled workflow's own job fails (`if: failure()` step or equivalent) | unassigned — requires `workflows` permission no current hive agent credential set has | tracked in `docs/slo.md` / `runbooks/incident-response-scheduled-workflow-failure.md` |
+| Add automated alert when a scheduled workflow's own job fails (`if: failure()` step or equivalent) | done — landed 2026-10-07 as `scheduled-workflow-failure-issue.yml` (PR #3719; watch-list trigger-name fix #3721, extensions #3728/#3754/#3762/#4021) | tracked in `docs/slo.md` / `runbooks/incident-response-scheduled-workflow-failure.md` |
 
 ## Lessons for prevention
 
@@ -122,7 +140,10 @@ the new SHA, not just against the previous pin's interface — the "Detect
 Changed KB Entries"-style pathspec gaps documented elsewhere in this
 repo's `docs/slo.md` are a different mechanism but the same underlying
 class of risk (a change validated in isolation without re-checking its
-full downstream contract). Until the automated failure-alert in
-`runbooks/incident-response-scheduled-workflow-failure.md` lands, periodic
-manual checks of scheduled-workflow run history (per that runbook) remain
-the only detection mechanism for this failure class.
+full downstream contract). The automated failure alert that was missing
+during this incident has since landed as
+`scheduled-workflow-failure-issue.yml` (PR #3719), so a recurrence is now
+detected without manual Actions-tab checks; the failure classes it still
+cannot see (a run that never starts, a workflow that stops running at all)
+are enumerated in `runbooks/incident-response-scheduled-workflow-failure.md`,
+whose Detection section remains the manual fallback for those classes.
