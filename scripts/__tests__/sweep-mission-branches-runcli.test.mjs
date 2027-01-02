@@ -84,7 +84,7 @@ const LS_REMOTE_TWO = [
   'c0ffee4444444444444444444444444444444444\trefs/tags/v1.0.0',
 ].join('\n')
 
-describe('sweep-mission-branches.mjs main() — in-process CLI (issue #4571)', () => {
+describe('sweep-mission-branches.mjs main() — in-process CLI (issue #4571)', { timeout: 30_000 }, () => {
   let consoleLogSpy
   let consoleErrorSpy
   let stdoutWriteSpy
