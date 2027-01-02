@@ -44,8 +44,8 @@
           "kubectl wait --for=condition=Ready pod --all --namespace kubestellar-system --timeout=180s\n",
           "kubectl get deployments --namespace kubestellar-system -o wide\n"
         ],
-        "validation": "kubectl get pods --namespace kubestellar-system --no-headers | awk '$3 != \"Running\" && $3 != \"Completed\" { exit 1 }'\n",
-        "failureHandling": "If any pod is not Ready, run troubleshoot-general against kubestellar-system, fix the root cause, then return to this step. Do not attempt to upgrade a release with unhealthy pods."
+        "validation": "kubectl get pods --namespace kubestellar-system --no-headers | awk 'END { if (NR == 0) exit 1 } $3 != \"Running\" && $3 != \"Completed\" { exit 1 }'\n",
+        "failureHandling": "If any pod is not Ready, run troubleshoot-general against kubestellar-system, fix the root cause, then return to this step. Do not attempt to upgrade a release with unhealthy pods. The gate also fails on an empty pod list (awk with no input lines never executes its body and would otherwise exit 0), so a namespace with zero pods cannot read as Ready."
       },
       {
         "id": "step-04-refresh-helm-repo",
@@ -89,8 +89,8 @@
           "kubectl wait --for=condition=Ready pod --all --namespace kubestellar-system --timeout=300s\n",
           "kubectl get events --namespace kubestellar-system --sort-by=.lastTimestamp | tail -20\n"
         ],
-        "validation": "kubectl get pods --namespace kubestellar-system --no-headers | awk '$3 != \"Running\" && $3 != \"Completed\" { exit 1 }'\n",
-        "failureHandling": "If pods are stuck Pending, check node capacity and image pull events with kubectl describe pod. If pods are CrashLoopBackOff, read kubectl logs and run the rollback runbook to return to the prior revision while you investigate."
+        "validation": "kubectl get pods --namespace kubestellar-system --no-headers | awk 'END { if (NR == 0) exit 1 } $3 != \"Running\" && $3 != \"Completed\" { exit 1 }'\n",
+        "failureHandling": "If pods are stuck Pending, check node capacity and image pull events with kubectl describe pod. If pods are CrashLoopBackOff, read kubectl logs and run the rollback runbook to return to the prior revision while you investigate. The gate also fails on an empty pod list (awk with no input lines never executes its body and would otherwise exit 0), so a namespace with zero pods cannot read as Ready."
       },
       {
         "id": "step-08-confirm-deployed-revision",

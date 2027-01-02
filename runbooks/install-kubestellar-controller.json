@@ -29,7 +29,7 @@
           "kubectl get nodes",
           "kubectl get nodes -o jsonpath='{range .items[*]}{.metadata.name}{\" \"}{.status.conditions[?(@.type==\"Ready\")].status}{\"\\n\"}{end}' | awk '$2 != \"True\" { print \"ERROR: Node \" $1 \" is not Ready\"; found=1 } END { if (found) exit 1 }'"
         ],
-        "validation": "kubectl get nodes --no-headers | awk '$2 != \"Ready\" { exit 1 }'",
+        "validation": "kubectl get nodes --no-headers | awk '$2 != \"Ready\" { exit 1 } END { if (NR == 0) exit 1 }'\n",
         "failureHandling": "Identify unhealthy nodes with 'kubectl describe node <node-name>'. Common causes: disk pressure (check 'Conditions' block), network plugin failure, or cloud provider degraded zone. For managed clusters, trigger a node pool repair via cloud console. Do not proceed until all nodes show STATUS=Ready."
       },
       {
@@ -98,8 +98,8 @@
           "kubectl get pods --namespace kubestellar-system",
           "kubectl wait --for=condition=Ready pod --all --namespace kubestellar-system --timeout=300s"
         ],
-        "validation": "kubectl get pods --namespace kubestellar-system --no-headers | awk '$3 != \"Running\" && $3 != \"Completed\" { print \"NOT READY: \" $1 \" (\" $3 \")\"; found=1 } END { if (found) exit 1 }'",
-        "failureHandling": "If pods are not reaching Ready: (1) Check pod status: 'kubectl get pods -n kubestellar-system'. (2) Inspect logs: 'kubectl logs <pod-name> -n kubestellar-system --tail=50'. (3) Check events: 'kubectl get events -n kubestellar-system --sort-by=.lastTimestamp'. Common causes: ImagePullBackOff (registry rate limit or bad tag), Pending (insufficient node resources), CrashLoopBackOff (misconfiguration — check logs). If stuck, run 'helm uninstall kubestellar-core -n kubestellar-system --wait || true', delete the namespace, and retry step-06."
+        "validation": "kubectl get pods --namespace kubestellar-system --no-headers | awk '$3 != \"Running\" && $3 != \"Completed\" { print \"NOT READY: \" $1 \" (\" $3 \")\"; found=1 } END { if (NR == 0) { print \"NO PODS FOUND\"; exit 1 } if (found) exit 1 }'\n",
+        "failureHandling": "If pods are not reaching Ready: (1) Check pod status: 'kubectl get pods -n kubestellar-system'. (2) Inspect logs: 'kubectl logs <pod-name> -n kubestellar-system --tail=50'. (3) Check events: 'kubectl get events -n kubestellar-system --sort-by=.lastTimestamp'. Common causes: ImagePullBackOff (registry rate limit or bad tag), Pending (insufficient node resources), CrashLoopBackOff (misconfiguration — check logs). If stuck, run 'helm uninstall kubestellar-core -n kubestellar-system --wait || true', delete the namespace, and retry step-06. The gate also fails on an empty pod list (the NR == 0 arm): awk with no input lines never executes the body, so a bare predicate would exit 0 and read a drained namespace as Ready."
       },
       {
         "id": "step-08-post-install-verification",
@@ -120,8 +120,8 @@
         "description": "Execute a final consolidated health check confirming all standalone KubeStellar components are operational: Helm release deployed, all pods Running, and Deployments available.",
         "commands": [
           "helm status kubestellar-core --namespace kubestellar-system --output json | grep -q '\"status\":\"deployed\"' && echo 'Helm release: OK'",
-          "kubectl get pods --namespace kubestellar-system --no-headers | awk '$3 != \"Running\" && $3 != \"Completed\" { exit 1 }' && echo 'All pods running: OK'",
-          "kubectl get deployments --namespace kubestellar-system --no-headers | awk '$2 == \"0/0\" { exit 1 }' && echo 'Deployments present: OK'"
+          "kubectl get pods --namespace kubestellar-system --no-headers | awk '$3 != \"Running\" && $3 != \"Completed\" { exit 1 } END { if (NR == 0) exit 1 }' && echo 'All pods running: OK'",
+          "kubectl get deployments --namespace kubestellar-system --no-headers | awk '$2 == \"0/0\" { exit 1 } END { if (NR == 0) exit 1 }' && echo 'Deployments present: OK'"
         ],
         "validation": "helm status kubestellar-core --namespace kubestellar-system --output json | grep -q '\"status\":\"deployed\"'",
         "failureHandling": "If any check fails at this stage, reference the corresponding earlier step for targeted remediation. Do NOT attempt a partial fix. Run the full uninstall section and restart from step-01 to ensure a clean state."
