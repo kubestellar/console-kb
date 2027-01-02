@@ -98,6 +98,22 @@ const LS_GLOB_RE = /\b(?:ls|test|\[)\b[^\n]*\*/
  */
 const NOOP_VALIDATION_RE = /^(true|:|pass|exit 0)\s*$/
 
+/**
+ * A piped awk whose program cannot fail on EMPTY stdin (issue #4570, the
+ * empty-input vacuity). `awk` with no input lines never executes a
+ * main-block rule, so a gate like `... | awk '$3 != "Running" { exit 1 }'`
+ * exits 0 when the listing is empty - reading a namespace with zero pods
+ * (all replicas scaled away, drained, or the workload deleted) as Ready,
+ * and a cluster query that returns nothing as healthy. The guard shape
+ * the fixed sites carry is an END block testing NR == 0 (END runs even
+ * with no input), or a BEGIN block that pulls its own input (getline).
+ * The rule scope: the awk must read from a PIPE (`| awk`), so an awk
+ * invoked with file arguments (its own `awk 'pgm' file` never sees empty
+ * stdin) is out of scope.
+ */
+const PIPE_AWK_RE = /\|\s*awk\s+'([^']*)'/
+const AWK_EMPTY_GUARD_RE = /END\s*\{[^}]*NR\s*==\s*0|BEGIN\s*\{[^}]*getline/
+
 /** Recursively collects [container-id, string] pairs for every string value. */
 function deepStepStrings(value, out = [], containerId = null) {
   if (typeof value === 'string') {
@@ -272,6 +288,48 @@ describe('runbooks/ validation inversion ratchet (#4548)', { timeout: 30_000 }, 
     expect(NOOP_VALIDATION_RE.test('kubectl get crds | grep -q kubestellar && exit 1 || exit 0')).toBe(false)
   })
 
+  it('no piped-awk validation can exit 0 on empty stdin (#4570)', () => {
+    const offenders = []
+    for (const file of runbookFiles()) {
+      const parsed = JSON.parse(readFileSync(join(RUNBOOKS_DIR, file), 'utf8'))
+      for (const { stepId, text } of deepStepStrings(parsed)) {
+        const match = PIPE_AWK_RE.exec(text)
+        if (!match) continue
+        const program = match[1]
+        if (!AWK_EMPTY_GUARD_RE.test(program)) {
+          offenders.push(`${file} ${stepId ?? '(unknown step)'}: awk '${program}'`)
+        }
+      }
+    }
+    expect(
+      offenders,
+      `runbook validation fields piping into an awk whose program cannot fail on empty input: awk never executes a main-block rule with zero input lines, so the gate exits 0 when the listing is empty - a drained namespace or a dead query reads as Ready/healthy (issue #4570; add an END { if (NR == 0) exit 1 } arm, or read input in BEGIN with getline): ${offenders.join('; ')}`,
+    ).toEqual([])
+  })
+
+  it('the empty-input detector sees the recorded defect shapes and not guarded gates (#4570)', () => {
+    // The shipped defect: the bare pod predicate, vacuous on an empty listing.
+    expect(PIPE_AWK_RE.test(`kubectl get pods --no-headers | awk '$3 != "Running" && $3 != "Completed" { exit 1 }'`)).toBe(true)
+    expect(
+      AWK_EMPTY_GUARD_RE.test('$3 != "Running" && $3 != "Completed" { exit 1 }'),
+    ).toBe(false)
+    // The fixed shape: an END block testing NR == 0 runs even with no input.
+    expect(
+      AWK_EMPTY_GUARD_RE.test('END { if (NR == 0) exit 1 } $3 != "Running" { exit 1 }'),
+    ).toBe(true)
+    expect(
+      AWK_EMPTY_GUARD_RE.test(
+        '$3 != "Running" { print "NOT READY"; found=1 } END { if (NR == 0) { print "NO PODS"; exit 1 } if (found) exit 1 }',
+      ),
+    ).toBe(true)
+    // A BEGIN-block getline (reads its own input) is a valid guard.
+    expect(AWK_EMPTY_GUARD_RE.test('BEGIN { while ((getline line) > 0) print line }')).toBe(true)
+    // An awk with FILE arguments does not read the pipe's empty stdin: out of scope.
+    expect(PIPE_AWK_RE.test(String.raw`awk '$1 == "x"' /tmp/file.txt`)).toBe(false)
+    // An NR == 0 mention inside a MAIN block is not a guard (main never runs on empty).
+    expect(AWK_EMPTY_GUARD_RE.test('NR == 0 { exit 1 } $3 != "Running" { exit 1 }')).toBe(false)
+  })
+
   it('the README quality bar names the inversion class beside its validation item', () => {
     const readme = readFileSync(join(RUNBOOKS_DIR, 'README.md'), 'utf8')
     expect(readme).toContain('Every step has `validation`')
@@ -287,5 +345,9 @@ describe('runbooks/ validation inversion ratchet (#4548)', { timeout: 30_000 }, 
     // The bare no-op shape is named too (#4553): `true` as a whole
     // validation passed every gate while gating nothing.
     expect(readme).toContain('bare no-op')
+    // The empty-input shape is named too (#4570): a piped awk whose
+    // program cannot fail on empty stdin read a drained namespace as Ready.
+    expect(readme).toContain('#4570')
+    expect(readme).toContain('empty input')
   })
 })

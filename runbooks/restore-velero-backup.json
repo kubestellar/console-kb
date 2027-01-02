@@ -51,7 +51,7 @@
           "RESTORE_NAMESPACES=\"${RESTORE_NAMESPACES:-default}\"\nfor ns in $(echo \"$RESTORE_NAMESPACES\" | tr ',' ' '); do\n  kubectl get namespace \"$ns\"\n  kubectl get pods -n \"$ns\"\n  kubectl get pvc -n \"$ns\"\n  kubectl get deploy,statefulset -n \"$ns\"\ndone\n",
           "kubectl get restores.velero.io -n velero\n"
         ],
-        "validation": "RESTORE_NAMESPACES=\"${RESTORE_NAMESPACES:-default}\"\nfor ns in $(echo \"$RESTORE_NAMESPACES\" | tr ',' ' '); do\n  kubectl get namespace \"$ns\" > /dev/null 2>&1 || exit 1\n  kubectl get pods -n \"$ns\" --no-headers 2>/dev/null | awk '$3 != \"Running\" && $3 != \"Completed\" { exit 1 }' || exit 1\ndone\n",
+        "validation": "RESTORE_NAMESPACES=\"${RESTORE_NAMESPACES:-default}\"\nfor ns in $(echo \"$RESTORE_NAMESPACES\" | tr ',' ' '); do\n  kubectl get namespace \"$ns\" > /dev/null 2>&1 || exit 1\n  kubectl get pods -n \"$ns\" --no-headers 2>/dev/null | awk '$3 != \"Running\" && $3 != \"Completed\" { exit 1 } END { if (NR == 0) exit 1 }' || exit 1\ndone\n",
         "failureHandling": "If namespaces are restored but pods are not Running, inspect describe output, events, and PVC binding state for the affected workloads. Common follow-up actions include reinstalling missing CSI drivers, restoring Secrets or ConfigMaps that were excluded, or rerunning the restore with --restore-volumes enabled for PV data."
       }
     ],
