@@ -543,6 +543,94 @@ describe('findHighEngagementIssues', () => {
     const result = await runSearch({ repo: 'o/r', maturity: 'sandbox' }, items)
     expect(result.map(i => i.title)).toEqual(['passes sandbox'])
   })
+
+  // ── console-kb#4575: knowledge-sources.yaml wiring ──────────────────
+  // The yaml's github-issues block is the tuning surface its header claims
+  // only if findHighEngagementIssues reads the thresholds from its options
+  // (the live path passes the yaml block through). Before the wiring, the
+  // block's keys were dead configuration: minReactions lived in the
+  // MIN_REACTIONS env, minComments was a hard-coded literal 10, maxPerProject
+  // a different literal in the same file, and searchWindow documented a
+  // window the query never had.
+
+  async function runSearchWithOpts(project, items, options) {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({ status: 200, body: { items }, headers: highRateLimitHeaders() }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    const p = findHighEngagementIssues(project, options)
+    await vi.runAllTimersAsync()
+    const result = await p
+    return { result, fetchMock }
+  }
+
+  it('reads minReactions from options: a yaml floor of 5 keeps a 6-reaction issue that the default 10 drops', async () => {
+    const items = [
+      { title: 'six reactions', reactions: { total_count: 6 }, comments: 0, labels: [] },
+    ]
+    // Default floor (10) with incubating multiplier 1.0 drops it:
+    const baseline = await runSearchWithOpts({ repo: 'o/r', maturity: 'incubating' }, items, {})
+    expect(baseline.result).toEqual([])
+    // The yaml's minReactions: 5 keeps it:
+    const tuned = await runSearchWithOpts({ repo: 'o/r', maturity: 'incubating' }, items, { minReactions: 5 })
+    expect(tuned.result.map(i => i.title)).toEqual(['six reactions'])
+  })
+
+  it('reads minComments from options: a yaml comment fallback of 3 keeps a chatty issue the literal 10 drops', async () => {
+    const items = [
+      { title: 'chatty', reactions: { total_count: 0 }, comments: 5, labels: [] },
+    ]
+    // Default comment fallback (10) drops it (reactions 0 < floor):
+    const baseline = await runSearchWithOpts({ repo: 'o/r', maturity: 'incubating' }, items, {})
+    expect(baseline.result).toEqual([])
+    // The yaml's minComments: 3 keeps it:
+    const tuned = await runSearchWithOpts({ repo: 'o/r', maturity: 'incubating' }, items, { minComments: 3 })
+    expect(tuned.result.map(i => i.title)).toEqual(['chatty'])
+  })
+
+  it('reads maxPerProject from options: the search page size follows the yaml knob', async () => {
+    const { fetchMock } = await runSearchWithOpts(
+      { repo: 'o/r', maturity: 'incubating' }, [], { maxPerProject: 7 },
+    )
+    const calledUrl = fetchMock.mock.calls[0][0]
+    expect(calledUrl).toContain('per_page=7')
+  })
+
+  it('reads searchWindow from options: a 90d window bounds the query with an updated:>= qualifier', async () => {
+    vi.setSystemTime(new Date('2027-01-02T00:00:00Z'))
+    const { fetchMock } = await runSearchWithOpts(
+      { repo: 'o/r', maturity: 'incubating' }, [], { searchWindow: '90d' },
+    )
+    const calledUrl = fetchMock.mock.calls[0][0]
+    // 2027-01-02 minus 90 days = 2026-10-04
+    const decoded = decodeURIComponent(calledUrl)
+    expect(decoded).toContain('updated:>=2026-10-04')
+  })
+
+  it('omits the window qualifier entirely when searchWindow is absent or unparseable', async () => {
+    for (const options of [{}, { searchWindow: 'not-a-window' }, { searchWindow: 90 }]) {
+      const { fetchMock } = await runSearchWithOpts(
+        { repo: 'o/r', maturity: 'incubating' }, [], options,
+      )
+      const decoded = decodeURIComponent(fetchMock.mock.calls[0][0])
+      expect(decoded).not.toContain('updated:>=')
+    }
+  })
+
+  it('keeps the MIN_REACTIONS env override ahead of the yaml minReactions (workflow input precedence)', async () => {
+    const items = [
+      { title: 'mid signal', reactions: { total_count: 8 }, comments: 0, labels: [] },
+    ]
+    process.env.MIN_REACTIONS = '20'
+    try {
+      // yaml says 5, env says 20: incubating multiplier 1.0 means the
+      // effective floor is 20, so an 8-reaction issue is dropped.
+      const tuned = await runSearchWithOpts({ repo: 'o/r', maturity: 'incubating' }, items, { minReactions: 5 })
+      expect(tuned.result).toEqual([])
+    } finally {
+      delete process.env.MIN_REACTIONS
+    }
+  })
 })
 
 // ─── getIssueDetails ───────────────────────────────────────────────────

@@ -25,7 +25,10 @@ describe('loadSourcesConfig', () => {
   it('keeps the existing defaults when the config file is missing', () => {
     expect(loadSourcesConfig(configPath)).toStrictEqual({
       sources: {
-        'github-issues': { enabled: true, minReactions: 10, maxPerProject: 20, searchWindow: '90d' },
+        // minComments joined the fallback set with the #4575 wiring (the
+        // yaml's github-issues thresholds are now read, so the missing-file
+        // fallback must carry every key the checked-in yaml documents).
+        'github-issues': { enabled: true, minReactions: 10, minComments: 10, maxPerProject: 20, searchWindow: '90d' },
       },
     })
   })

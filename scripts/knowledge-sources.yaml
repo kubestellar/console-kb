@@ -6,10 +6,25 @@ sources:
   github-issues:
     enabled: true
     description: "Closed GitHub issues with linked PRs (high engagement)"
+    # Engagement thresholds (console-kb#4575): these keys are read by the
+    # builtin github-issues arm of generate-cncf-missions.mjs and resolve in
+    # cncf-github-client.mjs's findHighEngagementIssues. minReactions is the
+    # maturity-multiplied floor (graduated x0.5, incubating x1.0, sandbox
+    # x2.0); the MIN_REACTIONS env var (the cncf-mission-gen.yml workflow's
+    # min_reactions input) overrides it, so a dispatch run keeps precedence
+    # over this checked-in file. minComments is the comment-count fallback
+    # an issue passes when its reactions are below the floor. maxPerProject
+    # bounds the search page size. searchWindow ("<Nd>") bounds the GitHub
+    # search query server-side (updated:>=YYYY-MM-DD); remove it to search
+    # all of history.
     minReactions: 10
     minComments: 10
     maxPerProject: 20
     searchWindow: "90d"
+    # rateLimitDelay is read by the external sources' BaseSource.throttle()
+    # pacing only; the builtin github-issues path paces through the client's
+    # retry backoff (scripts/lib/cncf-github-client.mjs), so this key is
+    # documentation of the shared convention, not a knob this source reads.
     rateLimitDelay: 200
 
   github-discussions:
