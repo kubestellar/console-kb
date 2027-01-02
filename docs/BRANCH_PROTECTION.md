@@ -2,7 +2,7 @@
 
 This document records the recommended branch protection settings for the `master` branch of `kubestellar/console-kb`.
 
-> **Status (issue [#4365](https://github.com/kubestellar/console-kb/issues/4365))**: the ruleset below is the maintainer-approved draft ("mirror kubestellar/console: require PR reviews + status checks", 2026-12-30). The actual protection toggle is an org-owner action no PR can perform; the apply section at the end carries the exact one-call payload. Until it is applied, `master` remains unprotected (`gh api -R kubestellar/console-kb branches/master --jq .protected` returns `false`) and the weekly OpenSSF Scorecard keeps flagging `BranchProtectionID` 0/10.
+> **Status (issue [#4365](https://github.com/kubestellar/console-kb/issues/4365))**: the ruleset below is the maintainer-approved draft ("mirror kubestellar/console: require PR reviews + status checks", 2026-12-30), corrected per [#4565](https://github.com/kubestellar/console-kb/issues/4565) to require only the three checks that report on every PR. The actual protection toggle is an org-owner action no PR can perform; the apply section at the end carries the exact one-call payload. Until it is applied, `master` remains unprotected (`gh api repos/kubestellar/console-kb/branches/master --jq .protected` returns `false`) and the weekly OpenSSF Scorecard keeps flagging `BranchProtectionID` 0/10.
 
 ## Recommended Settings
 
@@ -12,7 +12,7 @@ Enable these rules in **Settings → Branches → Branch protection rules** for 
 |---------|-------------------|
 | Require pull request reviews before merging | ✅ Enabled — at least 1 approving review |
 | Dismiss stale reviews on new commits | ✅ Enabled |
-| Require status checks to pass before merging | ✅ Enabled (the seven check-run names below) |
+| Require status checks to pass before merging | ✅ Enabled (the three always-reporting check-run names below) |
 | Require conversation resolution before merging | ✅ Enabled |
 | Restrict force pushes | ✅ Disabled for all non-admins |
 | Require signed commits | ⚠️ Recommended but optional |
@@ -103,11 +103,10 @@ For bot-generated content committed directly to `master` by CI workflows, consid
 
 ## Applying the ruleset (owner action)
 
-The maintainer-approved ruleset (issue [#4365](https://github.com/kubestellar/console-kb/issues/4365), decision 2026-12-30: mirror kubestellar/console's require-PR-reviews + required-checks posture) in one org-owner `gh api` call. Run it from any directory:
+The maintainer-approved ruleset (issue [#4365](https://github.com/kubestellar/console-kb/issues/4365), decision 2026-12-30: mirror kubestellar/console's require-PR-reviews + required-checks posture; required-check list corrected per [#4565](https://github.com/kubestellar/console-kb/issues/4565)) in one org-owner `gh api` call. Run it from any directory:
 
 ```bash
 gh api -X POST repos/kubestellar/console-kb/rulesets \
-  -R kubestellar/console-kb \
   --input - <<'JSON'
 {
   "name": "master branch protection (PR reviews + required checks)",
@@ -137,11 +136,7 @@ gh api -X POST repos/kubestellar/console-kb/rulesets \
         "required_status_checks": [
           { "context": "Run scripts/ unit tests" },
           { "context": "verify" },
-          { "context": "Analyze JavaScript/TypeScript" },
-          { "context": "safety-scan" },
-          { "context": "quality-check" },
-          { "context": "validate" },
-          { "context": "validate-content" }
+          { "context": "Analyze JavaScript/TypeScript" }
         ]
       }
     },
@@ -160,7 +155,8 @@ JSON
 
 Why these values (all read from the repository's live state):
 
-- **Check names, not workflow filenames.** The seven `context` values are the check-run names GitHub reports on real PR heads. Four are path-filtered (`safety-scan`, `quality-check`, `validate`, `validate-content` only run on `fixes/**`/`runbooks/**` PRs), and GitHub's required-check semantics skip a check a path filter omits - each PR waits on exactly the gates its paths trigger, and no scripts-only PR deadlocks waiting for a mission-content check that never reports. `Run scripts/ unit tests`, `verify` (PR Verifier) and `Analyze JavaScript/TypeScript` (CodeQL) run on every PR.
+- **Check names, not workflow filenames.** The `context` values are the check-run names GitHub reports on real PR heads. Only checks that report on **every** PR may be made required: GitHub's required-check semantics *block* a merge on a check a workflow-level path filter omits - a workflow skipped by `on.pull_request.paths` leaves its checks in "Pending" forever ("Waiting for status to be reported"), because the workflow never runs and the check never reports. A job skipped by a step-level conditional is different (it reports `skipped`, which counts as success); these four gates are filtered at the workflow level. The three contexts kept here all report on every PR: `Run scripts/ unit tests` (scripts-tests.yml, `on: pull_request` with no path filter), `verify` (PR Verifier, `on: pull_request_target`) and `Analyze JavaScript/TypeScript` (CodeQL, `on: pull_request` with no path filter).
+- **The four content gates are deliberately not required** (`safety-scan`, `quality-check`, `validate`, `validate-content` only run on `fixes/**`/`runbooks/**` PRs via `on.pull_request.paths` filters): requiring any of them would deadlock every scripts-only, docs-only, or `runbooks/*.md`-only PR on a check that never starts - verified against this repository's own merged heads (PR #4547, a scripts-only PR, and PR #4562, a `runbooks/*.md` + docs + scripts PR, report zero of the four). They stay reporting (non-required) checks, so a reviewer still sees a red gate on an in-path PR and branch protection still blocks on the three that always report. Making them required requires a separate workflow change (dropping their path filters or adding an always-reporting sentinel job), which this doc does not assume; see issue #4565 for the evidence trail.
 - **`actionlint` is deliberately not listed**: it only reports on `.github/workflows/**` PRs, and listing it would leave every mission-content PR waiting on a check that never reports. Workflow-file PRs are still gated by CodeQL and the scripts tests.
 - **1 approving review, dismiss stale, require thread resolution** mirrors `docs/security/code-review-policy.md` and the Prow `/lgtm` + `/approve` flow on OWNERS.
 - **`strict_required_status_checks_policy: true`** (branches up to date before merging) mirrors console's documented "Require branches to be up to date before merging".
@@ -170,7 +166,7 @@ Why these values (all read from the repository's live state):
 Verification after applying (one line, from any directory):
 
 ```bash
-gh api -R kubestellar/console-kb branches/master --jq .protected   # must read true
+gh api repos/kubestellar/console-kb/branches/master --jq .protected   # must read true
 ```
 
 and the next weekly OpenSSF Scorecard run drops the `BranchProtectionID` finding (the only alert the current run carries).

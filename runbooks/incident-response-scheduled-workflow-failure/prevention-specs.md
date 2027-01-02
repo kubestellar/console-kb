@@ -2025,8 +2025,9 @@ any workflow invokes the script yet. This spec is the durable
 in-repo home for the step YAML.
 
 The gap this step closes: `actionlint.yml` ("Lint Workflows") is a
-PR-gated required check (`docs/BRANCH_PROTECTION.md`'s
-required-status-checks row) whose green runs leave nothing
+PR-gated check (`docs/BRANCH_PROTECTION.md`'s required-status-checks
+row deliberately excludes it because its path filter means it does not
+report on every PR) whose green runs leave nothing
 machine-readable behind - no `*_SUMMARY:` line in the step log, no
 `$GITHUB_STEP_SUMMARY` entry, no scanned-file count. A green run's
 downloaded log carries only the runner's docker-build noise around
