@@ -1880,6 +1880,76 @@ The by-hand backstop works from any checkout between patrol runs:
 `REPOSITORY=kubestellar/console-kb node
 scripts/startup-failure-patrol.mjs stuck-inprogress-count`.
 
+A sixteenth gap of the same family exists on the PR-mode skip arm of
+three of the five PR-mode mission gates: `scan-missions.yml` ("Scan
+missions (PR — changed files only)"), `validate-schema.yml`
+("Validate schema (PR — changed files only)") and
+`kb-quality-enforcement.yml` ("Run Quality Scorer") each gate their
+scan step on the changed-files count
+(`steps.changed.outputs.count != '0'` / `files_changed == 'true'`),
+so a PR whose diff resolves the gate's pathspec to empty - the
+runbooks/docs `.md` majority class of PRs to this repository - skips
+the scan step and the run leaves zero `{"event":"...-summary"}`
+lines anywhere. Every gate's script already implements its own
+zero-scan record on the empty-input path (verified on master:
+`scan-pr.mjs` with zero argv emits `mission-scan-summary total:0`,
+`validate-schema.mjs` emits `schema-validation-summary total:0`,
+`test-kb-quality-ci.mjs` emits `kb-quality-ci-summary total:0`, all
+exit 0); the workflow's step-level count gate is what keeps that arm
+from ever executing. Live on the newest runs (verified 2027-01-02):
+scan-missions PR runs 53251761189 (PR #4567), 53208042371 (PR #4562)
+and 52894991653 (PR #4545) - all runbooks/docs `.md` PRs - each show
+the PR-mode scan step `skipped` and zero structured records in the
+whole job log; validate-schema run 53253976192 shows the same shape.
+The other two PR-mode gates are not in scope: their scan steps are
+ungated, so an empty FILES still runs the script and emits its
+zero-scan record (`mission-safety-scan-summary filesScanned:0`,
+`mission-content-validation-summary filesValidated:0`). The polarity
+at stake is the #4508 window's: during the direct-child pathspec
+window the skip arm was the MAJORITY arm - runbooks-direct-child-only
+PRs resolved count=0, the gates certified content no gate read, and
+the run left zero records anywhere - so a future pathspec regression
+of the same class reads green-with-zero-evidence again,
+indistinguishable from "the gate ran and measured a clean empty
+window". The pushed/scheduled arms are unaffected (the `--all` arm
+always runs and always emits). **The tested script half has landed**:
+`scripts/pr-gate-skip-summary.mjs` with its pure helpers in
+`scripts/lib/pr-gate-skip-summary.mjs`, emitting the bounded
+`pr-gate-skip-summary` record (status `pass`/`skip`/`fail`/`unknown`,
+gate, job, scan_status `scan`/`skip`/`unknown`, changed_count,
+repository), keyed on the gate JOB's own outcome through
+`GATE_JOB_STATUS` plus the count the gate's detect step already
+publishes through `GATE_CHANGED_COUNT` - never on the job's log,
+because the log is exactly what the gap leaves empty - with the count
+parsed to the literal `unknown` when unbound (never a coerced zero,
+so a gated-out run and a measured zero-scan window stay
+distinguishable), the scan-status leg DERIVED from the count (so the
+crossed pairs a wired run can never produce cannot enter through the
+env), and a `skip` over a measured zero recorded at info level and
+exit 0 - the count gate working as designed, the same polarity the
+pr-verifier-summary record carries for the fork-PR gate skip.
+Registered in `render-ci-step-summary.mjs`'s `KNOWN_EVENTS` (its rows
+in `PR_GATE_SKIP_SUMMARY_ROWS`), coverage in-process in
+`scripts/__tests__/pr-gate-skip-summary.test.mjs` (per the CLI entry
+coverage floor, whose table carries the script's entry), and the
+`scripts/__tests__/pr-gate-skip-summary-wiring-doc-drift.test.mjs`
+suite holds the wiring state in both directions. No workflow step
+invokes `scripts/pr-gate-skip-summary.mjs` yet (the recorded-broken-
+state convention: the wiring suite's `SUMMARY_STEP_INVOKE` constant
+says `false` while no workflow carries the step, and the same PR that
+lands it flips the constant and drops this wording): the workflow
+half -
+per gate, either dropping the count gate on the scan step (the
+scripts already exit 0 with a zero-scan record on empty input, so the
+script's own record rides the existing step) or keeping it and adding
+an `if: always()` summary step keyed on the count output (the
+Prevention spec 22 shape) - is Prevention spec 24 in
+[`runbooks/incident-response-scheduled-workflow-failure/prevention-specs.md`](../runbooks/incident-response-scheduled-workflow-failure/prevention-specs.md),
+which needs a workflows-capable lane. The by-hand form works from any
+checkout between runs: `GATE=scan-missions GATE_JOB_STATUS=success
+GATE_CHANGED_COUNT=0 REPOSITORY=kubestellar/console-kb node
+scripts/pr-gate-skip-summary.mjs`.
+
 ## References
 
 

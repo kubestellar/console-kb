@@ -110,6 +110,7 @@ import { PR_VERIFIER_SUMMARY_ROWS } from './lib/pr-verifier-summary.mjs'
 import { SLO_PROSE_REFRESH_ROWS } from './lib/slo-prose-refresh.mjs'
 import { SEARCH_STATE_MERGE_ROWS } from './lib/search-state-merge.mjs'
 import { INLINE_DRIFT_SUMMARY_ROWS } from './lib/inline-drift-summary.mjs'
+import { PR_GATE_SKIP_SUMMARY_ROWS } from './lib/pr-gate-skip-summary.mjs'
 
 /**
  * Known summary events this renderer understands, and how to format them.
@@ -540,6 +541,30 @@ export const KNOWN_EVENTS = {
       (s.status === 'fail' ? '❌ fail'
         : s.status === 'warn' ? '⚠️ warn'
         : s.status === 'pass' ? '✅ pass'
+        : '❓ unknown'),
+  },
+  'pr-gate-skip-summary': {
+    // The (record key, table label) pairs live in
+    // lib/pr-gate-skip-summary.mjs next to the record builder, so the
+    // table this renderer posts from a tee'd log and the table
+    // scripts/pr-gate-skip-summary.mjs appends in-process cannot
+    // drift apart (the PR_VERIFIER_SUMMARY_ROWS convention).
+    fields: PR_GATE_SKIP_SUMMARY_ROWS,
+    // `status` keys on the gate JOB's own outcome and `scan_status`
+    // on the count the gate's detect step published, never on the
+    // job's log (the log is exactly what the gap leaves empty):
+    // `skip` with changed_count=0 is the MEASURED zero-scan window -
+    // the count gate working as designed on the md-only PR class -
+    // recorded at info level, not a gate failure (the same polarity
+    // the pr-verifier-summary record carries for the fork-PR gate
+    // skip); `fail` covers failure/cancelled job outcomes alike
+    // because both leave the PR's gate duty unperformed by that run;
+    // `unknown` (the caller's absent-value default) must never read
+    // as a pass.
+    result: s =>
+      (s.status === 'fail' ? '❌ fail'
+        : s.status === 'pass' ? '✅ pass'
+        : s.status === 'skip' ? '⏭️ skip'
         : '❓ unknown'),
   },
 }
