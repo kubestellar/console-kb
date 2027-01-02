@@ -137,8 +137,14 @@ function initializeSources(config, enabledSources = ENABLED_SOURCES) {
   const sources = []
 
   for (const [id, sourceConfig] of Object.entries(config.sources)) {
-    if (!sourceConfig.enabled) continue
+    // An explicit enabledSources list overrides the config's enabled
+    // flags in BOTH directions: it can disable a config-enabled source
+    // (the historical behavior) and re-enable a config-disabled one
+    // (the #4563 opt-in: reddit ships disabled because its
+    // unauthenticated JSON API 403s on every request from GitHub-hosted
+    // runners, and ENABLED_SOURCES=reddit is the explicit way back in).
     if (enabledSources && !enabledSources.includes(id)) continue
+    if (!sourceConfig.enabled && !(enabledSources && enabledSources.includes(id))) continue
 
     switch (id) {
       case 'github-issues':

@@ -25,7 +25,10 @@ describe('knowledge-sources.yaml migration compatibility', () => {
           rateLimitDelay: 200,
         },
         reddit: {
-          enabled: true,
+          // Disabled by #4563: 100% 403s from GitHub-hosted runners for
+          // 11+ weeks, zero items ever. The other values stay pinned so
+          // a re-enable is a one-line flip with the thresholds intact.
+          enabled: false,
           description: 'Reddit posts from kubernetes/cloud-native subreddits',
           subreddits: ['kubernetes', 'devops', 'k8s', 'cloudnative'],
           minUpvotes: 20,
