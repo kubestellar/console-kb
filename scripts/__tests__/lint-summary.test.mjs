@@ -5,8 +5,9 @@
  * record: `scripts/lib/lint-summary.mjs`'s pure helpers plus the
  * in-process `runCli()` wiring of `scripts/lint-summary.mjs`.
  *
- * The gap this record closes: `actionlint.yml` is a PR-gated required
- * check whose green runs leave nothing machine-readable behind (no
+ * The gap this record closes: `actionlint.yml` is a PR-gated check
+ * (its path filter keeps it off the required list) whose green runs
+ * leave nothing machine-readable behind (no
  * `*_SUMMARY:` line, no step-summary table, no scanned-file count -
  * verified live on run 49391372236, whose downloaded log carries only
  * runner docker-build noise), while every other repo-local check

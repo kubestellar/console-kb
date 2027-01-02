@@ -8,8 +8,10 @@
  * gate-summaries ruling, applied to the one check the convention
  * never reached: issue #<tracker>).
  *
- * The gap: `actionlint.yml` is a PR-gated required check (see
- * `docs/BRANCH_PROTECTION.md`'s required-status-checks row) whose green
+ * The gap: `actionlint.yml` is a PR-gated check (see
+ * `docs/BRANCH_PROTECTION.md`'s required-status-checks row, which
+ * deliberately excludes it because its path filter means it does not
+ * report on every PR) whose green
  * runs leave NOTHING machine-readable behind - no `*_SUMMARY:` line in
  * the step log, no `$GITHUB_STEP_SUMMARY` entry, no scanned-file count.
  * A green run's downloaded log contains only the runner's docker-build

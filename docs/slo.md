@@ -1438,8 +1438,9 @@ exceptions above.
 
 An eighth gap of the same family exists on the one repo-local check the
 structured-record convention never reached: `actionlint.yml` ("Lint
-Workflows") is a PR-gated required check (`docs/BRANCH_PROTECTION.md`'s
-required-status-checks row) whose green runs leave nothing
+Workflows") is a PR-gated check (`docs/BRANCH_PROTECTION.md`'s
+required-status-checks row deliberately excludes it because its path
+filter means it does not report on every PR) whose green runs leave nothing
 machine-readable behind - no `*_SUMMARY:` line in the step log, no
 `$GITHUB_STEP_SUMMARY` entry, no scanned-file count. A green run's
 downloaded log carries only the runner's docker-build noise around the
