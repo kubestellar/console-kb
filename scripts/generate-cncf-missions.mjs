@@ -122,7 +122,7 @@ const COPILOT_REPO_NAME = process.env.COPILOT_REPO_NAME || 'console-kb'
 function loadSourcesConfig(configPath = join(__dirname, 'knowledge-sources.yaml')) {
   if (!existsSync(configPath)) {
     log.warn('Warning: knowledge-sources.yaml not found, using defaults')
-    return { sources: { 'github-issues': { enabled: true, minReactions: 10, maxPerProject: 20, searchWindow: '90d' } } }
+    return { sources: { 'github-issues': { enabled: true, minReactions: 10, minComments: 10, maxPerProject: 20, searchWindow: '90d' } } }
   }
   return parseYaml(readFileSync(configPath, 'utf-8'))
 }
@@ -480,9 +480,14 @@ export async function runGeneration({
     for (const source of sources) {
       try {
         if (source.builtin && source.id === 'github-issues') {
-          // Original built-in GitHub issues flow
+          // Original built-in GitHub issues flow. The source's yaml config
+          // rides through to findIssues so the github-issues block of
+          // knowledge-sources.yaml is the tuning surface its header claims
+          // (console-kb#4575: minReactions/minComments/maxPerProject were
+          // dead configuration before this wiring - the real values lived
+          // in env and literals inside cncf-github-client.mjs).
           const sourceState = getSourceState(state, project.repo, 'github-issues')
-          const issues = await findIssues(project)
+          const issues = await findIssues(project, source.config || {})
           projectReport.issuesFound += issues.length
           console.log(`  [github-issues] Found ${issues.length} high-engagement issues`)
 

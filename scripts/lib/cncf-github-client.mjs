@@ -16,12 +16,55 @@ const log = createLogger('cncf-github-client')
 
 // Config: tuning constants read from env at module load; GITHUB_TOKEN is read
 // per-call inside githubApi() so tests (and callers) can mutate process.env
-// after import.
+// after import. The three engagement knobs (MIN_REACTIONS,
+// MIN_COMMENTS, MAX_ISSUES_PER_PROJECT) are the FALLBACKS for a
+// caller that passes no options; the live path reads them from
+// knowledge-sources.yaml's github-issues block (see findHighEngagementIssues'
+// options parameter, console-kb#4575: the yaml is the file's stated
+// tuning surface, and before the wiring only `enabled` was read on
+// the builtin path).
 const MIN_REACTIONS = parseInt(process.env.MIN_REACTIONS || '10', 10)
+const MIN_COMMENTS = 10
 const MAX_ISSUES_PER_PROJECT = 20
 const MAX_RETRIES = 3
 const BASE_BACKOFF_MS = 2000
 const REQUEST_TIMEOUT_MS = 30000
+
+/**
+ * Resolve the github-issues source's engagement knobs from one options
+ * object, env-var first then module default (the GEN_QUALITY_THRESHOLD /
+ * legacy-QUALITY_THRESHOLD precedence shape quality-thresholds.mjs
+ * established: the operator-settable surface wins, the hard-coded value
+ * is only the floor nobody configured).
+ *
+ * `options` is the caller's resolved threshold set - on the live path,
+ * runGeneration passes knowledge-sources.yaml's github-issues block
+ * through, so the yaml is the tuning surface its header claims to be
+ * (console-kb#4575: previously the block's minReactions / minComments /
+ * maxPerProject were dead configuration, the real values being env and
+ * literals in this file). The env var keeps its historical precedence
+ * over the yaml for minReactions because the cncf-mission-gen.yml
+ * workflow's `min_reactions` input arrives as MIN_REACTIONS env (the
+ * dispatch form must keep overriding the checked-in yaml).
+ */
+function resolveEngagementOptions(options = {}) {
+  const yamlMinReactions = parseInt(options.minReactions, 10)
+  return {
+    minReactions:
+      Number.isFinite(process.env.MIN_REACTIONS ? parseInt(process.env.MIN_REACTIONS, 10) : NaN)
+        ? parseInt(process.env.MIN_REACTIONS, 10)
+        : Number.isFinite(yamlMinReactions) ? yamlMinReactions : MIN_REACTIONS,
+    minComments: Number.isFinite(parseInt(options.minComments, 10))
+      ? parseInt(options.minComments, 10)
+      : MIN_COMMENTS,
+    maxPerProject: Number.isFinite(parseInt(options.maxPerProject, 10))
+      ? parseInt(options.maxPerProject, 10)
+      : MAX_ISSUES_PER_PROJECT,
+    searchWindow: typeof options.searchWindow === 'string' && /^\d+d$/.test(options.searchWindow.trim())
+      ? options.searchWindow.trim()
+      : null,
+  }
+}
 
 // GitHub REST media type + API version pin. The older `.v3+json` media type
 // is deprecated; every caller now goes through this one definition so a
@@ -237,8 +280,12 @@ export async function githubGraphql(query, variables = {}, options = {}) {
   return result
 }
 
-async function findHighEngagementIssues(project) {
+async function findHighEngagementIssues(project, options = {}) {
   const [owner, repo] = project.repo.split('/')
+  // The engagement knobs, resolved from `options` (the live path passes
+  // knowledge-sources.yaml's github-issues block through - console-kb#4575)
+  // with env/module fallbacks; see resolveEngagementOptions.
+  const engagement = resolveEngagementOptions(options)
 
   /**
    * Filter out issues that are not user-facing and produce garbage missions.
@@ -279,13 +326,36 @@ async function findHighEngagementIssues(project) {
     sandbox: 2.0,      // higher threshold = only the best
   }
   const effectiveMinReactions = Math.max(3, Math.round(
-    MIN_REACTIONS * (maturityMultiplier[project.maturity] || 1.0)
+    engagement.minReactions * (maturityMultiplier[project.maturity] || 1.0)
   ))
 
+  // The search-window qualifier (console-kb#4575): the yaml's
+  // searchWindow documents a window the query historically never had -
+  // the search covered all of history while the yaml said 90d. A
+  // "<Nd>" window now bounds the query server-side with the same
+  // GitHub date-qualifier syntax the external sources' computeSinceDate
+  // window expresses; a missing or unparseable window keeps the
+  // historical unbounded search (an explicit null is "all of history",
+  // not a silent default).
+  const windowQualifier = engagement.searchWindow
+    ? (() => {
+        const days = parseInt(engagement.searchWindow, 10)
+        // UTC arithmetic (not setDate, which shifts in the runner's local
+        // timezone: a UTC-midnight "today" run in a UTC-5 runner reads one
+        // day early): a whole number of days back from the UTC day.
+        const since = new Date(Date.UTC(
+          new Date().getUTCFullYear(),
+          new Date().getUTCMonth(),
+          new Date().getUTCDate() - days,
+        ))
+        return ` updated:>=${since.toISOString().slice(0, 10)}`
+      })()
+    : ''
+
   const query = encodeURIComponent(
-    `repo:${project.repo} is:issue is:closed linked:pr sort:reactions-+1`
+    `repo:${project.repo} is:issue is:closed linked:pr sort:reactions-+1${windowQualifier}`
   )
-  const url = `https://api.github.com/search/issues?q=${query}&sort=reactions&order=desc&per_page=${MAX_ISSUES_PER_PROJECT}`
+  const url = `https://api.github.com/search/issues?q=${query}&sort=reactions&order=desc&per_page=${engagement.maxPerProject}`
 
   const data = await githubApi(url)
   if (!data || !data.items) return []
@@ -293,7 +363,7 @@ async function findHighEngagementIssues(project) {
   return data.items.filter(issue => {
     const reactions = issue.reactions?.total_count || 0
     const comments = issue.comments || 0
-    if (reactions < effectiveMinReactions && comments < 10) return false
+    if (reactions < effectiveMinReactions && comments < engagement.minComments) return false
     // Filter out non-user-facing issues that produce garbage missions
     if (isNonUserFacingIssue(issue)) return false
     return true

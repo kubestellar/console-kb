@@ -659,4 +659,76 @@ describe('generate-cncf-missions.mjs runGeneration (in-process)', () => {
       rmSync(dir, { recursive: true, force: true })
     }
   })
+
+  it('passes the github-issues source config through to findIssues (console-kb#4575)', async () => {
+    // The yaml's github-issues block is the tuning surface its header claims
+    // only if runGeneration hands source.config to the injected findIssues -
+    // before the wiring, findIssues(project) was called with the project
+    // alone and every threshold key in the yaml was dead configuration.
+    const findIssuesConfigs = []
+    const stubs = makeStubs()
+    stubs.findIssues = async (project, config) => {
+      findIssuesConfigs.push(config)
+      return []
+    }
+    const { logger } = makeLogger()
+    const yamlConfig = {
+      sources: {
+        'github-issues': {
+          enabled: true,
+          minReactions: 10,
+          minComments: 10,
+          maxPerProject: 20,
+          searchWindow: '90d',
+          rateLimitDelay: 200,
+        },
+      },
+    }
+
+    const code = await runGeneration({
+      env: { ...EMPTY_ENV, TARGET_PROJECTS: 'argo', DRY_RUN: 'true' },
+      githubToken: 'token',
+      sourcesConfig: yamlConfig,
+      searchState: { version: 1, projects: {} },
+      cwd: workdir,
+      logger,
+      writeFile: makeWriter().fn,
+      ...stubs,
+    })
+
+    expect(code).toBe(0)
+    expect(findIssuesConfigs).toHaveLength(1)
+    expect(findIssuesConfigs[0]).toBe(yamlConfig.sources['github-issues'])
+  })
+
+  it('falls back to an empty config object for a source entry that carries none', async () => {
+    // The minimal { enabled: true } entry (this suite's own CONFIG shape)
+    // must not pass undefined through: the client's options resolution
+    // treats undefined and {} the same, and the call site's || {} keeps
+    // that contract even for hand-written configs.
+    const findIssuesConfigs = []
+    const stubs = makeStubs()
+    stubs.findIssues = async (project, config) => {
+      findIssuesConfigs.push(config)
+      return []
+    }
+    const { logger } = makeLogger()
+
+    const code = await runGeneration({
+      env: { ...EMPTY_ENV, TARGET_PROJECTS: 'argo', DRY_RUN: 'true' },
+      githubToken: 'token',
+      sourcesConfig: CONFIG,
+      searchState: { version: 1, projects: {} },
+      cwd: workdir,
+      logger,
+      writeFile: makeWriter().fn,
+      ...stubs,
+    })
+
+    expect(code).toBe(0)
+    // The config rides through as the source entry itself ({ enabled:
+    // true }): the client's option resolution reads only the threshold
+    // keys, so an entry without them resolves to the defaults.
+    expect(findIssuesConfigs).toEqual([{ enabled: true }])
+  })
 })
