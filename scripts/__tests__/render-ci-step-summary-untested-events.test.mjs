@@ -683,3 +683,64 @@ describe('render-ci-step-summary.mjs renderSummary - pr-verifier-summary (the PR
     expect(renderSummary(unknown)).not.toContain('| Result | \u2705')
   })
 })
+
+describe('render-ci-step-summary.mjs renderSummary - mission-branch-sweep-summary (the #4571 sweeper record)', () => {
+  it('renders the mission-branch-sweep-summary mode split: dry-run, applied, and delete-failed', () => {
+    // Shape scripts/sweep-mission-branches.mjs's log.summary() calls
+    // emit: both modes carry the same record shape (deleted/failed
+    // ride the dry-run record as 0, because a dry run deletes
+    // nothing, so the KNOWN_EVENTS table renders no absent-field
+    // rows). `dry-run` always passes (it deletes nothing by design);
+    // `applied` passes when every classified delete succeeded;
+    // `delete-failed` fails because a ref stayed live (the next run
+    // re-classifies it, so the failure is the signal, not noise).
+    const dryRun = JSON.stringify({
+      event: 'mission-branch-sweep-summary',
+      level: 'info',
+      mode: 'dry-run',
+      total: 87,
+      deletable: 78,
+      deleted: 0,
+      failed: 0,
+      kept: 9,
+      durationMs: 4210,
+    })
+    expect(renderSummary(dryRun)).toContain('| Mode | dry-run |')
+    expect(renderSummary(dryRun)).toContain('| Mission refs found | 87 |')
+    expect(renderSummary(dryRun)).toContain('| Deletable | 78 |')
+    expect(renderSummary(dryRun)).toContain('| Deleted (apply only) | 0 |')
+    expect(renderSummary(dryRun)).toContain('| Kept | 9 |')
+    expect(renderSummary(dryRun)).toContain('| Result | \u2705 dry-run |')
+
+    const applied = JSON.stringify({
+      event: 'mission-branch-sweep-summary',
+      level: 'info',
+      mode: 'apply',
+      total: 87,
+      deletable: 78,
+      deleted: 78,
+      failed: 0,
+      kept: 9,
+      durationMs: 61230,
+    })
+    expect(renderSummary(applied)).toContain('| Mode | apply |')
+    expect(renderSummary(applied)).toContain('| Deleted (apply only) | 78 |')
+    expect(renderSummary(applied)).toContain('| Delete failures (apply only) | 0 |')
+    expect(renderSummary(applied)).toContain('| Result | \u2705 applied |')
+
+    const deleteFailed = JSON.stringify({
+      event: 'mission-branch-sweep-summary',
+      level: 'error',
+      mode: 'apply',
+      total: 87,
+      deletable: 78,
+      deleted: 76,
+      failed: 2,
+      kept: 9,
+      durationMs: 59800,
+    })
+    expect(renderSummary(deleteFailed)).toContain('| Delete failures (apply only) | 2 |')
+    expect(renderSummary(deleteFailed)).toContain('| Result | \u274c delete-failed |')
+    expect(renderSummary(deleteFailed)).not.toContain('| Result | \u2705')
+  })
+})

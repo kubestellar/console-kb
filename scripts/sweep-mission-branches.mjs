@@ -126,10 +126,15 @@ export async function main() {
 
   if (!APPLY) {
     console.log('Dry run (default): no refs deleted. Re-run with --apply to delete the dead refs.')
+    // deleted/failed ride the dry-run record too (both 0 - a dry run
+    // deletes nothing) so the two modes share one record shape and the
+    // KNOWN_EVENTS table renders no absent-field rows.
     log.summary('mission-branch-sweep-summary', {
       mode: 'dry-run',
       total: branches.length,
       deletable: deletable.length,
+      deleted: 0,
+      failed: 0,
       kept: Object.keys(kept).length,
       durationMs: Date.now() - startedAt,
     })
