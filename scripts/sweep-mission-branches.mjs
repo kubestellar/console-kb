@@ -162,10 +162,8 @@ export async function main() {
   })
 }
 
-// Run main() only when invoked as a script; skip on import so unit tests
-// can exercise the module without any live git/gh call (the same guard
-// score-and-merge-mission-prs.mjs carries).
-if (import.meta.url === `file://${process.argv[1]}`) {
+const invokedDirectly = import.meta.url === `file://${process.argv[1]}`
+if (invokedDirectly) {
   main().catch((err) => {
     log.error(err)
     process.exit(1)
